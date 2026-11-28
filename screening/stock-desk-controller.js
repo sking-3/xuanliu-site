@@ -355,21 +355,26 @@
    el(tab+'-next').disabled=page===totalPages;
    return rows.slice((page-1)*size,page*size);
   }
+  function pendingResults(){
+   if(state.loading)return '正在读取选股批次…';
+   return state.error?'尚未取得选股批次':reasonFor(state.phase);
+  }
   function renderCandidates(report,rows,stockCount){
    const groups=groupRows(rows);
-   el('count').textContent=stockCount+' 只 · '+rows.length+' 条条件';
+   el('count').textContent=report?stockCount+' 只 · '+rows.length+' 条条件':pendingResults();
    el('results').replaceChildren(...pageRows('candidates',groups).map(group=>card(group.row,report,group.alternatives)));
    while(state.cards.size>pageSizes.candidates*2)state.cards.delete(state.cards.keys().next().value);
    el('empty').hidden=groups.length>0;
-   const expired=report?.current.some(row=>!activeAt(row,now()));
-   el('empty').replaceChildren(text('p',state.strategy==='institution'&&state.institutions.status!=='ready'?(state.institutions.reason||'机构披露尚未采集。'):report?(expired?'本批条件已过期，等待新批次。':'暂无符合当前条件的股票。'):reasonFor(state.phase)));
+   const expired=report?.current.length&&!report.current.some(row=>activeAt(row,now()));
+   const empty=state.phase==='a14'&&report?.current.length===0?'本批 14:00 没有候选，可切换到收盘查看。':'暂无符合当前条件的股票。';
+   el('empty').replaceChildren(text('p',!report?pendingResults():state.strategy==='institution'&&state.institutions.status!=='ready'?(state.institutions.reason||'机构披露尚未采集。'):expired?'本批条件已过期，等待新批次。':empty));
   }
   function renderTracking(report,allTracks){
    const tracks=allTracks.filter(track=>matches(track.original,state,state.institutions)),table=el('tracking-rows').parentNode,through=state.reports.close?.day||report?.observationDay;
    const headers=['股票','观察日','条件状态','+1日','+2日','+3日','来源时点'],head=doc.createElement('tr');for(const label of headers){const th=text('th',label);th.setAttribute('scope','col');head.append(th);}table.querySelector('thead').replaceChildren(head);
    const rows=[];for(const track of pageRows('tracking',tracks)){const original=track.original,row=doc.createElement('tr'),values=[original.name+' '+original.code,original.anchorDay,stateLabel(original)+' · '+original.setupId,...[1,2,3].map(h=>observationLabel(track.observations[h])),stamp(original.asOf)];
     values.forEach((value,index)=>{const cell=text('td',value);cell.dataset.label=headers[index];if(index>=3&&index<=5){const observation=track.observations[index-2];cell.title=observation?'目标 '+(observation.targetDay||'待满')+' · 来源 '+observation.sourceId+' '+stamp(observation.asOf)+' · 读取 '+stamp(observation.sourceFetchedAt)+' · 核验 '+stamp(observation.checkedAt)+' · '+observation.reason:'尚未满对应交易日';}row.append(cell);});rows.push(row);
-   }el('tracking-rows').replaceChildren(...rows);el('tracking-count').textContent=new Set(tracks.map(track=>track.original.code)).size+' 只 · '+tracks.length+' 条条件记录 · 收盘到收盘变化'+(through?' · 跟踪截至 '+through:'');el('tracking-empty').hidden=tracks.length>0;el('tracking-empty').textContent=report?'暂无符合条件的跟踪记录。':reasonFor(state.phase);
+   }el('tracking-rows').replaceChildren(...rows);el('tracking-count').textContent=report||allTracks.length?new Set(tracks.map(track=>track.original.code)).size+' 只 · '+tracks.length+' 条条件记录 · 收盘到收盘变化'+(through?' · 跟踪截至 '+through:''):pendingResults();el('tracking-empty').hidden=tracks.length>0;el('tracking-empty').textContent=report?'暂无符合条件的跟踪记录。':pendingResults();
   }
   function render(){
    if(!state.phaseExplicit){const next=defaultPhase(state.reports,now());if(next!==state.phase){state.phase=next;state.shape='all';state.pages={candidates:1,tracking:1};}}
@@ -379,11 +384,11 @@
    for(const cache of [state.cards,state.expanded,state.windows])for(const id of cache.keys())if(!retained.has(id))cache.delete(id);
    el('').dataset.state=state.loading?'loading':state.error?'error':report?'ready':'unavailable';
    el('date').textContent=report?'数据日 '+report.day:'数据日待核验';
-   el('status').textContent=report?phaseLabels[state.phase]+' · '+stockCount+' 只'+coverage+(slot.status!=='ready'?' · '+reasonFor(state.phase)+' 保留上次数据。':''):state.loading?'正在读取已完成的选股批次':reasonFor(state.phase);
-   el('source').textContent=report?'来源 '+report.sourceId+' · 来源时点 '+stamp(report.asOf)+' · 计算 '+stamp(report.computedAt)+' · 页面读取 '+stamp(state.readAt):reasonFor(state.phase);
+   el('status').textContent=report?phaseLabels[state.phase]+' · '+stockCount+' 只'+coverage+(slot.status!=='ready'?' · '+reasonFor(state.phase)+' 保留上次数据。':''):pendingResults();
+   el('source').textContent=report?'来源 '+report.sourceId+' · 来源时点 '+stamp(report.asOf)+' · 计算 '+stamp(report.computedAt)+' · 页面读取 '+stamp(state.readAt):pendingResults();
    el('market-position').hidden=!report;el('market-position').textContent=marketPositionText(report);
    if(partial){const missing=(Array.isArray(report.missing)?report.missing:[]).map(item=>(item.code?item.code+'：':'')+item.reason).join('；');el('source').textContent+=' · '+report.method.reason+(missing?' · 缺项 '+missing:'');}
-   el('error').hidden=!state.error;el('error').textContent=state.error||'';el('refresh').hidden=!state.error;el('refresh').disabled=state.loading;
+   el('error').hidden=!state.error;el('error').textContent=state.error?(report?state.error:state.error.replace(/，保留上次结果。$/,'，请重新读取。')):'';el('refresh').hidden=!state.error;el('refresh').disabled=state.loading;
    el('filters').disabled=false;
    for(const phase of phases){const option=el('phase').querySelector('option[value="'+phase+'"]');option.disabled=false;}
    for(const key of ['phase','strategy','query'])el(key).value=state[key];
@@ -421,7 +426,7 @@
   async function refresh(){
    if(destroyed||suspended||doc.hidden)return;
    controller?.abort();env.clearTimeout(deadline);const token=++sequence,active=new AbortController();controller=active;
-   state.loading=true;render();deadline=env.setTimeout(()=>active.abort(),10000);
+   state.loading=true;render();deadline=env.setTimeout(()=>active.abort(),state.reports[state.phase]?10000:20000);
    try{
     const response=await env.fetch('/api/a-share-daily/workbench',{method:'GET',credentials:'same-origin',cache:'no-store',redirect:'error',signal:active.signal});
     if(!response.ok)throw Error('选股读取失败（HTTP '+response.status+'），保留上次结果。');

@@ -212,6 +212,25 @@ test('native summary activation preserves both disclosures through range changes
 test('HTTP failure malformed response and older report preserve previous rows charts times and selected filters',async t=>{
  const f=fixture();t.after(()=>f.component.destroy());await f.component.refresh();f.change('strategy','trend');const saved=f.component.getState().reports.close,card=cards(f)[0];f.setResponse(async()=>({ok:false,status:503}));await f.component.refresh();assert.equal(f.component.getState().reports.close,saved);assert.equal(cards(f)[0],card);assert.match(f.el('error').textContent,/503.*保留上次结果/);assert.equal(f.el('refresh').hidden,false);f.setResponse(null);const invalid=envelope();invalid.close.data.current[0].generation='different';f.setPayload(invalid);await f.component.refresh();assert.equal(f.component.getState().reports.close,saved);assert.match(f.el('error').textContent,/批次不一致/);const older=envelope();older.close.data.computedAt='2026-11-25T08:00:00Z';f.setPayload(older);await f.component.refresh();assert.equal(f.component.getState().reports.close,saved);assert.match(f.el('error').textContent,/时间回退/);assert.equal(f.el('strategy').value,'trend');
 });
+test('an unloaded batch never presents a zero count, while successfully loaded empty results do',async t=>{
+ const f=fixture();t.after(()=>f.component.destroy());
+ assert.doesNotMatch(f.el('count').textContent,/0 只/);
+ f.setResponse((path,{signal})=>new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(new DOMException('aborted','AbortError')),{once:true})));
+ const pending=f.component.refresh();
+ assert.match(f.el('count').textContent,/正在读取/);
+ assert.match(f.el('empty').textContent,/正在读取/);
+ f.click('tracking-tab');assert.match(f.el('tracking-count').textContent,/正在读取/);f.click('candidates-tab');
+ const deadline=[...f.timeouts.values()].find(timer=>timer.ms===20000);assert.ok(deadline);deadline.fn();await pending;
+ assert.match(f.el('count').textContent,/尚未取得/);
+ assert.match(f.el('error').textContent,/超时.*重新读取/);
+ assert.doesNotMatch(f.el('error').textContent,/保留上次/);
+ assert.equal(f.el('refresh').hidden,false);
+ const data=envelope(),a14=report('a14');a14.current=[];a14.tracks=[];data.a14={status:'ready',data:a14};
+ f.setResponse(null);f.setPayload(data);await f.component.refresh();
+ assert.equal(cards(f).length,2);
+ f.change('query','999999');assert.match(f.el('count').textContent,/0 只/);assert.match(f.el('empty').textContent,/暂无符合/);
+ f.change('phase','a14');assert.match(f.el('count').textContent,/0 只/);assert.match(f.el('empty').textContent,/本批 14:00 没有候选.*收盘/);
+});
 test('unavailable response retains a successful phase without copying it into the other phase',async t=>{
  const f=fixture();t.after(()=>f.component.destroy());await f.component.refresh();const saved=f.component.getState().reports.close;const data=envelope();data.close={status:'unavailable',data:null,reason:'本轮资料缺失'};f.setPayload(data);await f.component.refresh();assert.equal(f.component.getState().reports.close,saved);assert.match(f.el('status').textContent,/本轮资料缺失.*保留上次数据/);f.change('phase','a14');assert.equal(cards(f).length,0);
 });
