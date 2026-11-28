@@ -1,5 +1,7 @@
 import {readFile,stat} from 'node:fs/promises';
 import {join} from 'node:path';
+import {promisify} from 'node:util';
+import {gzip} from 'node:zlib';
 import {readStoredFile,readStoredJson} from './a-share-retention.mjs';
 import {readPresentedChart} from './a-share-chart-presentation.mjs';
 import {closeCandidateVersion} from './a-share-entry-current.mjs';
@@ -9,6 +11,7 @@ import {entryValidationVersion} from './a-share-entry-validation.mjs';
 import {version as viprasolStudyVersion,familyId as viprasolFamilyId,definitions as viprasolRules,sourceCommit as viprasolSourceCommit} from './a-share-viprasol-study.mjs';
 import {readStockDesk,readA14Chart,readWorkbenchChart,readContextChart} from './a-share-desk.mjs';
 
+const compress=promisify(gzip);
 const prefix='/api/a-share-daily/';
 const modes=new Set(['consensus','market','strength']);
 const samples=new Set(['120','240','all']);
@@ -65,7 +68,18 @@ export function createAShareCache({directory}){
     const allowed=['state','workbench'].includes(route)?[]:route==='a14-chart'?['day','code','window']:route==='context-chart'?['generation','code','kind','window']:route==='result'?['mode','lookback','sampleSize','benchmark','generation']:route==='dataset'?['sampleSize','benchmark','generation']:['entries','signals'].includes(route)?['generation','code']:route==='entry-chart'?['generation','code','setup']:['signal-chart','workbench-chart'].includes(route)?['generation','code','window']:route==='entry-current-chart'?['generation','code','setup','window']:route==='viprasol-current-chart'?['generation','code','rule','window']:['generation'];
     if(!validQuery(params,allowed)){reply(400,{error:'invalid_query'});return true;}
     if(route==='workbench'){
-      try{reply(200,await readStockDesk({dir:directory}));}catch{reply(503,{error:'workbench_read_failed'});}return true;
+      try{
+        const value=await readStockDesk({dir:directory});
+        const headers={'cache-control':'no-cache','vary':'Accept-Encoding'};
+        if(gzipAccepted(req.headers['accept-encoding'])){
+          const body=await compress(JSON.stringify(value));
+          res.writeHead(200,{...headers,'content-type':'application/json; charset=utf-8','content-encoding':'gzip','content-length':body.length});
+          res.end(body);
+        }else{
+          json(res,200,value,headers);
+        }
+      }catch{reply(503,{error:'workbench_read_failed'});}
+      return true;
     }
     if(route==='a14-chart'){
       const day=params.get('day'),code=params.get('code'),window=params.get('window')||'60';

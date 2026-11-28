@@ -114,9 +114,24 @@ test('derived14 chart serves only currently published day/code/windows, with gzi
 test('workbench and a14-chart GETs are read-only, no private quote routes or source requests',async t=>{
   const f=await fixture(t);await f.publish();await publishA14(f.dir);const cache=createAShareCache({directory:f.dir}),old=globalThis.fetch;let requests=0;globalThis.fetch=()=>{requests++;throw Error('network prohibited');};t.after(()=>{globalThis.fetch=old;});
   async function request(path,headers={},method='GET'){
-    const url=new URL(path,'http://local'),res={writeHead(status,values){this.status=status;this.headers=values;},end(body){this.body=body;}},json=(res,status,value)=>{res.status=status;res.value=value;};await cache.handle({method,headers},res,{path:url.pathname,url,json});return res;
+    const url=new URL(path,'http://local'),res={writeHead(status,values){this.status=status;this.headers=values;},end(body){this.body=body;}},json=(res,status,value,responseHeaders)=>{res.status=status;res.value=value;res.headers=responseHeaders;};await cache.handle({method,headers},res,{path:url.pathname,url,json});return res;
   }
-  assert.equal((await request('/api/a-share-daily/workbench')).value.schema,schema);assert.equal((await request('/api/a-share-daily/workbench?generation=x')).status,400);assert.equal((await request('/api/a-share-daily/workbench',{},'POST')).status,405);
+  const workbench='/api/a-share-daily/workbench';
+  const plain=await request(workbench,{'accept-encoding':'gzip;q=0, *;q=1'});
+  assert.equal(plain.value.schema,schema);
+  assert.equal(plain.headers.vary,'Accept-Encoding');
+  assert.equal(plain.headers['content-encoding'],undefined);
+  const encoded=await request(workbench,{'accept-encoding':'br, gzip'});
+  assert.equal(encoded.status,200);
+  assert.equal(encoded.headers.vary,'Accept-Encoding');
+  assert.equal(encoded.headers['content-encoding'],'gzip');
+  assert.equal(encoded.headers['content-length'],encoded.body.length);
+  const decoded=JSON.parse(gunzipSync(encoded.body));
+  assert.equal(decoded.schema,plain.value.schema);
+  assert.deepEqual(decoded.close.data.current,plain.value.close.data.current);
+  assert.deepEqual(decoded.close.data.tracks,plain.value.close.data.tracks);
+  assert.equal((await request(workbench+'?generation=x')).status,400);
+  assert.equal((await request(workbench,{},'POST')).status,405);
   const chart=await request('/api/a-share-daily/a14-chart?day=2026-11-23&code=600000.SH&window=60',{'accept-encoding':'gzip'});assert.equal(chart.status,200);assert.match(chart.headers['content-type'],/image\/svg/);assert.equal(chart.headers['content-encoding'],'gzip');assert.match(gunzipSync(chart.body).toString(),/derived/);
   assert.equal((await request('/api/a-share-daily/a14-chart?day=2026-11-23&code=600999.SH&window=60')).status,404);assert.equal((await request('/api/a-share-daily/private-quotes')).status,404);assert.equal(requests,0);
 });
