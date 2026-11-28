@@ -329,4 +329,47 @@ async function stateFlow() {
   console.log('US selection UI: filters, ratio units, pending evidence, pagination, chart routes, retained results, auth state and legacy/CSP checks passed.');
 }
 
-stateFlow().catch(error => { console.error(error); process.exitCode = 1; });
+async function refreshRace() {
+  const elements = new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(match => [match[1], new Element()]));
+  const document = { getElementById: id => elements.get(id), createElement: tag => new Element(tag) };
+  const snapshots = [], progress = [];
+  const env = { document, setTimeout, clearTimeout, fetch: url => {
+    const queue = url.endsWith('/snapshot') ? snapshots : progress;
+    return new Promise(resolve => queue.push(resolve));
+  } };
+  const success = () => ({ ok: true, json: async () => structuredClone(snapshot) });
+  const signedOut = { ok: false, status: 401 };
+  const ready = completed => ({ status: 'ready', completed, total: 12 });
+  const settleRequests = () => new Promise(resolve => setImmediate(resolve));
+  const app = ui.mount(env);
+  const newest = app.refresh();
+  snapshots[1](success());
+  await settleRequests();
+  progress.shift()({ ok: true, json: async () => ready(6) });
+  await newest;
+  snapshots[0](signedOut);
+  await settleRequests();
+  for (const resolve of progress.splice(0)) resolve({ ok: true, json: async () => ready(1) });
+  await app.ready;
+  assert.equal(app.state.snapshot.short.rows.length, snapshot.short.rows.length, 'an earlier 401 never clears a newer authorized batch');
+  assert.equal(app.state.progress.completed, 6);
+
+  const earlier = app.refresh();
+  snapshots[2](success());
+  await settleRequests();
+  let resolveOldProgress;
+  progress.shift()({ ok: true, json: () => new Promise(resolve => { resolveOldProgress = resolve; }) });
+  await settleRequests();
+  const latest = app.refresh();
+  snapshots[3](signedOut);
+  await settleRequests();
+  progress.shift()({ ok: true, json: async () => ready(9) });
+  await latest;
+  resolveOldProgress(ready(7));
+  await earlier;
+  assert.equal(app.state.progress.completed, 9, 'an earlier progress body never overwrites newer progress');
+  assert.equal(app.state.snapshot.short.requiresAuth, true, 'the latest real 401 still clears private rows');
+  assert.deepEqual(app.state.snapshot.short.rows, []);
+}
+
+stateFlow().then(refreshRace).catch(error => { console.error(error); process.exitCode = 1; });

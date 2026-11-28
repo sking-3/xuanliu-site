@@ -64,6 +64,11 @@
           <p id="stock-desk-count">候选结果待载入</p>
           <button id="stock-desk-refresh" type="button" hidden disabled>重新读取</button>
         </div>
+        <nav id="stock-desk-candidates-pages" class="stock-desk-result-bar" aria-label="候选分页" hidden>
+          <button id="stock-desk-candidates-prev" type="button" aria-controls="stock-desk-results" disabled>上一页</button>
+          <p id="stock-desk-candidates-page" role="status" aria-live="polite"></p>
+          <button id="stock-desk-candidates-next" type="button" aria-controls="stock-desk-results" disabled>下一页</button>
+        </nav>
         <div id="stock-desk-results" class="stock-desk-results" role="list" aria-label="筛选后的股票"></div>
         <div id="stock-desk-empty" class="stock-desk-empty" role="status">
           <p>等待载入本站选股结果</p>
@@ -73,6 +78,11 @@
 
       <section id="stock-desk-tracking" class="stock-desk-panel" role="tabpanel" aria-labelledby="stock-desk-tracking-tab" aria-busy="true" hidden>
         <div class="stock-desk-result-bar"><p id="stock-desk-tracking-count">跟踪记录待载入</p></div>
+        <nav id="stock-desk-tracking-pages" class="stock-desk-result-bar" aria-label="跟踪分页" hidden>
+          <button id="stock-desk-tracking-prev" type="button" aria-controls="stock-desk-tracking-rows" disabled>上一页</button>
+          <p id="stock-desk-tracking-page" role="status" aria-live="polite"></p>
+          <button id="stock-desk-tracking-next" type="button" aria-controls="stock-desk-tracking-rows" disabled>下一页</button>
+        </nav>
         <table class="stock-desk-track-table">
           <caption class="stock-desk-sr-only">同一候选记录的3个交易日后续表现</caption>
           <thead><tr><th scope="col">股票</th><th scope="col">确认日</th><th scope="col">状态</th><th scope="col">3日变化</th><th scope="col">来源时点</th></tr></thead>
@@ -118,6 +128,6 @@
       </article>
     </template>
   </main>
-<script defer src="stock-desk-controller.js?v=card-evidence-20261128-1"></script>
+<script defer src="stock-desk-controller.js?v=card-page-20261128-1"></script>
 </body>
 </html>

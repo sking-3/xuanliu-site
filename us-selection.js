@@ -689,6 +689,7 @@
       const controller = new AbortController(), deadline = env.setTimeout(() => controller.abort(), 15000);
       try {
         const response = await env.fetch('/api/us-selection/snapshot', { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' }, signal: controller.signal });
+        if (requestId !== state.requestId) return;
         if (response.status === 401) {
           state.snapshot = { schema: SCHEMA, short: { requiresAuth: true, rows: [] }, fundamentals: { rows: [] }, dca: { rows: [] } };
         } else {
@@ -710,7 +711,11 @@
       }
       try {
         const response = await env.fetch('/api/us-selection/state', { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' } });
-        if (response.ok && requestId === state.requestId) { state.progress = await response.json(); renderSource(); }
+        if (!response.ok || requestId !== state.requestId) return;
+        const progress = await response.json();
+        if (requestId !== state.requestId) return;
+        state.progress = progress;
+        renderSource();
       } catch { /* The completed snapshot stays usable when the progress endpoint is unavailable. */ }
     }
 

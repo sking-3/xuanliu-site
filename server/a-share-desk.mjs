@@ -23,18 +23,28 @@ const generation=value=>/^[0-9TZ-]{1,80}$/.test(value||''),mainBoard=value=>/^(?
 const day=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value+'T00:00:00Z'))&&new Date(value+'T00:00:00Z').toISOString().slice(0,10)===value;
 const cnDay=value=>new Date(value+8*3600000).toISOString().slice(0,10),stamp=now=>new Date(now()).toISOString();
 const cardEvidenceFile='card-evidence-v1.json',cardEvidenceSchema='books.a-share.card-evidence.v1';
+const invalidCardEvidence='INVALID_CARD_EVIDENCE';
 async function optional(file){try{return await readStoredJson(file);}catch(error){if(error.code==='ENOENT')return null;throw error;}}
 async function save(file,value){await writeFile(file+'.tmp',JSON.stringify(value));await rename(file+'.tmp',file);}
 
 async function readCardEvidence(target,batch){
   const evidence=await optional(join(target,cardEvidenceFile));
-  if(evidence&&(evidence.schema!==cardEvidenceSchema||!same(evidence,batch)||!Array.isArray(evidence.ladder?.sections)||!evidence.eventsByCode))throw Error('股票卡片证据与已完成收盘批次不一致。');
+  if(evidence===null)return null;
+  const {ladder,disclosures,eventsByCode}=evidence;
+  if(evidence.schema!==cardEvidenceSchema||!same(evidence,batch)||
+     !Array.isArray(ladder?.sections)||!ladder.coverage||
+     disclosures?.sourceId!==disclosureSourceId||typeof disclosures.status!=='string'||
+     !eventsByCode||typeof eventsByCode!=='object'||Array.isArray(eventsByCode)){
+    throw Object.assign(Error('股票卡片证据与已完成收盘批次不一致。'),{code:invalidCardEvidence});
+  }
   return evidence;
 }
 
 async function precomputeCardEvidence({target,historyFile,batch,position,institutions,now,signal,onProgress}){
   const checkedAt=institutions.checkedAt||null,status=institutions.status||'unconfigured';
-  const cached=await readCardEvidence(target,batch);
+  let cached;
+  try{cached=await readCardEvidence(target,batch);}
+  catch(error){if(!(error instanceof SyntaxError)&&error.code!==invalidCardEvidence)throw error;}
   if(cached&&cached.disclosures.checkedAt===checkedAt&&cached.disclosures.status===status)return cached;
   const computedAt=stamp(now),eventsByCode={},seen=new Set();
   let reference,ladder;

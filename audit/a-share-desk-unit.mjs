@@ -58,6 +58,25 @@ test('publishes one close source with inline same-regime research without changi
   const view=await readStockDesk({dir:f.dir,now:now()});assert.equal(view.schema,schema);assert.equal(view.close.status,'ready');assert.equal(view.close.data.generation,batch.generation);assert.equal(view.close.data.current[0].qualified,false);
   assert.equal(view.close.data.current[0].research.regimePreference[0].sampleCount,29);assert.equal(view.close.data.current[0].research.regimePreference[0].adequate,false);assert.deepEqual(view.close.data.tracks[0].original,original);assert.deepEqual(f.report.tracks[0].original,original);assert.equal(view.close.data.marketContext.preferences.historicalMembership,false);assert.deepEqual(view.close.data.marketContext.topRanking,[]);assert.equal(view.close.data.method.savedScheme15DayPolicyChanged,false);
 });
+test('invalid card evidence stays private until the worker rebuilds it from the same completed batch',async t=>{
+  const f=await fixture(t),path=join(f.target,'card-evidence-v1.json');
+  await save(join(f.dir,'institution-disclosures-v1','status.json'),{sourceId:'cninfo-public-announcements-v1',status:'complete',checkedAt:day+'T09:59:00Z'});
+  assert.equal((await f.publish()).attempt.cardEvidence.status,'ready');
+  const original=await readFile(path,'utf8'),stale={...JSON.parse(original),generation:'2026-11-19-1234'};
+  for(const broken of [JSON.stringify(stale),'{"schema":']){
+    await writeFile(path,broken);
+    const before=await readStockDesk({dir:f.dir,now:now()});
+    assert.equal(before.close.status,'ready');
+    assert.equal(before.close.data.cardEvidence,null);
+    assert.equal(await readFile(path,'utf8'),broken);
+    assert.equal((await f.publish()).attempt.cardEvidence.status,'ready');
+    assert.equal((await readStockDesk({dir:f.dir,now:now()})).close.data.cardEvidence.generation,batch.generation);
+    assert.equal(await readFile(path,'utf8'),original);
+  }
+  await unlink(path);
+  await mkdir(path);
+  assert.equal((await f.publish()).attempt.cardEvidence.status,'failed');
+});
 test('full-market coded plans are merged read-only with coherent model charts and separate immutable episodes',async t=>{
  const f=await fixture(t),record=f.records[2];record.source=structuredClone(record.source);Object.assign(record.source.bars[50],{high:10.5,low:9.5});Object.assign(record.source.bars.at(-1),{open:9.8,high:10,low:9.6,close:9.9});await f.saveHistory();
  const published=await f.publish();assert.equal(published.attempt.status,'complete');const view=await readStockDesk({dir:f.dir,now:now()}),row=view.close.data.current.find(row=>row.familyId==='daily-setup-watch');assert.ok(row);assert.equal(row.code,record.stock.code);assert.equal(row.research.plan.kind,'range-support');assert.equal(row.research.plan.holdingRequired,true);assert.equal(row.qualified,false);assert.equal(view.close.data.marketContext.position.coverage.total,1000);assert.deepEqual(view.close.data.tracks[0].original,f.report.tracks[0].original);

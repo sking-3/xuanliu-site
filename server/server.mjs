@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { readFile, unlink, writeFile } from 'node:fs/promises';
+import { readFile, stat, unlink, writeFile } from 'node:fs/promises';
 import { existsSync, mkdirSync } from 'node:fs';
 import { basename, dirname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -605,12 +605,23 @@ export function createApp({ dbFile = ':memory:', siteDir = DEFAULT_SITE_DIR, aSh
       }
       if (req.method === 'GET') {
         const relative = path === '/' ? 'index.html' : path.replace(/^\//, '');
-        const candidate = resolve(siteDir, normalize(relative));
+        let candidate = resolve(siteDir, normalize(relative));
         if (!candidate.startsWith(resolve(siteDir) + '/') && candidate !== resolve(siteDir, 'index.html')) return html(res, 403, 'Forbidden');
-        if (existsSync(candidate)) {
+        try {
+          const entry = await stat(candidate);
+          if (entry.isDirectory()) {
+            candidate = join(candidate, 'index.html');
+            if (!(await stat(candidate)).isFile()) return json(res, 404, { error: 'not_found' });
+            if (!path.endsWith('/')) {
+              res.writeHead(308, { location: path + '/' + url.search });
+              return res.end();
+            }
+          } else if (!entry.isFile()) return json(res, 404, { error: 'not_found' });
           const body = await readFile(candidate);
           const type = candidate.endsWith('.pdf') ? 'application/pdf' : candidate.endsWith('.html') ? 'text/html' : candidate.endsWith('.css') ? 'text/css' : candidate.endsWith('.js') || candidate.endsWith('.mjs') ? 'application/javascript' : candidate.endsWith('.png') ? 'image/png' : candidate.endsWith('.jpg') || candidate.endsWith('.jpeg') ? 'image/jpeg' : candidate.endsWith('.webp') ? 'image/webp' : 'application/octet-stream';
           res.writeHead(200, { 'content-type': `${type}; charset=utf-8` }); res.end(body); return;
+        } catch (error) {
+          if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
         }
       }
       return json(res, 404, { error: 'not_found' });

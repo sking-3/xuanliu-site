@@ -42,7 +42,7 @@ function template(){
 }
 function fixture(options={}){
  const env=new Target(),doc=new Target(),ids=new Map(),calls=[],intervals=new Map(),timeouts=new Map();let sequence=0,data=envelope(),response=null,clock=Date.parse('2026-11-25T09:00:00Z');
- for(const id of ['','date','status','source','market-position','error','tabs','candidates-tab','tracking-tab','filter-form','filters','phase','strategy','shape','query','candidates','tracking','count','refresh','results','empty','tracking-count','tracking-rows','tracking-empty'])ids.set('stock-desk'+(id?'-'+id:''),new Element());
+ for(const id of ['','date','status','source','market-position','error','tabs','candidates-tab','tracking-tab','filter-form','filters','phase','strategy','shape','query','candidates','tracking','count','refresh','results','empty','tracking-count','tracking-rows','tracking-empty',...['candidates','tracking'].flatMap(tab=>['pages','page','prev','next'].map(name=>tab+'-'+name))])ids.set('stock-desk'+(id?'-'+id:''),new Element());
  const table=new Element('table'),head=new Element('thead');table.append(head,ids.get('stock-desk-tracking-rows'));
  for(const value of ['close','a14']){const option=new Element('option');option.value=value;ids.get('stock-desk-phase').append(option);}
  ids.set('stock-desk-card-template',template());
@@ -66,6 +66,64 @@ function analogue(){
 
 test('single workbench mount reads only the unified same-origin GET and retains the static source slots',async t=>{
  const f=fixture();t.after(()=>f.component.destroy());await f.component.refresh();assert.equal(f.calls.length,1);assert.equal(f.calls[0].path,'/api/a-share-daily/workbench');assert.deepEqual(Object.fromEntries(['method','credentials','cache','redirect'].map(key=>[key,f.calls[0].init[key]])),{method:'GET',credentials:'same-origin',cache:'no-store',redirect:'error'});assert.equal(cards(f).length,2);assert.equal(f.el('filters').disabled,false);assert.equal(f.el('candidates-tab').disabled,false);assert.match(f.el('date').textContent,/2026-11-25/);assert.match(f.el('source').textContent,/来源时点.*计算.*页面读取/);assert.equal(f.timeouts.size,1);
+});
+test('candidate and tracking pages limit DOM work while filters and counts use the full batch',async t=>{
+ const f=fixture();t.after(()=>f.component.destroy());
+ const payload=envelope(),report=payload.close.data;
+ for(let i=1;i<=38;i++){
+  const item=row(String(600000+i)+'.SH',{name:'分页样本 '+i});
+  report.current.push(item);
+  report.tracks.push({id:item.id,firstSeenAt:item.firstSeenAt,original:clone(item),observations:clone(item.observations)});
+ }
+ const alternate=row('600000.SH',{id:'additional-condition',ruleIds:['close-volume']});
+ report.current.push(alternate);
+ f.setPayload(payload);
+ await f.component.refresh();
+ assert.equal(cards(f).length,12);
+ assert.equal(f.el('tracking-rows').children.length,0);
+ assert.equal(f.el('count').textContent,'40 只 · 41 条条件');
+ assert.equal(f.el('candidates-page').textContent,'第 1 / 4 页');
+ assert.equal(f.el('candidates-prev').disabled,true);
+ const initial=cards(f)[0],research=part(initial,'research'),range=find(part(initial,'chart'),node=>node.tagName==='select');
+ research.open=true;research.dispatchEvent({type:'toggle'});
+ range.value='120';range.dispatchEvent({type:'change'});
+ f.click('candidates-next');
+ f.click('candidates-next');
+ assert.equal(f.el('candidates-page').textContent,'第 3 / 4 页');
+ assert.ok(f.component.getState().cards.size<=24);
+ assert.equal(f.component.getState().cards.has('close:600000.SH'),false);
+ f.click('tracking-tab');
+ assert.equal(cards(f).length,0);
+ assert.equal(f.el('tracking-rows').children.length,30);
+ assert.match(f.el('tracking-count').textContent,/40 只 · 40 条条件记录/);
+ f.click('tracking-next');
+ assert.equal(f.el('tracking-rows').children.length,10);
+ assert.equal(f.el('tracking-page').textContent,'第 2 / 2 页');
+ assert.equal(f.el('tracking-next').disabled,true);
+ f.click('candidates-tab');
+ assert.equal(f.el('candidates-page').textContent,'第 3 / 4 页');
+ assert.equal(f.el('tracking-rows').children.length,0);
+ f.click('candidates-next');
+ assert.equal(cards(f).length,4);
+ assert.equal(f.el('candidates-next').disabled,true);
+ f.change('query','600038');
+ assert.equal(f.el('count').textContent,'1 只 · 1 条条件');
+ assert.equal(cards(f)[0].dataset.code,'600038.SH');
+ assert.equal(f.el('candidates-pages').hidden,true);
+ f.change('query','');
+ assert.equal(f.el('candidates-page').textContent,'第 1 / 4 页');
+ assert.equal(cards(f)[0].dataset.code,'600000.SH');
+ assert.notEqual(cards(f)[0],initial);
+ assert.equal(part(cards(f)[0],'research').open,true);
+ assert.match(find(part(cards(f)[0],'chart'),node=>node.tagName==='img').getAttribute('src'),/window=120$/);
+ f.click('tracking-tab');
+ assert.equal(f.el('tracking-page').textContent,'第 1 / 2 页');
+ f.click('tracking-next');
+ report.tracks.splice(10);
+ await f.component.refresh();
+ assert.equal(f.el('tracking-rows').children.length,10);
+ assert.equal(f.el('tracking-page').textContent,'第 1 / 1 页');
+ assert.equal(f.el('tracking-pages').hidden,true);
 });
 test('initial non-BFCache pageshow does not duplicate or abort the automatic startup request',async t=>{
  const f=fixture({autoLoad:true});t.after(()=>f.component.destroy());assert.equal(f.calls.length,1);const initial=f.calls[0].init.signal;f.env.dispatchEvent({type:'pageshow',persisted:false});await settle();assert.equal(f.calls.length,1);assert.equal(initial.aborted,false);assert.equal(f.intervals.size,1);assert.equal(cards(f).length,2);assert.equal(f.el('error').hidden,true);f.env.dispatchEvent({type:'pagehide',persisted:true});f.env.dispatchEvent({type:'pageshow',persisted:true});await settle();assert.equal(f.calls.length,2);assert.equal(f.intervals.size,1);
@@ -180,8 +238,40 @@ test('network overlap cannot overwrite a newer successful report',async t=>{
 test('hidden and BFCache lifecycle stop requests and timers then resume one visible poll',async t=>{
  const f=fixture();t.after(()=>f.component.destroy());await f.component.refresh();assert.equal(f.intervals.size,1);f.doc.hidden=true;f.doc.dispatchEvent({type:'visibilitychange'});assert.equal(f.intervals.size,0);await f.tick();await f.component.refresh();assert.equal(f.calls.length,1);f.doc.hidden=false;f.doc.dispatchEvent({type:'visibilitychange'});await settle();assert.equal(f.calls.length,2);assert.equal(f.intervals.size,1);f.env.dispatchEvent({type:'pagehide',persisted:true});assert.equal(f.intervals.size,0);f.env.dispatchEvent({type:'pageshow',persisted:true});await settle();assert.equal(f.calls.length,3);assert.equal(f.intervals.size,1);f.component.destroy();assert.equal(f.intervals.size,0);assert.equal(f.timeouts.size,0);assert.equal([...f.doc.events.values()].reduce((n,events)=>n+events.size,0),0);
 });
-test('chart failures keep source conditions and a different selected range remains usable',async t=>{
- const f=fixture();t.after(()=>f.component.destroy());await f.component.refresh();const chart=part(cards(f)[0],'chart');find(chart,node=>node.tagName==='img').dispatchEvent({type:'error'});assert.match(chart.textContent,/日K载入失败/);assert.match(f.el('results').textContent,/B 买入参考 > 10.1/);const range=find(chart,node=>node.tagName==='select');range.value='120';range.dispatchEvent({type:'change'});assert.match(find(chart,node=>node.tagName==='img').getAttribute('src'),/window=120$/);assert.equal(f.calls.length,1);
+test('chart failures only affect the current visible image and retry after the next successful batch read',async t=>{
+ const f=fixture();t.after(()=>f.component.destroy());await f.component.refresh();
+ const chart=part(cards(f)[0],'chart'),image=()=>find(chart,node=>node.tagName==='img'),range=find(chart,node=>node.tagName==='select');
+ const select=value=>{range.value=value;range.dispatchEvent({type:'change'});};
+ const old60=image();
+ select('120');
+ const detached120=image(),url=detached120.getAttribute('src');
+ assert.match(url,/window=120$/);
+ old60.dispatchEvent({type:'error'});
+ assert.equal(image(),detached120,'the previous range cannot replace the current image');
+ assert.equal(f.component.getState().chartErrors.size,0);
+ f.change('query','000001');
+ Object.assign(detached120,{complete:true,naturalWidth:0});
+ detached120.dispatchEvent({type:'error'});
+ assert.equal(f.component.getState().chartErrors.size,0,'a filtered-out card cannot publish an image failure');
+ f.change('query','');
+ assert.notEqual(image(),detached120);
+ const sibling=cards(f)[1],siblingBody=part(sibling,'research-body'),siblingChild=siblingBody.firstElementChild;
+ image().dispatchEvent({type:'error'});
+ assert.match(chart.textContent,/日K载入失败/);
+ assert.match(f.el('results').textContent,/B 买入参考 > 10.1/);
+ assert.equal(siblingBody.firstElementChild,siblingChild,'a single broken image does not rerender the other cards');
+ select('60');
+ assert.match(image().getAttribute('src'),/window=60$/);
+ select('120');
+ assert.equal(image(),null);
+ assert.equal(f.calls.length,1,'an image event does not start a batch poll');
+ f.setResponse(()=>({ok:false,status:503}));await f.component.refresh();
+ assert.match(chart.textContent,/日K载入失败/);
+ const siblingImage=find(part(sibling,'chart'),node=>node.tagName==='img');
+ f.setResponse(null);await f.component.refresh();
+ assert.equal(image().getAttribute('src'),url,'the same generation and window can retry after a good batch read');
+ assert.equal(find(part(sibling,'chart'),node=>node.tagName==='img'),siblingImage);
+ assert.equal(f.component.getState().chartErrors.size,0);
 });
 test('schema and phase contract reject incomplete batches external charts fabricated observations and mixed phase rows',()=>{
  for(const mutate of [v=>v.schema='other',v=>v.close.data.completed=false,v=>v.close.data.datasetBound=false,v=>v.close.data.current[0].phase='a14',v=>v.close.data.current[0].reference.close=null,v=>v.close.data.current[0].chartUrls[60]='https://other.invalid/chart.svg',v=>v.close.data.tracks[0].observations[1].returnPercent=0,v=>v.close.data.tracks[0].observations[1]=observation(1,{targetDay:'2026-11-26',status:'ready',returnPercent:0}),v=>v.close.data.tracks[0].observations[1]=observation(1,{targetDay:'2026-11-24',status:'ready',returnPercent:0}),v=>v.close.data.current.push(clone(v.close.data.current[0]))]){const data=envelope();mutate(data);assert.throws(()=>ui.validate(data));}
