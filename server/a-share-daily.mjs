@@ -426,7 +426,7 @@ async function main() {
     const control = new AbortController();
     for (const event of ['SIGTERM', 'SIGINT']) process.once(event, () => control.abort(Error('任务被停止，已完成日线留待续跑；正式结果保持不变。')));
     const run=process.argv.includes('--rebuild-current-entry')?rebuildCurrentEntries:process.argv.includes('--recompute-cache')?recomputeFromCache:collect;
-    const retention={dir,booksDb:process.env.BOOKS_DB,hotGenerations:Number(process.env.A_SHARE_HOT_GENERATIONS||2),reserveBytes:Number(process.env.A_SHARE_ARCHIVE_RESERVE_BYTES||1073741824)};
+    const retention={dir,booksDb:process.env.BOOKS_DB,hotGenerations:Number(process.env.A_SHARE_HOT_GENERATIONS||1),reserveBytes:Number(process.env.A_SHARE_ARCHIVE_RESERVE_BYTES||1073741824)};
     await runRetention(retention);
     try{await assertCollectionSpace({dir,reserveBytes:retention.reserveBytes,batchBytes:Number(process.env.A_SHARE_BATCH_RESERVE_BYTES||1073741824)});}
     catch(error){

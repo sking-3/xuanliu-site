@@ -239,17 +239,71 @@
    const labels={bull:'上升趋势',bear:'下降趋势',sideways:'震荡或过渡'};
    return '同市场状态 '+labels[value.regime]+' · '+value.label+' · 3日样本 '+number(value.sampleCount)+'（'+number(value.stockCount)+'只 / '+number(value.signalDayCount)+'个信号日） · 平均价格变化 '+percent(value.meanReturnPercent)+' · 最差回撤 '+(finite(value.worstDrawdownPercent)?number(value.worstDrawdownPercent)+'%':'—')+' · 未扣成本'+(value.adequate?'':' · 样本不足');
   }
-  function renderInstitutions(host,row){
+  function renderInstitutions(host,row,review){
    const events=eventsFor(state.institutions,row.code);
    if(!events.length){host.replaceChildren(text('p',state.institutions.reason||'暂无已核验的机构披露。'));return;}
+   const returnsById=new Map((review?.events||[]).map(event=>[event.id,event]));
    const nodes=[];if(state.institutions.status!=='ready'||state.institutions.partial)nodes.push(text('p',state.institutions.reason||'机构披露仅含已完成的部分记录。'));
    for(const event of events){
     nodes.push(text('p',event.title));
     if(event.summary)nodes.push(text('p',event.summary));
     const published=event.precision==='day'?event.sourceDate+'（日期精度）':event.sourceDate+' '+clockFormatter.format(new Date(event.publishedAt))+' 北京（分钟精度）';
     nodes.push(text('p','披露 '+published+' · 首次发现 '+stamp(event.firstSeenAt)+' · 读取检查 '+stamp(state.institutions.checkedAt)));
+    const match=returnsById.get(event.id);
+    if(match&&match.url===event.url&&match.anchorDay){
+     const returns=[1,5,20].filter(horizon=>finite(match.returns[horizon])).map(horizon=>horizon+'日 '+percent(match.returns[horizon]).replace('%','')+' 个百分点');
+     if(returns.length)nodes.push(text('p','回看基准 '+match.anchorDay+' · '+returns.join(' · ')));
+    }
     const link=text('a','原始披露');link.href=event.url;link.target='_blank';link.rel='noopener noreferrer';nodes.push(link);
    }host.replaceChildren(...nodes);
+  }
+  function evidenceTable(label,headers,rows){
+   const table=doc.createElement('table'),head=doc.createElement('tr'),body=doc.createElement('tbody');
+   table.setAttribute('aria-label',label);
+   for(const header of headers){
+    const cell=text('th',header);cell.setAttribute('scope','col');head.append(cell);
+   }
+   for(const cells of rows){
+    const tr=doc.createElement('tr');tr.append(...cells.map(value=>text('td',value)));body.append(tr);
+   }
+   const thead=doc.createElement('thead');thead.append(head);table.append(thead,body);return table;
+  }
+  function renderLadder(host,row,report){
+   const limit=row.research?.position?.limitUp,evidence=report.cardEvidence,ladder=evidence?.ladder;
+   host.hidden=row.phase!=='close'||(limit?.atLimit!==true&&row.familyId!=='close-limitup-watch');
+   if(host.hidden)return;
+   if(!ladder?.sections?.length){host.replaceChildren(text('p','本批近涨停梯队待计算。'));return;}
+   const name=boards=>boards===null?'板数待核':boards===1?'首板':boards+'连板';
+   const title=text('h3','收盘近涨停梯队');
+   const own=limit?name(limit.consecutiveCount)+(limit.onePrice?' · 一字形态，等待下个交易日重新核验':''):'';
+   const source=text('p',[own,'沪深主板 '+number(ladder.coverage.currentComparable)+' 只可核',report.day+' 收盘','TickFlow 前复权日线','读取 '+stamp(ladder.fetchedAt)].filter(Boolean).join(' · '));
+   const rows=ladder.sections.map(section=>[
+    name(section.boards),number(section.count)+(section.onePriceCount?'（'+section.onePriceCount+' 一字）':''),
+    section.priorCount?section.continued+'/'+section.comparable+'（原 '+section.priorCount+'）':'—',
+    percent(section.meanReturnPercent)
+   ]);
+   host.replaceChildren(title,source,evidenceTable('收盘近涨停梯队和前日晋级',['梯队','今日只数','前日晋级／可比','前日组均涨跌'],rows),
+    text('p','前日组取 '+ladder.previousDay+' 同档股票，按今收盘核对。日线估算，首封、开板次数及板块待核。'));
+  }
+  function renderEventReview(host,row,report){
+   host.hidden=row.phase!=='close';
+   if(host.hidden)return;
+   const evidence=report.cardEvidence,review=evidence?.eventsByCode?.[row.code],title=text('h3','事件回看');
+   if(!review?.events?.length){
+    host.replaceChildren(title,text('p',evidence?'目前归档里暂无可回看的已核验事件。':'本批事件回看待计算。'));return;
+   }
+   const kinds={repurchase:'回购',shareholder_increase:'股东增持',shareholder_decrease:'股东减持',research_visit:'机构调研'};
+   const nodes=[title,text('p','巨潮公告 '+review.basis.from+' 至 '+review.basis.to+' · TickFlow 日线截至 '+report.day+' · 计算 '+stamp(evidence.computedAt)),
+    text('p','以公告后首个可用的交易日收盘为基准，精确到分钟且在收盘前披露的可用当日收盘。收益为个股相对沪深300的百分点。')];
+   for(const group of review.groups){
+    const name=kinds[group.kind]||group.kind;
+    const rows=group.counts.map(value=>[
+     value.horizon+'日',number(value.sampleCount),percent(value.medianExcessPercent).replace('%',''),finite(value.upPercent)?number(value.upPercent)+'%':'—',
+     value.pendingCount+'/'+value.missingCount
+    ]);
+    nodes.push(text('p',name),evidenceTable(name+'相对收益',['区间','样本','中位超额','跑赢比例','待满／缺价'],rows));
+   }
+   host.replaceChildren(...nodes);
   }
   function card(row,report,alternatives){
    const key=row.phase+':'+row.code;let record=state.cards.get(key);
@@ -267,12 +321,15 @@
    }
    record.node.dataset.code=row.code;record.node.dataset.phase=row.phase;record.node.dataset.conditionId=row.id;
    record.part('name').textContent=row.name;record.part('code').textContent=row.code;
-   record.part('institution').querySelector('summary').textContent=hasInstitutionEvidence(state.institutions,row.code)?'机构与公开披露':'公开披露';
+   const review=report.cardEvidence?.eventsByCode?.[row.code],hasLadder=row.research?.position?.limitUp?.atLimit===true&&report.cardEvidence?.ladder?.sections?.length;
+   record.part('research').querySelector('summary').textContent=hasLadder?'个股研究与涨停梯队':'个股研究';
+   record.part('institution').querySelector('summary').textContent=review?'公开披露与事件回看':hasInstitutionEvidence(state.institutions,row.code)?'机构与公开披露':'公开披露';
    record.part('stage').textContent=datedState(row);
    record.part('reason').textContent=referenceText(row)+(alternatives.length?' · 共 '+(alternatives.length+1)+' 条条件':'');
    record.part('position').hidden=false;record.part('position').textContent=positionText(row);renderPlan(record,row);
    record.part('source').textContent=row.sourceId+' · '+row.day+' '+phaseLabels[row.phase]+' · 来源 '+stamp(row.asOf)+' · 读取 '+stamp(row.sourceFetchedAt);
-   renderResearch(record.part('research-body'),row,report,alternatives);renderAnalogue(record.part('analogue'),row);renderInstitutions(record.part('institution-body'),row);renderChart(record,row);
+   renderResearch(record.part('research-body'),row,report,alternatives);renderLadder(record.part('ladder'),row,report);renderAnalogue(record.part('analogue'),row);
+   renderInstitutions(record.part('institution-body'),row,review);renderEventReview(record.part('event-review'),row,report);renderChart(record,row);
    for(const name of ['research','institution'])record.part(name).open=state.expanded.get(key)?.has(name)||false;
    return record.node;
   }

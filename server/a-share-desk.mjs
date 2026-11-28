@@ -7,20 +7,59 @@ import {readStoredFile,readStoredJson} from './a-share-retention.mjs';
 import {readPresentedChart} from './a-share-chart-presentation.mjs';
 import {runOpportunityTracking,viewOpportunityWorkbench,directoryName as trackingDirectory,version as trackingVersion,schema as trackingSchema} from './a-share-opportunity-tracking.mjs';
 import {precomputeMarketPreference,filename as preferenceFilename,version as preferenceVersion} from './a-share-market-preference.mjs';
-import {collectInstitutionDisclosures,readInstitutionDisclosures} from './a-share-institution-disclosures.mjs';
+import {collectInstitutionDisclosures,readInstitutionDisclosures,sourceId as disclosureSourceId} from './a-share-institution-disclosures.mjs';
 import {precomputeDeskWatches,filename as watchFilename,version as watchVersion,schema as watchSchema,chartDirectoryName as watchChartDirectory} from './a-share-desk-watches.mjs';
 import {writeIntradayCharts} from './a-share-intraday-chart.mjs';
 import {precomputeMarketPosition,filename as positionFilename} from './a-share-market-position.mjs';
 import {precomputeDecisionAnalogues,filename as analogueFilename} from './a-share-decision-analogues.mjs';
 import {precomputeDecisionContext,enrichDecisionContext,validateDecisionContext,filename as contextFilename,version as contextVersion,chartDirectoryName as contextChartDirectory} from './a-share-decision-context.mjs';
+import {readHistoryLines} from './a-share-entry-precompute.mjs';
+import {createLimitLadder} from './a-share-limit-ladder.mjs';
+import {eventReview} from './a-share-event-review.mjs';
 
 export const schema='books.a-share.desk.v1',directoryName='stock-desk-v1';
 const require=createRequire(import.meta.url),same=(a,b)=>['generation','sourceId','day','asOf'].every(key=>a?.[key]===b?.[key]);
 const generation=value=>/^[0-9TZ-]{1,80}$/.test(value||''),mainBoard=value=>/^(?:(?:600|601|603|605)\d{3}\.SH|(?:000|001|002|003)\d{3}\.SZ)$/.test(value||'');
 const day=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value+'T00:00:00Z'))&&new Date(value+'T00:00:00Z').toISOString().slice(0,10)===value;
 const cnDay=value=>new Date(value+8*3600000).toISOString().slice(0,10),stamp=now=>new Date(now()).toISOString();
+const cardEvidenceFile='card-evidence-v1.json',cardEvidenceSchema='books.a-share.card-evidence.v1';
 async function optional(file){try{return await readStoredJson(file);}catch(error){if(error.code==='ENOENT')return null;throw error;}}
 async function save(file,value){await writeFile(file+'.tmp',JSON.stringify(value));await rename(file+'.tmp',file);}
+
+async function readCardEvidence(target,batch){
+  const evidence=await optional(join(target,cardEvidenceFile));
+  if(evidence&&(evidence.schema!==cardEvidenceSchema||!same(evidence,batch)||!Array.isArray(evidence.ladder?.sections)||!evidence.eventsByCode))throw Error('股票卡片证据与已完成收盘批次不一致。');
+  return evidence;
+}
+
+async function precomputeCardEvidence({target,historyFile,batch,position,institutions,now,signal,onProgress}){
+  const checkedAt=institutions.checkedAt||null,status=institutions.status||'unconfigured';
+  const cached=await readCardEvidence(target,batch);
+  if(cached&&cached.disclosures.checkedAt===checkedAt&&cached.disclosures.status===status)return cached;
+  const computedAt=stamp(now),eventsByCode={},seen=new Set();
+  let reference,ladder;
+  for await(const line of readHistoryLines(historyFile)){
+    signal?.throwIfAborted();
+    const record=JSON.parse(line);
+    if(!reference){
+      if(record.schema!=='books.a-share.history.v1'||!same(record,batch)||record.total!==batch.total||record.reference?.code!=='000300.SH'||record.reference.bars?.at(-1)?.date!==batch.day)throw Error('股票卡片证据的日线和沪深300与收盘批次不一致。');
+      reference=record.reference;ladder=createLimitLadder(reference,position);continue;
+    }
+    const {stock,source}=record;
+    if(!mainBoard(stock?.code)||seen.has(stock.code)||source?.sourceId!==batch.sourceId||source.day!==batch.day||source.adjustment!=='qfq'||!Array.isArray(source.bars))throw Error('股票卡片证据的证券或行情来源不一致。');
+    seen.add(stock.code);ladder.observe(stock,source);
+    const events=institutions.byCode?.[stock.code];
+    if(events?.length){
+      const review=eventReview({events,bars:source.bars,reference,day:batch.day,checkedAt:computedAt});
+      if(review)eventsByCode[stock.code]=review;
+    }
+    if(seen.size%200===0)await onProgress({checked:seen.size,total:batch.total});
+  }
+  if(!ladder||seen.size!==batch.total)throw Error('股票卡片证据的日线名册不完整。');
+  const evidence={schema:cardEvidenceSchema,generation:batch.generation,sourceId:batch.sourceId,day:batch.day,asOf:batch.asOf,computedAt,ladder:ladder.finish(),
+    disclosures:{sourceId:disclosureSourceId,status,checkedAt,reason:institutions.reason||null},eventsByCode};
+  signal?.throwIfAborted();await save(join(target,cardEvidenceFile),evidence);return evidence;
+}
 
 function validatePreference(value,batch){
   if(value?.schema!=='books.a-share.market-preference.v1'||value.version!==preferenceVersion||value.completed!==true||value.datasetBound!==true||!same(value,batch)||value.policy?.horizon!==3||value.policy.minSamples!==30||value.policy.minStocks!==10||value.policy.minSignalDays!==10||value.eligibleForSelection!==false||!Array.isArray(value.byRegime)||!Array.isArray(value.adequateRanking))throw Error('Workbench market preference differs from the completed source batch');
@@ -83,6 +122,13 @@ export async function readStockDesk({dir,now=Date.now()}={}){
         const context=await readStoredJson(join(target,contextFilename+'.json')),position=await readStoredJson(join(target,positionFilename+'.json')),analogues=await readStoredJson(join(target,analogueFilename+'.json'));
         view=enrichDecisionContext(view,context,position,analogues,now);
       }
+      try{
+        const evidence=await readCardEvidence(target,marker);
+        if(evidence){
+          const codes=new Set(view.current.map(row=>row.code));
+          view.cardEvidence={...evidence,eventsByCode:Object.fromEntries(Object.entries(evidence.eventsByCode).filter(([code])=>codes.has(code)))};
+        }
+      }catch{view.cardEvidence=null;}
       close={status:'ready',data:view};
     }
   }catch(error){close={status:'unavailable',data:null,reason:error.message};}
@@ -176,6 +222,15 @@ export async function runStockDesk({dir,siteDir,now=Date.now,signal,onProgress=(
     const analogues=await precomputeDecisionAnalogues({historyFile,target,batch,position,now,signal,onProgress:progress});
     await progress({stage:'decision-context',checked:0,total:batch.total});
     await precomputeDecisionContext({dir,historyFile,target,batch,position,analogues,nextSessionDay:nextVerifiedSession(require(join(siteDir,'market-calendar.js')),batch.day),writeChart:writeIntradayCharts,now,signal,onProgress:progress});
+    await progress({stage:'card-evidence',checked:0,total:batch.total,chartHistoryExcluded:watches.summary.chartHistoryExcluded||0});
+    try{
+      const evidence=await precomputeCardEvidence({target,historyFile,batch,position,institutions,now,signal,onProgress:progress});
+      attempt.checked=batch.total;
+      attempt.cardEvidence={status:'ready',computedAt:evidence.computedAt,disclosures:evidence.disclosures,limitUpSections:evidence.ladder.sections.length,eventStockCount:Object.keys(evidence.eventsByCode).length};
+    }catch(error){
+      signal?.throwIfAborted();
+      attempt.cardEvidence={status:'failed',reason:error.message};
+    }
     const current=await readStoredJson(join(dir,'current.json'));if(!same(current,batch))throw Error('Workbench source generation changed during production');
     signal?.throwIfAborted();await save(join(root,'current.json'),{schema,decisionContextVersion:contextVersion,...Object.fromEntries(['generation','sourceId','day','asOf'].map(key=>[key,batch[key]]))});
     await progress({status:'complete',stage:'published',finishedAt:stamp(now)});return {attempt};

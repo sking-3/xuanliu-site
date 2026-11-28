@@ -75,7 +75,7 @@ export async function precomputeDeskWatches({historyFile,target,batch,institutio
  try{previous=await readStoredJson(path);}catch(error){if(error.code!=='ENOENT')throw error;}
  if(previous){if(previous.schema!==schema||previous.version!==version||previous.completed!==true||previous.datasetBound!==true||!same(previous,batch)||previous.summary?.universeCount!==batch.total)throw Error('Desk watch existing report differs from this source batch');return previous;}
  await mkdir(target,{recursive:true});const stage=await mkdtemp(join(target,'.desk-watches-')),directory=join(stage,chartDirectoryName),current=[],charts=[],seen=new Set();let header,dates;
- const counts={processed:0,readyToday:0,riskExcluded:0,missingBasis:0,existingCoreExcluded:0,limitupListingUnknown:0,limitupNewListingExcluded:0,limitupFlatExcluded:0,institutionHeatExcluded:0,institutionNotEarlyExcluded:0};
+ const counts={processed:0,readyToday:0,riskExcluded:0,missingBasis:0,chartHistoryExcluded:0,existingCoreExcluded:0,limitupListingUnknown:0,limitupNewListingExcluded:0,limitupFlatExcluded:0,institutionHeatExcluded:0,institutionNotEarlyExcluded:0};
  try{
   await mkdir(directory);
   for await(const line of readHistoryLines(historyFile)){
@@ -114,10 +114,12 @@ export async function precomputeDeskWatches({historyFile,target,batch,institutio
     const byDay=new Map(bars.map(bar=>[bar.date,bar]));let first=dates.length;
     while(first>Math.max(0,dates.length-120)&&validBar(byDay.get(dates[first-1])))first--;
     const chartBars=dates.slice(first).map(date=>byDay.get(date));
-    if(chartBars.length<20)throw Error('Desk watch chart has fewer than twenty continuous valid sessions');
-    for(const row of rows)row.research.chartBasis={firstDate:chartBars[0].date,lastDate:batch.day,continuousSessions:chartBars.length,missingOrInvalidPastBarsNotFilled:true};
-    await writeChart({directory,row:rows[0],bars:chartBars});await checkCharts(directory,stock.code);current.push(...rows);
-    for(const window of windows){const actualCandles=Math.min(window,chartBars.length);charts.push({...Object.fromEntries(binding.map(key=>[key,batch[key]])),code:stock.code,window,requestedWindow:window,actualCandles,firstDate:chartBars.at(-actualCandles).date,lastDate:batch.day,path:chartDirectoryName+'/'+stock.code+'-'+window+'.svg',priceBasis:'first-close-percent'});}
+    if(chartBars.length<20)counts.chartHistoryExcluded++;
+    else{
+     for(const row of rows)row.research.chartBasis={firstDate:chartBars[0].date,lastDate:batch.day,continuousSessions:chartBars.length,missingOrInvalidPastBarsNotFilled:true};
+     await writeChart({directory,row:rows[0],bars:chartBars});await checkCharts(directory,stock.code);current.push(...rows);
+     for(const window of windows){const actualCandles=Math.min(window,chartBars.length);charts.push({...Object.fromEntries(binding.map(key=>[key,batch[key]])),code:stock.code,window,requestedWindow:window,actualCandles,firstDate:chartBars.at(-actualCandles).date,lastDate:batch.day,path:chartDirectoryName+'/'+stock.code+'-'+window+'.svg',priceBasis:'first-close-percent'});}
+    }
    }
    if(counts.processed%100===0)await onProgress({stage:'desk-watches',checked:counts.processed,total:batch.total});
   }

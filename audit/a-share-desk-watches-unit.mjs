@@ -91,7 +91,9 @@ test('requires independently restorable derived charts before completing a watch
 test('old invalid history never contaminates the current continuous chart or gets repaired with invented candles',async t=>{
  const row=record();for(const bar of row.source.bars.slice(0,9))bar.open=bar.high=bar.low=bar.close=0;
  const original=structuredClone(row),f=await fixture(t,[row]),result=await f.run();assert.equal(f.calls[0].count,61);assert.equal(result.current[0].research.chartBasis.continuousSessions,61);assert.equal(result.charts.find(chart=>chart.window===120).actualCandles,61);assert.equal(result.charts.find(chart=>chart.window===120).firstDate,dates[9]);assert.deepEqual(f.records[0],original);
- const g=await fixture(t);g.records[0].source.bars.splice(-10,1);await g.save();await assert.rejects(g.run(),/twenty continuous/);assert.deepEqual(await readdir(g.target),[]);
+ const g=await fixture(t,[record(),record('600001.SH')]);g.records[0].source.bars.splice(-10,1);await g.save();
+ const partial=await g.run();assert.equal(partial.summary.chartHistoryExcluded,1);assert.equal(partial.completed,true);
+ assert.deepEqual(partial.current.map(item=>item.code),['600001.SH']);assert.equal(g.calls.length,1);
 });
 test('completed same-generation report is frozen and later repeats never backdate or replace its first-seen rows',async t=>{
  const f=await fixture(t),first=await f.run(),body=await readFile(join(f.target,filename+'.json'),'utf8');await writeFile(f.historyFile,'broken');
