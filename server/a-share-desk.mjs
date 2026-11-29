@@ -142,6 +142,22 @@ export async function readStockDesk({dir,now=Date.now()}={}){
       close={status:'ready',data:view};
     }
   }catch(error){close={status:'unavailable',data:null,reason:error.message};}
+  if(!Object.hasOwn(close,'reason')){
+    const daily=await optional(join(dir,'status.json')).catch(()=>null);
+    const [issue]=[attempt,daily?.attempt].filter(item=>{
+      if(!item||typeof item.finishedAt!=='string')return false;
+      const finishedAt=Date.parse(item.finishedAt);
+      if(!Number.isFinite(finishedAt)||finishedAt>now)return false;
+      const dated=day(item.day)&&item.day<=cnDay(finishedAt);
+      if(close.data?(!dated||item.day<=close.data.day):(!dated&&item.day!=null))return false;
+      if(item===daily?.attempt&&item.status==='waiting_source')return dated;
+      return item.status==='failed'&&typeof item.error==='string'&&Boolean(item.error.trim());
+    }).sort((a,b)=>(b.day||'').localeCompare(a.day||'')||Date.parse(b.finishedAt)-Date.parse(a.finishedAt));
+    if(issue){
+      const reason=issue.status==='waiting_source'?'来源尚未发布 '+issue.day+' 的完整日线。':issue.error;
+      close={...close,status:'unavailable',reason};
+    }
+  }
   try{a14=projectA14(await readA14(dir,now),close.data,now);}catch(error){a14={status:'unavailable',reason:error.message,data:null};}
   return {schema,close,a14,institutions,attempt};
 }

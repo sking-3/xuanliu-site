@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,mkdir,writeFile,readFile,rm,unlink} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
+import {gzipSync} from 'node:zlib';
 import {collectIntradayPreselection,recheckIntradayCandidate,parseTencentQuotes,sourceId} from '../server/a-share-intraday-preselection.mjs';
 import {closeCandidateVersion} from '../server/a-share-entry-current.mjs';
 import calendar from '../market-calendar.js';
@@ -41,12 +42,85 @@ test('invalidation, opening gap and overheating remove candidates while an untri
 async function fixture(t,count=6){
  const dir=await mkdtemp(join(tmpdir(),'books-a14-'));t.after(()=>rm(dir,{recursive:true,force:true}));const target=join(dir,'generations',generation),raw=join(dir,'private','generations',generation);await mkdir(join(target,'entry-current-v2'),{recursive:true});await mkdir(raw,{recursive:true});
  const batch={generation,sourceId:historySource,day:historyDay,asOf:historyDay+'T15:00:00+08:00',total:1000,ready:1000,fullMarket:true},parents=Array.from({length:count},(_,i)=>parent(String(600001+i)+'.SH'));
- await writeFile(join(dir,'current.json'),JSON.stringify(batch));await writeFile(join(target,'complete.json'),JSON.stringify({...batch,completed:true,closeCandidateVersion}));await writeFile(join(target,'entry-current-v2/report.json'),JSON.stringify({...batch,schema:'books.a-share.entry-current.v1',version:closeCandidateVersion,datasetBound:true,completed:true,current:parents}));
+ const entryFile=join(target,'entry-current-v2/report.json');
+ await writeFile(join(dir,'current.json'),JSON.stringify(batch));await writeFile(join(target,'complete.json'),JSON.stringify({...batch,completed:true,closeCandidateVersion}));await writeFile(entryFile,JSON.stringify({...batch,schema:'books.a-share.entry-current.v1',version:closeCandidateVersion,datasetBound:true,completed:true,current:parents}));
  await writeFile(join(raw,'history-all.ndjson'),[{schema:'books.a-share.history.v1',...batch,historyRequested:500,reference:{code:'000300.SH',bars:prices}},...parents.map(stock=>({stock,source:source()}))].map(JSON.stringify).join('\n'));
  let clock=Date.parse(receivedAt);const requests=[],waits=[],calendar={clock:()=>({date:day,time:'140031'}),session:()=>({verified:true,open:true}),latestClosed:()=>({date:historyDay})};
  const fetch=async url=>{requests.push(String(url));const symbols=String(url).split('/q=')[1].split(',');const at=new Date(clock-1000+8*3600000).toISOString().slice(0,19).replace(/[-:T]/g,'');return new Response(symbols.map(symbol=>line(symbol,at)).join('\n'));};
- return {dir,parents,requests,waits,setClock:value=>clock=Date.parse(value),options:{dir,siteDir:process.cwd(),calendar,fetch,now:()=>clock,wait:async ms=>{waits.push(ms);clock+=ms;}}};
+ return {dir,entryFile,parents,requests,waits,setClock:value=>clock=Date.parse(value),options:{dir,siteDir:process.cwd(),calendar,fetch,now:()=>clock,wait:async ms=>{waits.push(ms);clock+=ms;}}};
 }
+async function appendParents(fixture,...parents){
+ const entry=JSON.parse(await readFile(fixture.entryFile));
+ entry.current.push(...parents);
+ await writeFile(fixture.entryFile,JSON.stringify(entry));
+}
+async function legacyCapture(fixture,filename){
+ const file=join(fixture.dir,'intraday-preselection-v1/days',day,filename),report=JSON.parse(await readFile(file));
+ delete report.method.shortlistPolicy;
+ const body=JSON.stringify(report);
+ await writeFile(file,body);
+ await writeFile(file+'.gz',gzipSync(body));
+ await appendParents(fixture,...fixture.parents.map(row=>({...row,setupId:row.code+':2026-11-24',trigger:{above:10.1},invalidation:{below:9.7},distanceToTriggerPct:-.99})));
+ return report;
+}
+
+test('a new shortlist keeps the nearest setup per stock, the previous tie choice and the 20-stock limit',async t=>{
+ const f=await fixture(t,21),[nearest,tied]=f.parents;
+ const farther={...nearest,setupId:nearest.code+':2026-11-24',trigger:{above:10.4},invalidation:{below:9.7},distanceToTriggerPct:-3.85};
+ const sameDistance={...tied,setupId:tied.code+':2026-11-24',invalidation:{below:9.7}};
+ await appendParents(f,farther,sameDistance);
+
+ const {attempt,lastSuccess}=await collectIntradayPreselection(f.options);
+ assert.equal(attempt.status,'complete');
+ assert.equal(attempt.requests,4);
+ assert.equal(lastSuccess.summary.shortlistCount,20);
+ assert.deepEqual(lastSuccess.current.map(row=>row.code),f.parents.slice(0,20).map(row=>row.code));
+ const [first,second]=lastSuccess.current;
+ assert.equal(first.setupId,nearest.setupId);
+ assert.equal(first.state,'triggered_B');
+ assert.deepEqual(first.reference,{close:10.25,trigger:10.2,invalidation:9.5});
+ assert.equal(second.setupId,sameDistance.setupId);
+ assert.equal(second.reference.invalidation,9.7);
+ assert.equal(lastSuccess.method.shortlistPolicy,'closest-b-per-symbol-v1');
+});
+
+test('an unmarked completed shortlist restores its original setup and published pointer without new quotes',async t=>{
+ const f=await fixture(t,1),root=join(f.dir,'intraday-preselection-v1'),target=join(root,'days',day);
+ await collectIntradayPreselection(f.options);
+ const legacy=await legacyCapture(f,'report.json'),archive=await readFile(join(target,'report.json'));
+ const chart=await readFile(join(target,'charts/600001.SH-60.svg'));
+ await unlink(join(root,'current.json'));
+ await unlink(join(root,'current.json.gz'));
+
+ const restored=await collectIntradayPreselection(f.options);
+ assert.equal(restored.attempt.status,'no_new_snapshot');
+ assert.equal(restored.attempt.requests,0);
+ assert.equal(f.requests.length,1);
+ assert.deepEqual(restored.lastSuccess,legacy);
+ assert.deepEqual(await readFile(join(root,'current.json')),archive);
+ assert.deepEqual(await readFile(join(target,'report.json')),archive);
+ assert.deepEqual(await readFile(join(target,'charts/600001.SH-60.svg')),chart);
+});
+
+test('an unmarked pending shortlist only retries missing quotes with the original setups and capture times',async t=>{
+ const f=await fixture(t,2),target=join(f.dir,'intraday-preselection-v1/days',day);
+ const first=await collectIntradayPreselection({...f.options,fetch:async()=>new Response(line('sh600001')+line('sh600002','20261126135959'))});
+ assert.equal(first.attempt.status,'waiting_source');
+ const legacy=await legacyCapture(f,'pending.json'),chart=await readFile(join(target,'charts/600001.SH-60.svg'));
+ f.setClock(day+'T14:03:01+08:00');
+
+ const {attempt,lastSuccess}=await collectIntradayPreselection(f.options);
+ assert.equal(attempt.status,'complete');
+ assert.deepEqual(f.requests,['https://qt.gtimg.cn/q=sh600002']);
+ assert.equal(lastSuccess.method.shortlistPolicy,undefined);
+ assert.equal(lastSuccess.generation,legacy.generation);
+ assert.deepEqual(lastSuccess.current[0],legacy.current[0]);
+ assert.deepEqual(lastSuccess.tracks[0],legacy.tracks[0]);
+ assert.deepEqual(await readFile(join(target,'charts/600001.SH-60.svg')),chart);
+ assert.equal(lastSuccess.current[1].setupId,f.parents[1].setupId);
+ assert.equal(lastSuccess.current[1].firstSeenAt,'2026-11-26T06:03:01.000Z');
+});
+
 test('collects at most five symbols per request, freezes one cohort, and a second scheduled check makes no requests',async t=>{
  const f=await fixture(t);const first=await collectIntradayPreselection(f.options);assert.equal(first.attempt.status,'complete');assert.equal(f.requests.length,2);assert.equal(f.waits.length,1);assert.equal(f.waits[0],6500);assert.equal(first.lastSuccess.current.length,6);assert(first.lastSuccess.current.every(row=>row.generation===first.lastSuccess.generation));assert(first.lastSuccess.current.every(row=>row.qualified===false&&row.phase==='a14'));assert.equal(new Set(first.lastSuccess.current.map(row=>row.receivedAt)).size,2);
  const frozen=await readFile(join(f.dir,'intraday-preselection-v1/days',day,'report.json'));const second=await collectIntradayPreselection(f.options);assert.equal(second.attempt.status,'no_new_snapshot');assert.equal(f.requests.length,2);assert.deepEqual(await readFile(join(f.dir,'intraday-preselection-v1/days',day,'report.json')),frozen);
@@ -96,8 +170,8 @@ test('a validated frozen day restores a missing current pointer and failed statu
  const restored=await collectIntradayPreselection({...f.options,fetch:()=>{throw Error('recovery must stay offline');}});assert.equal(restored.attempt.status,'no_new_snapshot');assert.equal(restored.attempt.requests,0);assert.deepEqual(await readFile(join(root,'current.json')),archive);assert.deepEqual(await readFile(join(target,'report.json')),archive);assert.deepEqual(restored.lastSuccess,first.lastSuccess);assert.equal(JSON.parse(await readFile(join(root,'status.json'))).status,'no_new_snapshot');
 });
 
-test('wrong day, source, cohort identity, history binding or changed frozen episodes cannot be recovered into the published pointer',async t=>{
- const changes=[report=>report.day=historyDay,report=>report.generation=day+'-1',report=>report.sourceId='wrong-source',report=>report.phase='close',report=>report.historyGeneration='2026-11-25-2',report=>report.computedAt=day+'T14:11:00+08:00',report=>report.current[0].id='wrong',report=>report.current[0].firstSeenAt=day+'T13:59:59+08:00',report=>{report.current[0].state='watch';report.tracks[0].original.state='watch';},report=>report.tracks[0].original.reference.close=12,report=>report.current[0].chartUrls[60]='/private/wrong.svg'];
+test('wrong day, source, shortlist policy, cohort identity, history binding or changed frozen episodes cannot be recovered into the published pointer',async t=>{
+ const changes=[report=>report.day=historyDay,report=>report.generation=day+'-1',report=>report.sourceId='wrong-source',report=>report.phase='close',report=>report.historyGeneration='2026-11-25-2',report=>report.computedAt=day+'T14:11:00+08:00',report=>report.method.shortlistPolicy='unknown',report=>report.current[0].id='wrong',report=>report.current[0].firstSeenAt=day+'T13:59:59+08:00',report=>{report.current[0].state='watch';report.tracks[0].original.state='watch';},report=>report.tracks[0].original.reference.close=12,report=>report.current[0].chartUrls[60]='/private/wrong.svg'];
  for(const change of changes){const f=await fixture(t,1),root=join(f.dir,'intraday-preselection-v1');await collectIntradayPreselection(f.options);const before=await readFile(join(root,'current.json')),file=join(root,'days',day,'report.json'),report=JSON.parse(await readFile(file));change(report);await writeFile(file,JSON.stringify(report));const bad=await collectIntradayPreselection({...f.options,fetch:()=>{throw Error('invalid recovery must not contact source');}});assert.equal(bad.attempt.status,'failed');assert.equal(bad.attempt.requests,0);assert.deepEqual(await readFile(join(root,'current.json')),before);assert.equal(await readFile(file,'utf8'),JSON.stringify(report));}
 });
 

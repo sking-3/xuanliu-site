@@ -13,10 +13,22 @@ import {closeCandidateVersion} from './a-share-entry-current.mjs';
 const require=createRequire(import.meta.url);
 export const sourceId='tencent-public-stock-quotes-v1',version='books.a-share.a14.2026-11-25.v1',directoryName='intraday-preselection-v1';
 export const schedule='交易日14:00:30采集小名单，14:03与14:07补查；拒绝访问后停止，最多20只，不扫描全市场';
+const closestShortlistPolicy='closest-b-per-symbol-v1';
 const stamp=now=>new Date(now()).toISOString(),finite=value=>Number.isFinite(value)&&value>0;
 const same=(a,b)=>['generation','sourceId','day','asOf'].every(key=>a?.[key]===b?.[key]);
 async function optional(file){try{return await readStoredJson(file);}catch(error){if(error.code==='ENOENT')return null;throw error;}}
 async function save(file,value){const body=JSON.stringify(value);await writeFile(file+'.tmp',body);await rename(file+'.tmp',file);await writeFile(file+'.gz.tmp',gzipSync(body));await rename(file+'.gz.tmp',file+'.gz');}
+
+function selectParents(rows,legacy){
+ const distance=row=>Math.abs(row.distanceToTriggerPct);
+ const ordered=rows.filter(row=>row.stage==='waiting_breakout'&&row.remainingSessions>0).sort((a,b)=>distance(a)-distance(b));
+ const byCode=new Map();
+ for(const row of ordered){
+  const previous=byCode.get(row.code);
+  if(legacy||!previous||distance(row)<=distance(previous))byCode.set(row.code,row);
+ }
+ return [...byCode.values()].slice(0,20);
+}
 
 function validateCapture(report,{day,batch,parents,checked,completed}){
  const from=Date.parse(day+'T14:00:00+08:00'),until=Date.parse(day+'T14:10:00+08:00'),computed=Date.parse(report?.computedAt),generated=Number(String(report?.generation).slice(day.length+1)),expected=new Map(parents.map(row=>[row.code,row])),seen=new Set();
@@ -34,8 +46,14 @@ function validateCapture(report,{day,batch,parents,checked,completed}){
  if(Date.parse(report.asOf)!==asOf||report.summary.candidateCount!==report.current.length||report.summary.missingCount!==report.missing.length||report.summary.qualifiedCount!==0)throw Error('14:00归档汇总或来源时间无效');
 }
 
-function captureReport({day,batch,generation,current,missing,parents,now,completed}){
- return {schema:'books.a-share.opportunity-workbench.v1',version:'books.a-share.opportunity-tracking.2026-11-25.v1',phase:'a14',completed,datasetBound:true,generation,sourceId,historyGeneration:batch.generation,historySourceId:batch.sourceId,day,asOf:current.length?current.reduce((min,row)=>row.asOf<min?row.asOf:min,current[0].asOf):stamp(now),computedAt:stamp(now),current,tracks:current.map(row=>({id:row.id,firstSeenAt:row.firstSeenAt,original:structuredClone(row),observations:structuredClone(row.observations)})),summary:{candidateCount:current.length,shortlistCount:parents.length,missingCount:missing.length,qualifiedCount:0},missing,marketContext:{status:'not_recomputed_intraday',historyDay:batch.day},method:{lastBar:'unclosed_at_actual_quote_time',maxSymbols:20,firstSeen:'first_actual_capture_not_backfilled',actualFillVerified:false,...(completed&&missing.some(row=>row.retryable)?{partial:true,reason:'14:07最后补查后仍有报价未就绪；仅发布实际捕获记录，缺项另列。'}:{})}};
+function captureReport({day,batch,generation,current,missing,parents,now,completed,shortlistPolicy}){
+ const method={lastBar:'unclosed_at_actual_quote_time',maxSymbols:20,firstSeen:'first_actual_capture_not_backfilled',actualFillVerified:false};
+ if(shortlistPolicy!==undefined)method.shortlistPolicy=shortlistPolicy;
+ if(completed&&missing.some(row=>row.retryable)){
+  method.partial=true;
+  method.reason='14:07最后补查后仍有报价未就绪；仅发布实际捕获记录，缺项另列。';
+ }
+ return {schema:'books.a-share.opportunity-workbench.v1',version:'books.a-share.opportunity-tracking.2026-11-25.v1',phase:'a14',completed,datasetBound:true,generation,sourceId,historyGeneration:batch.generation,historySourceId:batch.sourceId,day,asOf:current.length?current.reduce((min,row)=>row.asOf<min?row.asOf:min,current[0].asOf):stamp(now),computedAt:stamp(now),current,tracks:current.map(row=>({id:row.id,firstSeenAt:row.firstSeenAt,original:structuredClone(row),observations:structuredClone(row.observations)})),summary:{candidateCount:current.length,shortlistCount:parents.length,missingCount:missing.length,qualifiedCount:0},missing,marketContext:{status:'not_recomputed_intraday',historyDay:batch.day},method};
 }
 
 export function parseTencentQuotes(body,requested){
@@ -79,12 +97,16 @@ export async function collectIntradayPreselection({dir,siteDir,fetch:request=glo
   if(batch.day!==latest?.date||batch.day>=day||!complete.completed||complete.fullMarket!==true||batch.total<1000||!same(complete,batch)||batch.ready/batch.total<.8)throw Error('盘中预选缺少最近完整收盘批次');
   const entry=await readStoredJson(join(dir,'generations',batch.generation,'entry-current-v2/report.json'));
   if(!entry.completed||entry.datasetBound!==true||entry.schema!=='books.a-share.entry-current.v1'||entry.version!==closeCandidateVersion||complete.closeCandidateVersion!==entry.version||!same(entry,batch))throw Error('盘中预选参考位与已完成批次不一致');
-  const parents=[...new Map(entry.current.filter(row=>row.stage==='waiting_breakout'&&row.remainingSessions>0).sort((a,b)=>Math.abs(a.distanceToTriggerPct)-Math.abs(b.distanceToTriggerPct)).map(row=>[row.code,row])).values()].slice(0,20),wanted=new Set(parents.map(row=>row.code)),sources=new Map();
+  const pending=saved?null:await optional(join(target,'pending.json'));
+  const capture=saved||pending,shortlistPolicy=capture?capture.method?.shortlistPolicy:closestShortlistPolicy;
+  if(shortlistPolicy!==undefined&&shortlistPolicy!==closestShortlistPolicy)throw Error('14:00归档小名单选择规则无效');
+  const parents=selectParents(entry.current,shortlistPolicy===undefined);
   if(saved){
    validateCapture(saved,{day,batch,parents,checked:now(),completed:true});
    await save(join(root,'current.json'),saved);attempt.status='no_new_snapshot';attempt.finishedAt=stamp(now);await save(join(root,'status.json'),attempt);return {attempt,lastSuccess:saved};
   }
-  const pending=await optional(join(target,'pending.json'));if(pending)validateCapture(pending,{day,batch,parents,checked:now(),completed:false});
+  if(pending)validateCapture(pending,{day,batch,parents,checked:now(),completed:false});
+  const wanted=new Set(parents.map(row=>row.code)),sources=new Map();
   const current=pending?.current||[],missing=new Map((pending?.missing||parents.map(row=>({code:row.code,reason:'尚未完成本轮报价读取',retryable:true}))).map(row=>[row.code,row])),generation=pending?.generation||day+'-'+now(),retry=parents.filter(row=>missing.get(row.code)?.retryable);
   let header=true,reference;
   for await(const line of readHistoryLines(join(dir,'private','generations',batch.generation,'history-all.ndjson'))){
@@ -103,10 +125,10 @@ export async function collectIntradayPreselection({dir,siteDir,fetch:request=glo
     for(const window of [60,120])result.row.chartUrls[window]='/api/a-share-daily/a14-chart?'+new URLSearchParams({day,code:parent.code,window:String(window)});
     await writeIntradayCharts({directory:join(target,'charts'),row:result.row,bars:result.bars});current.push(result.row);missing.delete(parent.code);
    }
-   await save(join(target,'pending.json'),captureReport({day,batch,generation,current,missing:[...missing.values()],parents,now,completed:false}));
+   await save(join(target,'pending.json'),captureReport({day,batch,generation,current,missing:[...missing.values()],parents,now,completed:false,shortlistPolicy}));
   }
   const outstanding=[...missing.values()],waiting=outstanding.some(row=>row.retryable),lastCheck=now()>=Date.parse(day+'T14:07:00+08:00');
-  const report=captureReport({day,batch,generation,current,missing:outstanding,parents,now,completed:!waiting||lastCheck&&current.length>0});
+  const report=captureReport({day,batch,generation,current,missing:outstanding,parents,now,completed:!waiting||lastCheck&&current.length>0,shortlistPolicy});
   validateCapture(report,{day,batch,parents,checked:now(),completed:report.completed});
   if(!report.completed){attempt.status='waiting_source';attempt.error=current.length?'已保存实际捕获记录，未更新报价的缺项等待下次补查。':'报价尚未更新到14:00时段，等待下次定时补查。';attempt.finishedAt=stamp(now);await save(join(target,'pending.json'),report);await save(join(root,'status.json'),attempt);return {attempt,lastSuccess:previous};}
   await save(join(target,'report.json'),report);await save(join(root,'current.json'),report);attempt.status='complete';attempt.finishedAt=stamp(now);await save(join(root,'status.json'),attempt);return {attempt,lastSuccess:report};

@@ -215,6 +215,22 @@ test('a completed 14 batch with all candidates rejected identifies the actual ze
  assert.match(f.el('error').textContent,/复核明细不完整.*保留上次结果/);
  assert.equal(f.el('a14-reasons').textContent,before);
 });
+test('an empty 14 batch opens automatically and returns to close at 15:00 without polling',async t=>{
+ const f=fixture();t.after(()=>f.component.destroy());
+ const data=envelope(),a14=report('a14');
+ data.close.data=JSON.parse(JSON.stringify(report()).replaceAll('2026-11-25','2026-11-24').replaceAll('2026-11-26','2026-11-25'));data.close.data.version=ui.version;
+ a14.current=[];a14.tracks=[];a14.asOf=a14.computedAt;a14.summary.shortlistCount=0;
+ data.a14={status:'ready',data:a14};
+ f.setNow('2026-11-25T06:03:00Z');f.setPayload(data);await f.component.refresh();
+ assert.equal(f.el('phase').value,'a14');
+ assert.match(f.el('empty').textContent,/本批 14:00/);
+ const timer=[...f.timeouts.values()].find(timer=>timer.ms===57*60000);assert.ok(timer);
+ f.setNow('2026-11-25T07:00:00Z');timer.fn();
+ assert.equal(f.el('phase').value,'close');
+ assert.equal(f.calls.length,1);
+ f.change('phase','a14');
+ assert.match(f.el('empty').textContent,/本批 14:00/);
+});
 test('automatic phase prefers the newer live 14 snapshot then the published same-day close, while explicit phase stays chosen',async t=>{
  const f=fixture();t.after(()=>f.component.destroy());const data=envelope();data.close.data=JSON.parse(JSON.stringify(report()).replaceAll('2026-11-25','2026-11-24').replaceAll('2026-11-26','2026-11-25'));data.close.data.version=ui.version;data.a14={status:'ready',data:report('a14')};f.setNow('2026-11-25T06:05:00Z');f.setPayload(data);await f.component.refresh();assert.equal(f.component.getState().phase,'a14',f.el('error').textContent);assert.equal(f.component.getState().phaseExplicit,false);assert.match(f.el('results').textContent,/14:00/);
  f.setNow('2026-11-25T08:35:00Z');data.close.data=report();f.setPayload(data);await f.component.refresh();assert.equal(f.el('phase').value,'close');assert.equal(cards(f).length,2);f.change('phase','a14');await f.component.refresh();assert.equal(f.el('phase').value,'a14');assert.equal(f.component.getState().phaseExplicit,true);assert.equal(cards(f).length,0);assert.match(f.el('empty').textContent,/已过期/);
@@ -292,6 +308,14 @@ test('expiry timer removes B at the exact deadline even while the next report re
 test('BFCache restoration demotes expired cards before a delayed refresh can resolve',async t=>{
  const f=fixture();t.after(()=>f.component.destroy());await f.component.refresh();f.env.dispatchEvent({type:'pagehide',persisted:true});assert.equal(f.timeouts.size,0);f.setNow('2026-11-26T01:30:00Z');let release;f.setResponse(()=>new Promise(resolve=>release=resolve));f.env.dispatchEvent({type:'pageshow',persisted:true});assert.equal(cards(f).length,0);assert.equal(f.component.getState().loading,true);assert.match(f.el('empty').textContent,/已过期/);release({ok:false,status:503});await settle();assert.equal(cards(f).length,0);assert.equal(f.intervals.size,1);
 });
+test('refresh recovery stays on the tracking tab',async t=>{
+ const f=fixture();t.after(()=>f.component.destroy());await f.component.refresh();f.click('tracking-tab');
+ f.setResponse(async()=>({ok:false,status:503}));await f.component.refresh();
+ assert.match(f.el('error').textContent,/503/);assert.equal(f.el('refresh').hidden,false);assert.equal(f.el('candidates').hidden,true);
+ f.setResponse(null);f.click('refresh');await settle();
+ assert.equal(f.el('refresh').hidden,true);assert.equal(f.el('tracking').hidden,false);
+ assert.equal(f.el('tracking-rows').children.length,2);
+});
 test('native missing-chart records remain honest observations with no legacy chart request',async t=>{
  const f=fixture();t.after(()=>f.component.destroy());const data=envelope();data.close.data.current[0].chartUrls={};data.close.data.current[0].qualified=false;f.setPayload(data);await f.component.refresh();assert.match(part(cards(f)[0],'chart').textContent,/暂无可发布的同批日K/);assert.equal(all(part(cards(f)[0],'chart'),node=>node.tagName==='img').length,0);assert.deepEqual(f.calls.map(call=>call.path),['/api/a-share-daily/workbench']);
 });
@@ -340,6 +364,16 @@ test('chart failures only affect the current visible image and retry after the n
  assert.equal(image().getAttribute('src'),url,'the same generation and window can retry after a good batch read');
  assert.equal(find(part(sibling,'chart'),node=>node.tagName==='img'),siblingImage);
  assert.equal(f.component.getState().chartErrors.size,0);
+});
+test('changing one chart window preserves sibling card content and the current select',async t=>{
+ const f=fixture();t.after(()=>f.component.destroy());await f.component.refresh();
+ const [first,second]=cards(f),select=find(part(first,'chart'),el=>el.tagName==='select');
+ const sibling=part(second,'research-body').firstElementChild;
+ select.focus();select.value='120';select.dispatchEvent({type:'change'});
+ assert.equal(part(second,'research-body').firstElementChild,sibling);
+ assert.equal(find(part(first,'chart'),el=>el.tagName==='select'),select);
+ assert.equal(select.focused,true);
+ assert.match(find(part(first,'chart'),el=>el.tagName==='img').getAttribute('src'),/window=120$/);
 });
 test('schema and phase contract reject incomplete batches external charts fabricated observations and mixed phase rows',()=>{
  for(const mutate of [v=>v.schema='other',v=>v.close.data.completed=false,v=>v.close.data.datasetBound=false,v=>v.close.data.current[0].phase='a14',v=>v.close.data.current[0].reference.close=null,v=>v.close.data.current[0].chartUrls[60]='https://other.invalid/chart.svg',v=>v.close.data.tracks[0].observations[1].returnPercent=0,v=>v.close.data.tracks[0].observations[1]=observation(1,{targetDay:'2026-11-26',status:'ready',returnPercent:0}),v=>v.close.data.tracks[0].observations[1]=observation(1,{targetDay:'2026-11-24',status:'ready',returnPercent:0}),v=>v.close.data.current.push(clone(v.close.data.current[0]))]){const data=envelope();mutate(data);assert.throws(()=>ui.validate(data));}

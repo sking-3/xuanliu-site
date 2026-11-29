@@ -146,11 +146,12 @@
   const groups=new Map(),rank={triggered_B:0,near_B:1,watch:2};
   const distance=row=>finite(row.reference.trigger)&&row.reference.trigger>0?Math.abs(row.reference.close/row.reference.trigger-1):Infinity;
   for(const row of rows){if(!groups.has(row.code))groups.set(row.code,[]);groups.get(row.code).push(row);}
-  return [...groups.values()].map(values=>{const ordered=values.slice().sort((a,b)=>rank[a.state]-rank[b.state]||Number(b.qualified)-Number(a.qualified)||distance(a)-distance(b)||a.id.localeCompare(b.id));return {row:ordered[0],alternatives:ordered.slice(1)};});
+  return [...groups.values()].map(values=>{values.sort((a,b)=>rank[a.state]-rank[b.state]||Number(b.qualified)-Number(a.qualified)||distance(a)-distance(b)||a.id.localeCompare(b.id));return {row:values[0],alternatives:values.slice(1)};});
  }
+ const intradayClose=report=>Date.parse(report.day+'T15:00:00+08:00');
  function defaultPhase(reports,now){
   const a14=reports.a14,close=reports.close;
-  return a14&&a14.current.some(row=>activeAt(row,now))&&(!close||a14.day>close.day)?'a14':'close';
+  return a14&&now>=Date.parse(a14.day+'T14:00:00+08:00')&&now<intradayClose(a14)&&(!close||a14.day>close.day)?'a14':'close';
  }
  function observationLabel(value){return value?.status==='ready'?percent(value.returnPercent):value?.status==='unavailable'?'— / 缺资料':value?.status==='not_observable'?'— / 发现较晚':'— / 待满';}
  function mount(doc,options={}){
@@ -326,7 +327,12 @@
     const range=doc.createElement('select'),plot=doc.createElement('div'),label=text('label','图表：');range.setAttribute('aria-label',row.name+'图表交易日范围');
     for(const window of [60,120]){const option=text('option','近'+window+'个交易日');option.value=String(window);range.append(option);}
     label.append(range);part('chart').append(label,plot);record={key,node,part,range,plot,image:null};state.cards.set(key,record);
-    range.addEventListener('change',()=>{if([60,120].includes(Number(range.value))){state.windows.set(key,Number(range.value));render();}});
+    range.addEventListener('change',()=>{
+     const window=Number(range.value);
+     if(![60,120].includes(window)||state.cards.get(key)!==record)return;
+     state.windows.set(key,window);
+     renderChart(record,record.row);
+    });
     for(const name of ['research','institution']){
      const detail=part(name),remember=open=>{if(state.cards.get(key)!==record)return;const expanded=state.expanded.get(key)||new Set();if(open)expanded.add(name);else expanded.delete(name);state.expanded.set(key,expanded);};
      detail.querySelector('summary').addEventListener('click',()=>remember(!detail.open));
@@ -336,7 +342,7 @@
     state.cards.delete(key);
     state.cards.set(key,record);
    }
-   record.node.dataset.code=row.code;record.node.dataset.phase=row.phase;record.node.dataset.conditionId=row.id;
+   record.row=row;record.node.dataset.code=row.code;record.node.dataset.phase=row.phase;record.node.dataset.conditionId=row.id;
    record.part('name').textContent=row.name;record.part('code').textContent=row.code;
    const review=report.cardEvidence?.eventsByCode?.[row.code],hasLadder=row.research?.position?.limitUp?.atLimit===true&&report.cardEvidence?.ladder?.sections?.length;
    record.part('research').querySelector('summary').textContent=hasLadder?'个股研究与涨停梯队':'个股研究';
@@ -416,7 +422,6 @@
    el('market-position').hidden=!report;el('market-position').textContent=marketPositionText(report);
    el('error').hidden=!state.error;el('error').textContent=state.error?(report?state.error:state.error.replace(/，保留上次结果。$/,'，请重新读取。')):'';el('refresh').hidden=!state.error;el('refresh').disabled=state.loading;
    el('filters').disabled=false;
-   for(const phase of phases){const option=el('phase').querySelector('option[value="'+phase+'"]');option.disabled=false;}
    for(const key of ['phase','strategy','query'])el(key).value=state[key];
    const tracks=state.tab==='tracking'?mergeTracking(state.reports,state.phase):[];
    const shapes=new Map(),shapeRows=state.tab==='tracking'?tracks.map(track=>track.original):report?.current||[];
@@ -437,6 +442,7 @@
    env.clearTimeout(expiry);expiry=null;
    if(destroyed||suspended||doc.hidden)return;
    const deadlines=phases.flatMap(phase=>(state.reports[phase]?.current||[]).filter(row=>activeAt(row,now())).map(row=>Date.parse(row.activeUntil)));
+   if(!state.phaseExplicit&&state.phase==='a14')deadlines.push(intradayClose(state.reports.a14));
    if(deadlines.length)expiry=env.setTimeout(()=>{expiry=null;render();},Math.min(2147483647,Math.max(1,Math.min(...deadlines)-now())));
   }
   function dispatch(action){

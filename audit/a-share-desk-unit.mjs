@@ -88,6 +88,54 @@ test('failed preference keeps previous workbench marker and source pointer intac
   const f=await fixture(t);await f.publish();const pointer=await readFile(join(f.dir,directoryName,'current.json'),'utf8'),source=await readFile(join(f.dir,'current.json'),'utf8');
   const result=await runStockDesk({dir:f.dir,siteDir,now,track:f.track,precompute:async()=>{throw Error('archive truncated');}});assert.equal(result.attempt.status,'failed');assert.equal(result.attempt.error,'archive truncated');assert.equal(await readFile(join(f.dir,directoryName,'current.json'),'utf8'),pointer);assert.equal(await readFile(join(f.dir,'current.json'),'utf8'),source);assert.equal((await readStockDesk({dir:f.dir,now:now()})).close.status,'ready');
 });
+test('first failed close attempt explains missing data from either worker',async t=>{
+  const f=await fixture(t),finishedAt=day+'T09:00:00Z';
+  const daily={status:'failed',day:null,finishedAt,error:'交易日历未核验'};
+  await save(join(f.dir,'status.json'),{configured:true,attempt:daily});
+  let view=await readStockDesk({dir:f.dir,now:now()});
+  assert.deepEqual(view.close,{status:'unavailable',data:null,reason:daily.error});
+  assert.equal(view.attempt,null);
+
+  const desk={status:'failed',day,finishedAt,error:'工作台计算失败'};
+  await save(join(f.dir,directoryName,'status.json'),desk);
+  view=await readStockDesk({dir:f.dir,now:now()});
+  assert.deepEqual(view.close,{status:'unavailable',data:null,reason:desk.error});
+  assert.deepEqual(view.attempt,desk);
+});
+test('newer collection or desk failure warns while preserving the frozen close and intraday reports',async t=>{
+  const f=await fixture(t);await f.publish();await publishA14(f.dir);
+  const requestedDay='2026-11-23',finishedAt=requestedDay+'T09:00:00Z',readAt=Date.parse(requestedDay+'T10:00:00Z');
+  const before=await readStockDesk({dir:f.dir,now:readAt});
+  const pending={status:'waiting_source',day:requestedDay,finishedAt,error:null};
+  await save(join(f.dir,'status.json'),{configured:true,attempt:pending});
+  let view=await readStockDesk({dir:f.dir,now:readAt});
+  assert.deepEqual(view.close,{status:'unavailable',data:before.close.data,reason:'来源尚未发布 2026-11-23 的完整日线。'});
+  assert.deepEqual(view.a14,before.a14);
+
+  const daily={...pending,status:'failed',error:'日线传输失败'};
+  await save(join(f.dir,'status.json'),{configured:true,attempt:daily});
+  view=await readStockDesk({dir:f.dir,now:readAt});
+  assert.deepEqual(view.close,{status:'unavailable',data:before.close.data,reason:daily.error});
+
+  const desk={status:'failed',day:requestedDay,finishedAt:requestedDay+'T09:30:00Z',error:'工作台计算失败'};
+  await save(join(f.dir,directoryName,'status.json'),desk);
+  view=await readStockDesk({dir:f.dir,now:readAt});
+  assert.deepEqual(view.close,{status:'unavailable',data:before.close.data,reason:desk.error});
+  assert.deepEqual(view.a14,before.a14);
+
+  await save(join(f.dir,'status.json'),{configured:true,attempt:{...daily,error:{message:'invalid'},finishedAt:requestedDay+'T09:45:00Z'}});
+  await save(join(f.dir,directoryName,'status.json'),{...desk,day:'2026-11-31'});
+  assert.deepEqual((await readStockDesk({dir:f.dir,now:readAt})).close,before.close);
+  await writeFile(join(f.dir,'status.json'),'{');
+  assert.deepEqual((await readStockDesk({dir:f.dir,now:readAt})).close,before.close);
+  await unlink(join(f.dir,'status.json'));
+  await writeFile(join(f.dir,'status.json.gz'),Buffer.from([0x1f,0x8b]));
+  assert.deepEqual((await readStockDesk({dir:f.dir,now:readAt})).close,before.close);
+
+  await save(join(f.dir,'status.json'),{configured:true,attempt:daily});
+  await save(join(f.dir,directoryName,'current.json'),{schema,generation:'invalid'});
+  assert.deepEqual((await readStockDesk({dir:f.dir,now:readAt})).close,{status:'unavailable',data:null,reason:'Workbench pointer is invalid'});
+});
 test('uses the exact frozen roster and caps selected enrichment; does not request again on a checked CN day',async t=>{
   const f=await fixture(t);let calls=0;
   const collectInstitutions=async options=>{calls++;assert.equal(options.allowedUniverse.length,1000);assert.deepEqual(options.selectedCodes,['600000.SH']);await save(join(f.dir,'institution-disclosures-v1','status.json'),{status:'held',checkedAt:day+'T09:30:00Z',sourceId:'cninfo-public-announcements-v1',reason:'HTTP 403'});return {status:'held',checkedAt:day+'T09:30:00Z',reason:'HTTP 403'};};
