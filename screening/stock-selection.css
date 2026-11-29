@@ -27,6 +27,9 @@
 .stock-desk-market-position { margin:10px 0 0; color:var(--content-ink); font-size:12px; line-height:1.7; }
 .stock-desk-error { margin:12px 0 0; color:#a43b42; font-size:13px; line-height:1.6; }
 .stock-desk-panel { min-width:0; margin-top:18px; padding-top:16px; border-top:1px solid var(--content-divider); }
+.stock-desk-a14-report { margin-bottom:14px; padding-bottom:12px; border-bottom:1px solid var(--content-divider); line-height:1.65; overflow-wrap:anywhere; }
+.stock-desk-a14-report p { margin:0; font-weight:600; }
+.stock-desk-a14-report ul { margin:6px 0 0; padding-inline-start:1.25em; color:var(--content-muted); font-size:13px; }
 .stock-desk-result-bar { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:24px; margin-bottom:10px; color:var(--content-muted); font-size:12px; }
 .stock-desk-result-bar p { margin:0; }
 .stock-desk-result-bar button { font-size:12px; }

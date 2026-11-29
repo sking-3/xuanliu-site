@@ -5,7 +5,8 @@
  else{root.BooksStockDesk=api;if(root.document)root.BooksStockDeskApp=api.mount(root.document);}
 })(globalThis,()=>{
  const schema='books.a-share.desk.v1',reportSchema='books.a-share.opportunity-workbench.v1',version='books.a-share.opportunity-tracking.2026-11-25.v1';
- const phases=['close','a14'],states={near_B:'接近B买入参考',triggered_B:'B买入观察已触发',watch:'观察',expired:'已过期'};
+ const phases=['close','a14'],states={near_B:'接近 B 突破位',triggered_B:'收盘条件已触发',watch:'观察',expired:'已过期'};
+ const breakthroughLabel='B 突破观察价',invalidationLabel='S 失效参考位';
  const phaseLabels={close:'收盘',a14:'14:00'},strategies=['all','trend','short-term','institution','t-plan'];
  const pageSizes={candidates:12,tracking:30};
  const contextKinds=['trend-pullback','trend-continuation','range-support','support-reclaim'];
@@ -18,15 +19,16 @@
  const number=value=>finite(value)?value.toLocaleString('zh-CN',{maximumFractionDigits:4}):'—';
  const percent=value=>finite(value)?(value>0?'+':'')+value.toLocaleString('zh-CN',{maximumFractionDigits:2})+'%':'—';
  const activeAt=(row,now)=>row.active!==false&&row.displayState!=='expired'&&Date.parse(row.activeUntil)>now;
- const stateLabel=row=>states[row.state]+(row.qualified?' · 验证通过':row.state==='watch'?'':' · 未验证');
+ const conditionLabel=row=>row.state==='triggered_B'&&row.phase==='a14'?'价格已越过 B':states[row.state];
+ const stateLabel=row=>conditionLabel(row)+(row.qualified?' · 验证通过':row.state==='watch'?'':' · 未验证');
  function datedState(row){
-  const label=row.familyId==='close-limitup-watch'||row.research?.plan?.modelState==='limit_up_next_session_recheck'?'收盘近涨停（非当前买点）':row.state==='triggered_B'?'当日B买入观察已触发':row.state==='near_B'?'尚未突破 · 接近B买入参考':finite(row.reference.trigger)?'尚未突破':'条件观察';
+  const label=row.familyId==='close-limitup-watch'||row.research?.plan?.modelState==='limit_up_next_session_recheck'?'收盘近涨停（次日待核验）':row.state==='watch'?(finite(row.reference.trigger)?'尚未突破':'条件观察'):conditionLabel(row);
   return '截至'+row.day+' '+phaseLabels[row.phase]+'：'+label+(row.qualified?' · 验证通过':row.state==='watch'?'':' · 未通过验证');
  }
  function referenceText(row){
   const values=['参考价 '+number(row.reference.close)];
-  if(finite(row.reference.trigger))values.push('B 买入参考 > '+number(row.reference.trigger));
-  if(finite(row.reference.invalidation))values.push('S 卖出参考 < '+number(row.reference.invalidation));
+  if(finite(row.reference.trigger))values.push(breakthroughLabel+' > '+number(row.reference.trigger));
+  if(finite(row.reference.invalidation))values.push(invalidationLabel+' < '+number(row.reference.invalidation));
   return values.join(' · ');
  }
  function positionText(row){
@@ -98,6 +100,7 @@
   if(report?.schema!==reportSchema||report.version!==version||report.completed!==true||report.datasetBound!==true||typeof report.generation!=='string'||!report.generation||typeof report.sourceId!=='string'||!report.sourceId||!day(report.day)||!time(report.asOf)||!time(report.computedAt)||!Array.isArray(report.current)||!Array.isArray(report.tracks))throw Error('选股批次尚未完整，保留上次结果。');
   if(previous&&(report.day<previous.day||Date.parse(report.asOf)<Date.parse(previous.asOf)||Date.parse(report.computedAt)<Date.parse(previous.computedAt)))throw Error(phaseLabels[phase]+'数据时间回退，保留上次结果。');
   if(phase==='a14'&&previous?.observationDay&&(!day(report.observationDay)||report.observationDay<previous.observationDay||!time(report.observationAsOf)||Date.parse(report.observationAsOf)<Date.parse(previous.observationAsOf)))throw Error('14:00后续观察截止时间回退，保留上次结果。');
+  if(phase==='a14'&&report.missing!==undefined&&(!Array.isArray(report.missing)||report.missing.some(item=>typeof item?.reason!=='string'||!item.reason.trim()||item.code!==undefined&&!/^\d{6}\.(SH|SZ)$/.test(item.code)||item.retryable!==undefined&&typeof item.retryable!=='boolean')))throw Error('14:00复核明细不完整，保留上次结果。');
   const ids=new Set();for(const row of report.current){validateRow(row,report,phase);if(ids.has(row.id))throw Error('候选记录重复。');ids.add(row.id);}
   const tracks=new Set();for(const track of report.tracks){
    if(!phases.includes(track.original?.phase)||phase==='a14'&&track.original.phase!=='a14')throw Error('跟踪记录时点不一致。');
@@ -180,20 +183,22 @@
   function renderPlan(record,row){
    const plan=row.research?.plan,levels=[],add=(label,value)=>{const item=doc.createElement('div');item.append(text('dt',label),text('dd',value));levels.push(item);};
    if(plan?.buyZone)add('B 买入观察区',number(plan.buyZone.low)+'–'+number(plan.buyZone.high));
-   if(plan?.reduceZone)add('S 卖出观察区（压力减仓）',number(plan.reduceZone.low)+'–'+number(plan.reduceZone.high));
+   if(plan?.reduceZone)add('减仓观察区',number(plan.reduceZone.low)+'–'+number(plan.reduceZone.high));
    const trigger=plan?plan.trigger:row.reference.trigger,invalidation=plan?plan.invalidation:row.reference.invalidation;
-   if(finite(trigger))add('B 买入参考','> '+number(trigger));
-   if(finite(invalidation))add('S 卖出参考','< '+number(invalidation));
+   if(finite(trigger))add(breakthroughLabel,'> '+number(trigger));
+   if(finite(invalidation))add(invalidationLabel,'< '+number(invalidation));
    const limitWatch=row.familyId==='close-limitup-watch';
    record.part('plan').hidden=!levels.length&&!limitWatch;
    record.part('plan-title').textContent=row.phase==='a14'?'盘中条件观察 · 收盘待确认':'下一交易日条件计划';
    record.part('plan-levels').replaceChildren(...levels);
    const labels={next_session_watch:'待下一交易日重新核验',existing_position_T_watch:'日线波段T观察',countertrend_watch:'逆势收复观察，尚未确认转强',limit_up_next_session_recheck:'本日近涨停，仅待下一交易日复核'};
-   let note=plan?plan.label+' · '+labels[plan.modelState]:'原关键K条件参考，下一交易日须重新核验。';
-   if(limitWatch)note='次日持续一字、封死或无法核实可成交则跳过；开板不等于B，等待新的回踩或突破条件。';
-   if(finite(trigger)||finite(invalidation))note+='；B/S为买入/卖出观察，非实际成交；未持仓跌破S仅取消B条件。';
-   if(plan?.holdingRequired||plan?.reduceZone)note+='；做T须有可卖底仓，当天新买不能当日卖出。';
-   record.part('plan-note').textContent=note;
+   const notes=[plan?plan.label+' · '+labels[plan.modelState]:row.phase==='a14'?'盘中只复核价格条件':'原关键 K 条件待下一交易日核验'];
+   if(limitWatch)notes[0]='次日持续一字、封死或无法核实可成交则跳过。开板后等待新的回踩或突破条件';
+   if(finite(trigger))notes.push('越过 B 后仍须复核入场条件');
+   if(finite(invalidation))notes.push('空仓跌破 S 就取消观察，有可卖持仓才考虑退出');
+   if(plan?.holdingRequired||plan?.reduceZone)notes.push('减仓或做 T 须有可卖底仓');
+   if(levels.length)notes.push('当天新买的普通 A 股最早下一交易日卖出（T+1）');
+   record.part('plan-note').textContent=notes.join('。')+'。';
   }
   function renderAnalogue(host,row){
    const value=row.research?.analogue;host.hidden=false;
@@ -359,15 +364,37 @@
    if(state.loading)return '正在读取选股批次…';
    return state.error?'尚未取得选股批次':reasonFor(state.phase);
   }
+  function renderIntradayBatch(report){
+   el('a14-report').hidden=!report;
+   if(!report)return;
+   const shortlist=report.summary?.shortlistCount;
+   const counts=[Number.isInteger(shortlist)&&shortlist>=0?'前一交易日关键 K 候选 '+number(shortlist)+' 只':'前一交易日关键 K 候选数待核验',
+    '保留观察 '+number(report.current.length)+' 只','接近 B '+number(report.current.filter(row=>row.state==='near_B').length)+' 只',
+    '价格越过 B '+number(report.current.filter(row=>row.state==='triggered_B').length)+' 只',
+    '通过入场验证 '+number(report.current.filter(row=>row.qualified).length)+' 只（盘中仅复核价格）'];
+   el('a14-counts').textContent=counts.join(' · ');
+   const reasons=new Map();
+   for(const item of Array.isArray(report.missing)?report.missing:[]){
+    const kind=item.retryable===false?'排除':item.retryable===true?'缺少可用报价':'未复核';
+    const label=kind+' · '+item.reason;
+    if(!reasons.has(label))reasons.set(label,[]);
+    if(item.code)reasons.get(label).push(item.code);
+   }
+   const list=el('a14-reasons');
+   list.hidden=reasons.size===0;
+   list.replaceChildren(...Array.from(reasons,([label,codes])=>text('li',label+(codes.length?'（'+codes.join('、')+'）':''))));
+  }
   function renderCandidates(report,rows,stockCount){
    const groups=groupRows(rows);
-   el('count').textContent=report?stockCount+' 只 · '+rows.length+' 条条件':pendingResults();
+   const intraday=state.phase==='a14';
+   renderIntradayBatch(intraday?report:null);
+   el('count').textContent=report?(intraday?'当前显示 ':'')+stockCount+' 只 · '+rows.length+' 条条件':pendingResults();
    el('results').replaceChildren(...pageRows('candidates',groups).map(group=>card(group.row,report,group.alternatives)));
    while(state.cards.size>pageSizes.candidates*2)state.cards.delete(state.cards.keys().next().value);
    el('empty').hidden=groups.length>0;
    const expired=report?.current.length&&!report.current.some(row=>activeAt(row,now()));
-   const empty=state.phase==='a14'&&report?.current.length===0?'本批 14:00 没有候选，可切换到收盘查看。':'暂无符合当前条件的股票。';
-   el('empty').replaceChildren(text('p',!report?pendingResults():state.strategy==='institution'&&state.institutions.status!=='ready'?(state.institutions.reason||'机构披露尚未采集。'):expired?'本批条件已过期，等待新批次。':empty));
+   const empty=intraday&&report?.current.length===0?'本批 14:00 没有通过复核的候选，可切换到收盘查看。':'暂无符合当前筛选条件的股票。';
+   el('empty').replaceChildren(text('p',!report?pendingResults():expired?(intraday?'本批条件已过期，可在 3日跟踪 中查看后续表现。':'本批条件已过期，等待新批次。'):state.strategy==='institution'&&state.institutions.status!=='ready'&&report.current.length?(state.institutions.reason||'机构披露尚未采集。'):empty));
   }
   function renderTracking(report,allTracks){
    const tracks=allTracks.filter(track=>matches(track.original,state,state.institutions)),table=el('tracking-rows').parentNode,through=state.reports.close?.day||report?.observationDay;
@@ -378,16 +405,15 @@
   }
   function render(){
    if(!state.phaseExplicit){const next=defaultPhase(state.reports,now());if(next!==state.phase){state.phase=next;state.shape='all';state.pages={candidates:1,tracking:1};}}
-   const report=state.reports[state.phase],slot=state.slots[state.phase],rows=selectRows(report,state,state.institutions,now()),stockCount=new Set(rows.map(row=>row.code)).size,partial=state.phase==='a14'&&report?.method?.partial===true;
-   const coverage=partial?' · 部分覆盖 · 缺 '+number(report.summary?.missingCount)+' 只':'';
+   const report=state.reports[state.phase],slot=state.slots[state.phase],rows=selectRows(report,state,state.institutions,now()),stockCount=new Set(rows.map(row=>row.code)).size,intraday=state.phase==='a14';
    const retained=new Set(phases.flatMap(phase=>(state.reports[phase]?.current||[]).map(row=>phase+':'+row.code)));
    for(const cache of [state.cards,state.expanded,state.windows])for(const id of cache.keys())if(!retained.has(id))cache.delete(id);
    el('').dataset.state=state.loading?'loading':state.error?'error':report?'ready':'unavailable';
    el('date').textContent=report?'数据日 '+report.day:'数据日待核验';
-   el('status').textContent=report?phaseLabels[state.phase]+' · '+stockCount+' 只'+coverage+(slot.status!=='ready'?' · '+reasonFor(state.phase)+' 保留上次数据。':''):pendingResults();
-   el('source').textContent=report?'来源 '+report.sourceId+' · 来源时点 '+stamp(report.asOf)+' · 计算 '+stamp(report.computedAt)+' · 页面读取 '+stamp(state.readAt):pendingResults();
+   el('status').textContent=report?(intraday?'14:00 复核批次'+(report.method?.partial?' · 报价覆盖不完整':''):'收盘 · '+stockCount+' 只')+(slot.status!=='ready'?' · '+reasonFor(state.phase)+' 保留上次数据。':''):pendingResults();
+   el('source').textContent=report?'来源 '+report.sourceId+' · '+(intraday&&report.current.length===0?'批次时点 ':'来源时点 ')+stamp(report.asOf)+' · 计算 '+stamp(report.computedAt)+' · 页面读取 '+stamp(state.readAt):pendingResults();
+   if(intraday&&report?.method?.partial&&typeof report.method.reason==='string')el('source').textContent+=' · '+report.method.reason;
    el('market-position').hidden=!report;el('market-position').textContent=marketPositionText(report);
-   if(partial){const missing=(Array.isArray(report.missing)?report.missing:[]).map(item=>(item.code?item.code+'：':'')+item.reason).join('；');el('source').textContent+=' · '+report.method.reason+(missing?' · 缺项 '+missing:'');}
    el('error').hidden=!state.error;el('error').textContent=state.error?(report?state.error:state.error.replace(/，保留上次结果。$/,'，请重新读取。')):'';el('refresh').hidden=!state.error;el('refresh').disabled=state.loading;
    el('filters').disabled=false;
    for(const phase of phases){const option=el('phase').querySelector('option[value="'+phase+'"]');option.disabled=false;}
