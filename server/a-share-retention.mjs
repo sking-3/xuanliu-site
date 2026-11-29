@@ -1,12 +1,14 @@
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
+import {execFile} from 'node:child_process';
 import {createReadStream,createWriteStream} from 'node:fs';
-import {mkdir,readdir,readFile,writeFile,rename,unlink,stat,statfs,access,copyFile} from 'node:fs/promises';
+import {mkdir,readdir,readFile,writeFile,rename,unlink,stat,statfs,access,copyFile,open} from 'node:fs/promises';
 import {join,resolve,relative,dirname} from 'node:path';
 import {Readable,Transform,Writable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
 import {createGzip,createGunzip,gunzipSync} from 'node:zlib';
 import {createInterface} from 'node:readline';
+import {promisify} from 'node:util';
 
 const generationPattern=/^[0-9TZ-]{1,80}$/;
 const dayPattern=/^\d{4}-\d{2}-\d{2}$/;
@@ -144,15 +146,62 @@ export async function assertCollectionSpace({dir,reserveBytes=GiB,batchBytes=GiB
   if(freeBytes<requiredBytes)throw Object.assign(Error('归档空间不足，已停止本轮采集并保留最近成功结果'),{code:'archive_capacity',details:{freeBytes,requiredBytes,reserveBytes,batchBytes,vacuumAllowance:2*dbBytes}});
   return {freeBytes,requiredBytes};
 }
-async function withLock(dir,fn){
-  const path=join(dir,'worker.lock');let owned=false;
-  try{await writeFile(path,String(process.pid),{flag:'wx'});owned=true;}catch(error){if(error.code!=='EEXIST')throw error;if((await readFile(path,'utf8')).trim()!==String(process.pid))throw Error('采集任务运行中，未修改归档');}
-  try{return await fn();}finally{if(owned)await unlink(path);}
+const workerLocks=new Map(),runProcess=promisify(execFile);
+async function legacyLock(path){
+  let file;
+  try{file=await open(path,'r');}catch(error){if(error.code==='ENOENT')return 'missing';throw error;}
+  let marker,mtimeMs;
+  try{
+    marker=(await file.readFile('utf8')).trim();
+    ({mtimeMs}=await file.stat());
+  }finally{await file.close();}
+  if(!marker)return 'stale';
+  if(!/^\d+$/.test(marker))return 'busy';
+  const pid=Number(marker);
+  if(pid<1||pid>2147483647)return 'stale';
+  if(pid===process.pid)return Date.now()-process.uptime()*1000<=mtimeMs+1000?'own':'stale';
+  try{process.kill(pid,0);}catch(error){if(error.code==='ESRCH')return 'stale';throw error;}
+  try{
+    const {stdout}=await runProcess('ps',['-p',String(pid),'-o','lstart=','-o','command='],{env:{...process.env,LC_ALL:'C',TZ:'UTC'}});
+    const start=Date.parse(stdout.trimStart().slice(0,24)+' UTC');
+    if(!Number.isFinite(start))return 'busy';
+    const command=stdout.trimStart().slice(24);
+    return start<=mtimeMs+1000&&/(?:^|[\s/])a-share-(?:daily|retention)\.mjs(?:[\s"';]|$)/.test(command)?'busy':'stale';
+  }catch{return 'busy';}
 }
 
-export async function runRetention({dir,booksDb,hotGenerations=2,now=Date.now,onProgress=()=>{},reserveBytes=GiB}={}){
+/** Hold one OS-backed lock across collection, maintenance and restoration. */
+export async function withWorkerMutex(dir,fn,{existingOnly=false}={}){
+  const file=join(dir,'.worker-lock.sqlite');
+  if(existingOnly&&!await exists(file))return fn();
+  const connection=new DatabaseSync(file);
+  try{
+    try{connection.exec('BEGIN IMMEDIATE');}catch(error){
+      if(error.errcode===5)throw Object.assign(Error('采集任务运行中，未修改归档'),{code:'a_share_worker_busy'});
+      throw error;
+    }
+    return await fn();
+  }finally{connection.close();}
+}
+
+export async function withWorkerLock(dir,fn){
+  const root=resolve(dir),path=join(root,'worker.lock');
+  return withWorkerMutex(root,async()=>{
+    const previous=await legacyLock(path);
+    if(previous==='busy')throw Error('采集任务运行中，未修改归档');
+    if(previous==='stale')await unlink(path);
+    if(previous!=='own')await writeFile(path,String(process.pid),{flag:'wx'});
+    const token=Symbol();
+    workerLocks.set(root,token);
+    try{return await fn(token);}
+    finally{workerLocks.delete(root);if(previous!=='own')await unlink(path);}
+  });
+}
+
+export async function runRetention({dir,booksDb,hotGenerations=2,now=Date.now,onProgress=()=>{},reserveBytes=GiB}={},workerLock){
   if(!Number.isInteger(hotGenerations)||hotGenerations<1)throw Error('热代保留数至少为1');
-  await mkdir(dir,{recursive:true});return withLock(dir,async()=>{
+  await mkdir(dir,{recursive:true});
+  const maintain=async()=>{
     const statusPath=join(dir,'retention-status.json'),startedAt=stamp(now),protectedGenerations=new Set(),protectedDays=new Set();
     const progress=async value=>{await atomic(statusPath,{schema:'books.a-share.retention.v1',status:'running',startedAt,updatedAt:stamp(now),...value});await onProgress(value);};
     try{
@@ -173,13 +222,14 @@ export async function runRetention({dir,booksDb,hotGenerations=2,now=Date.now,on
       }
       const result={schema:'books.a-share.retention.v1',status:'complete',startedAt,finishedAt:stamp(now),hotGenerations,protectedGenerations:[...protectedGenerations],protectedDays:[...protectedDays],coldGenerations:archived.length,newlyCompressedFiles:archived.reduce((n,item)=>n+item.newlyCompressedFiles,0),savedFileBytes:archived.reduce((n,item)=>n+item.savedBytes,0),compressedFiles:archived.reduce((sum,item)=>sum+item.files.length,0),coldBytes:archived.reduce((sum,item)=>sum+item.files.reduce((n,file)=>n+file.gzipBytes,0),0),originalBytes:archived.reduce((sum,item)=>sum+item.files.reduce((n,file)=>n+file.bytes,0),0),caches,schemes};await atomic(statusPath,result);return result;
     }catch(error){await atomic(statusPath,{schema:'books.a-share.retention.v1',status:'failed',startedAt,finishedAt:stamp(now),error:error.message,details:error.details||null});throw error;}
-  });
+  };
+  return workerLock&&workerLocks.get(resolve(dir))===workerLock?maintain():withWorkerLock(dir,maintain);
 }
 
 export async function restoreGeneration({dir,generation,target,now=Date.now}={}){
   if(!generationPattern.test(generation||''))throw Error('恢复批次无效');
   if(await exists(target))throw Error('恢复目标必须为空且不存在；不会覆盖生产目录');
-  return withLock(dir,async()=>{
+  return withWorkerLock(dir,async()=>{
     const root=resolve(target);await mkdir(root,{recursive:false});
     const archived=await optional(join(dir,'archives','generations',generation+'.json')),recordMap=new Map((archived?.files||[]).map(item=>[item.path,item]));
     let copied=0;const recovered=new Set();

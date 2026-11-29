@@ -18,7 +18,7 @@ test('weekends and the official National Day closure do not use elapsed-hour thr
  const r=calendar.batchFreshness('CN','2026-09-30T08:00:00Z','2026-10-07T08:00:00Z');assert.equal(r.state,'dated');assert.equal(r.latestClosedDate,'2026-09-30');
 });
 test('next-year calendar uncertainty cannot declare a latest completed session',()=>{
- const r=calendar.batchFreshness('CN',friday,'2027-01-04T08:00:00Z');assert.equal(r.state,'calendar-unverified');assert.equal(r.latestClosedDate,null);
+ const r=calendar.batchFreshness('CN',friday,'2028-01-04T08:00:00Z');assert.equal(r.state,'calendar-unverified');assert.equal(r.latestClosedDate,null);
 });
 test('future or unzoned batches cannot establish freshness',()=>{
  for(const stamp of ['2026-11-17T08:00:00Z','2026-11-16T08:00:00'])assert.equal(calendar.batchFreshness('CN',stamp,'2026-11-16T08:00:00Z').state,'invalid');

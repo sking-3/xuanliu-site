@@ -1,5 +1,5 @@
 /* Scheduled cash-equity sessions only. Quote timestamps still determine freshness.
- * Calendars verified 2026-11-16. Unlisted years fail closed; no inferred holidays.
+ * Unlisted market years fail closed. Listed dates cover scheduled sessions.
  * This is not a feed of emergency closures, individual halts or extended-hours trading. */
 (function(root,factory){
   const api=factory();
@@ -20,6 +20,12 @@
     US:['01-01','01-19','02-16','04-03','05-25','06-19','07-03','09-07','11-26','12-25'],
     HK:['01-01','02-17','02-18','02-19','04-03','04-06','04-07','05-01','05-25','06-19','07-01','10-01','10-19','12-25']
   };
+  const mainland2027={
+    version:'cash-sessions-cn-2027-v1',
+    // Scheduled closures from the State Council notice and the SSE/SZSE weekday trading rules.
+    source:'https://www.gov.cn/zhengce/content/202611/content_7085101.htm',
+    holidays:['01-01','02-05','02-08','02-09','02-10','02-11','02-12','04-05','05-03','05-04','05-05','06-09','09-15','10-01','10-04','10-05','10-06','10-07']
+  };
   const early={US:['11-27','12-24'],HK:['02-16','12-24','12-31']};
   const formatters=new Map();
   const key=market=>aliases[market]||market;
@@ -34,10 +40,12 @@
     return {date:p.year+'-'+p.month+'-'+p.day,time:p.hour+p.minute+p.second};
   }
   function session(market,day){
-    const k=key(market),base={date:day,market:k,calendarVersion:version,source:sources[k]||null};
-    if(!zones[k]||!validDay(day)||!day.startsWith('2026-'))return {...base,verified:false,open:false,intervals:[],close:null};
+    const k=key(market);
+    const profile=k==='CN'&&typeof day==='string'&&day.startsWith('2027-')?mainland2027:null;
+    const base={date:day,market:k,calendarVersion:profile?.version||version,source:profile?.source||sources[k]||null};
+    if(!zones[k]||!validDay(day)||(!profile&&!day.startsWith('2026-')))return {...base,verified:false,open:false,intervals:[],close:null};
     const weekday=new Date(day+'T00:00:00Z').getUTCDay(),md=day.slice(5);
-    if(weekday===0||weekday===6||holidays[k].includes(md))return {...base,verified:true,open:false,intervals:[],close:null};
+    if(weekday===0||weekday===6||(profile?.holidays||holidays[k]).includes(md))return {...base,verified:true,open:false,intervals:[],close:null};
     const half=early[k]?.includes(md)||false;
     const close=k==='US'?(half?'130000':'160000'):k==='HK'?(half?'121000':'161000'):'150000';
     const intervals=k==='US'?[['093000',close]]:k==='HK'&&half?[['093000',close]]:[['093000',k==='HK'?'120000':'113000'],['130000',close]];
@@ -63,7 +71,7 @@
     let day=current.date;
     for(let i=0;i<370;i++){
       const s=session(market,day);if(!s.verified)return null;
-      if(s.open&&(day<current.date||current.time>=s.close))return {date:day,closeTime:new Date(instant(market,day,s.close)).toISOString(),calendarVersion:version,source:s.source};
+      if(s.open&&(day<current.date||current.time>=s.close))return {date:day,closeTime:new Date(instant(market,day,s.close)).toISOString(),calendarVersion:s.calendarVersion,source:s.source};
       day=new Date(Date.parse(day+'T00:00:00Z')-86400000).toISOString().slice(0,10);
     }
     return null;

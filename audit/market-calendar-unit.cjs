@@ -34,10 +34,24 @@ test('mainland lunch, weekends, preclose and long holidays retain previous close
   assert.equal(cal.latestClosed('CN','2026-10-07T09:00:00Z').date,'2026-09-30');
 });
 test('unknown calendar, invalid date and year boundary never infer an open session',()=>{
-  for(const day of ['2027-01-04','2026-02-31','garbage'])assert.equal(cal.session('CN',day).verified,false);
-  assert.equal(cal.latestClosed('CN','2027-01-04T09:00:00Z'),null);
+  for(const day of ['2028-01-04','2026-02-31','garbage'])assert.equal(cal.session('CN',day).verified,false);
+  for(const market of ['HK','US'])assert.equal(cal.session(market,'2027-01-04').verified,false);
+  assert.equal(cal.latestClosed('CN','2028-01-04T09:00:00Z'),null);
   assert.equal(cal.latestClosed('CN','2026-01-05T01:00:00Z'),null);
   assert.equal(cal.inSession('CN',{date:'2026-11-16',time:'106099'}),false);
+});
+test('mainland 2027 scheduled holidays follow the published notice while make-up weekends stay closed',()=>{
+  for(const day of ['2027-01-01','2027-02-05','2027-02-12','2027-01-31','2027-02-14','2027-04-05','2027-05-05','2027-05-08','2027-06-09','2027-09-15','2027-09-26','2027-10-07','2027-10-09']){
+    assert.equal(cal.session('CN',day).verified,true);
+    assert.equal(cal.session('CN',day).open,false,day);
+  }
+  const first=cal.session('CN','2027-01-04');
+  assert.equal(first.open,true);
+  assert.equal(first.calendarVersion,'cash-sessions-cn-2027-v1');
+  assert.match(first.source,/gov\.cn.*7085101/);
+  assert.equal(cal.latestClosed('CN','2027-01-04T06:59:59Z').date,'2026-12-31');
+  assert.equal(cal.latestClosed('CN','2027-01-04T07:00:00Z').date,'2027-01-04');
+  assert.equal(cal.session('CN','2027-02-15').open,true);
 });
 test('batch assessment detects missing latest close and never asserts per-stock freshness',()=>{
   const batch='2026-11-13T08:15:00Z';
@@ -48,7 +62,7 @@ test('batch assessment detects missing latest close and never asserts per-stock 
   assert.match(stale.message,/缺少最近已收盘交易日/);
   const current=cal.batchFreshness('CN','2026-11-16T08:15:00Z','2026-11-16T09:00:00Z');
   assert.equal(current.state,'dated');assert.match(current.message,/逐股行情日期仍待核验/);
-  assert.equal(cal.batchFreshness('CN',batch,'2027-01-04T09:00:00Z').state,'calendar-unverified');
+  assert.equal(cal.batchFreshness('CN',batch,'2028-01-04T09:00:00Z').state,'calendar-unverified');
   for(const x of ['invalid','2026-02-31T08:15:00Z','2026-11-17T08:15:00Z','2026-11-13'])assert.equal(cal.batchFreshness('CN',x,'2026-11-16T09:00:00Z').state,'invalid');
 });
 function payload(symbol,day,stamp,dates){

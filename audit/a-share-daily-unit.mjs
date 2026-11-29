@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, writeFile, rm, mkdir, readdir,symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import {spawn} from 'node:child_process';
+import {spawn,spawnSync} from 'node:child_process';
 import { collect, createGuard, openStore, precompute, recomputeFromCache, retryAfter, INDICES,SCHEDULE } from '../server/a-share-daily.mjs';
 import {signalChartVersion} from '../server/a-share-signal-chart.mjs';
 import {sourceId,dataPolicy,barSchema,hasOHLC,historyCount} from '../server/a-share-tickflow.mjs';
@@ -550,5 +550,31 @@ test('incomplete, corrupt or wrong-bound native reports cannot pass completed-ma
       if(variant==='wrong-day')report.day='2026-11-19';if(variant==='wrong-commit')report.implementationCommit='f'.repeat(40);if(variant==='short-rules')report.rules.pop();
       const body=JSON.stringify(report);if(variant!=='missing-json')await writeFile(join(location,'report.json'),body);if(variant!=='missing-gzip')await writeFile(join(location,'report.json.gz'),gzipSync(variant==='gzip-mismatch'?'different':body));return result;
     }}),/未完整结束/);assert.deepEqual(await readFile(join(dir,'current.json')),pointer);
+  }
+}));
+
+test('capacity preflight records the verified target day instead of reusing previous progress',async()=>fixture(async dir=>{
+  const siteDir=join(dir,'site'),statusFile=join(dir,'status.json'),calendar=join(siteDir,'market-calendar.js');
+  await mkdir(siteDir);
+  for(const directory of ['quant-research','screening'])await symlink(resolve(directory),join(siteDir,directory),'dir');
+  const pointer=JSON.stringify({day:'2026-11-19',generation:'2026-11-19-1'});
+  await writeFile(join(dir,'current.json'),pointer);
+  const env={...process.env,BOOKS_A_SHARE_DIR:dir,BOOKS_SITE_DIR:siteDir,BOOKS_DB:'',A_SHARE_BATCH_RESERVE_BYTES:String(Number.MAX_SAFE_INTEGER)};
+  const command=new URL('../server/a-share-daily.mjs',import.meta.url);
+  for(const day of [latest.date,null]){
+    await writeFile(calendar,`module.exports={latestClosed:()=>(${JSON.stringify(day&&{date:day})})}`);
+    await writeFile(statusFile,JSON.stringify({configured:true,attempt:{day:'2026-11-19',status:'complete',total:1000,checked:1000,requests:90}}));
+    const failed=spawnSync(process.execPath,[command.pathname],{env,encoding:'utf8'});
+    assert.equal(failed.status,1);
+    assert.match(failed.stderr,/归档空间不足/);
+    const {attempt}=JSON.parse(await readFile(statusFile,'utf8'));
+    assert.equal(attempt.day,day);
+    assert.equal(attempt.status,'failed');
+    assert.equal(attempt.stage,'capacity');
+    assert.equal(attempt.checked,0);
+    assert.equal(attempt.requests,0);
+    assert.ok(attempt.finishedAt>=attempt.startedAt);
+    assert.ok(attempt.errorDetails.requiredBytes>attempt.errorDetails.freeBytes);
+    assert.equal(await readFile(join(dir,'current.json'),'utf8'),pointer);
   }
 }));

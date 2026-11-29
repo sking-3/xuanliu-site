@@ -22,12 +22,17 @@ const parent=(code='600001.SH')=>({code,name:'Fixture',day:historyDay,stage:'wai
 const source=()=>({sourceId:historySource,day:historyDay,status:'ready',adjustment:'qfq',fetchedAt:historyDay+'T16:00:00+08:00',bars:structuredClone(prices)});
 const quote=(code='600001.SH')=>({code,name:'Fixture',price:10.25,prevClose:10,open:10.01,high:10.3,low:10,sourceAt:day+'T14:00:30+08:00'});
 const input=()=>({parent:parent(),source:source(),reference:{code:'000300.SH',bars:structuredClone(prices)},quote:quote(),day,receivedAt,historyGeneration:generation});
-function line(symbol,at='20261126140030'){
- const fields=Array(88).fill('');Object.assign(fields,{1:'Fixture',2:symbol.slice(2),3:'10.25',4:'10',5:'10.01',6:'9999',30:at,33:'10.3',34:'10'});return 'v_'+symbol+'="'+fields.join('~')+'";';
+function line(symbol,at='20261126140030',overrides={}){
+ const fields=Array(88).fill('');Object.assign(fields,{1:'Fixture',2:symbol.slice(2),3:'10.25',4:'10',5:'10.01',6:'9999',30:at,33:'10.3',34:'10'},overrides);return 'v_'+symbol+'="'+fields.join('~')+'";';
 }
-test('parses normal public quote payload without evaluating JavaScript and rejects wrong or duplicate identities',()=>{
- const rows=parseTencentQuotes(line('sh600001'),['sh600001']);assert.equal(rows.get('sh600001').price,10.25);assert.equal(rows.get('sh600001').sourceAt,day+'T14:00:30+08:00');
- assert.throws(()=>parseTencentQuotes(line('sh600002'),['sh600001']),/身份/);assert.throws(()=>parseTencentQuotes(line('sh600001')+line('sh600001'),['sh600001']),/重复/);assert.throws(()=>parseTencentQuotes('globalThis.compromised=true',['sh600001']),/缺少/);assert.equal(globalThis.compromised,undefined);
+test('accepts omitted symbols but rejects malformed, wrong and duplicate public quote records',()=>{
+ const rows=parseTencentQuotes(line('sh600001')+'\r\n',['sh600001','sh600002']);assert.equal(rows.get('sh600001').price,10.25);assert.equal(rows.get('sh600001').sourceAt,day+'T14:00:30+08:00');assert.equal(rows.has('sh600002'),false);
+ assert.equal(parseTencentQuotes(' \r\n',['sh600001']).size,0);
+ assert.throws(()=>parseTencentQuotes(line('sh600002'),['sh600001']),/身份/);
+ assert.throws(()=>parseTencentQuotes(line('sh600001')+line('sh600001'),['sh600001']),/重复/);
+ assert.throws(()=>parseTencentQuotes(line('sh600001')+'\nv_sh600002="broken', ['sh600001','sh600002']),/格式/);
+ assert.throws(()=>parseTencentQuotes(line('sh600001',undefined,{2:'600002'}),['sh600001']),/格式/);
+ assert.throws(()=>parseTencentQuotes('globalThis.compromised=true',['sh600001']),/格式/);assert.equal(globalThis.compromised,undefined);
 });
 test('fresh current-day trigger is a distinct unvalidated observation with real quote and receipt timestamps',()=>{
  const result=recheckIntradayCandidate(input());assert.equal(result.accepted,true);assert.equal(result.row.state,'triggered_B');assert.equal(result.row.qualified,false);assert.equal(result.row.phase,'a14');assert.equal(result.row.sourceId,sourceId);assert.equal(result.row.historySourceId,historySource);assert.equal(result.row.anchorDay,day);assert.equal(result.row.basisDay,historyDay);assert.equal(result.row.firstSeenAt,receivedAt);assert.equal(result.bars.at(-1).volume,null);assert.equal(result.bars.at(-1).close,10.25);
@@ -39,9 +44,9 @@ test('invalidation, opening gap and overheating remove candidates while an untri
  for(const change of [v=>v.quote.low=9.4,v=>v.quote.open=10.5,v=>{v.quote.price=10.5;v.quote.high=10.6;},v=>{v.source.bars.at(-5).close=9;},v=>{v.source.bars.at(-20).close=8;}]){const value=input();change(value);assert.equal(recheckIntradayCandidate(value).accepted,false);}
  const near=input();near.quote.price=10.15;assert.equal(recheckIntradayCandidate(near).row.state,'near_B');
 });
-async function fixture(t,count=6){
+async function fixture(t,count=6,createParent=parent){
  const dir=await mkdtemp(join(tmpdir(),'books-a14-'));t.after(()=>rm(dir,{recursive:true,force:true}));const target=join(dir,'generations',generation),raw=join(dir,'private','generations',generation);await mkdir(join(target,'entry-current-v2'),{recursive:true});await mkdir(raw,{recursive:true});
- const batch={generation,sourceId:historySource,day:historyDay,asOf:historyDay+'T15:00:00+08:00',total:1000,ready:1000,fullMarket:true},parents=Array.from({length:count},(_,i)=>parent(String(600001+i)+'.SH'));
+ const batch={generation,sourceId:historySource,day:historyDay,asOf:historyDay+'T15:00:00+08:00',total:1000,ready:1000,fullMarket:true},parents=Array.from({length:count},(_,i)=>createParent(String(600001+i)+'.SH'));
  const entryFile=join(target,'entry-current-v2/report.json');
  await writeFile(join(dir,'current.json'),JSON.stringify(batch));await writeFile(join(target,'complete.json'),JSON.stringify({...batch,completed:true,closeCandidateVersion}));await writeFile(entryFile,JSON.stringify({...batch,schema:'books.a-share.entry-current.v1',version:closeCandidateVersion,datasetBound:true,completed:true,current:parents}));
  await writeFile(join(raw,'history-all.ndjson'),[{schema:'books.a-share.history.v1',...batch,historyRequested:500,reference:{code:'000300.SH',bars:prices}},...parents.map(stock=>({stock,source:source()}))].map(JSON.stringify).join('\n'));
@@ -121,6 +126,43 @@ test('an unmarked pending shortlist only retries missing quotes with the origina
  assert.equal(lastSuccess.current[1].firstSeenAt,'2026-11-26T06:03:01.000Z');
 });
 
+test('quotes exactly 2% below B are near B while one cent lower remains a watch',()=>{
+ const value=input();
+ value.parent.trigger.above=10.5;
+ value.quote.price=10.29;
+ assert.equal(recheckIntradayCandidate(value).row.state,'near_B');
+ value.quote.price=10.28;
+ assert.equal(recheckIntradayCandidate(value).row.state,'watch');
+});
+
+test('completed and pending captures without a near-B policy preserve their original boundary classification',async t=>{
+ for(const completed of [true,false]){
+  const f=await fixture(t,completed?1:2,code=>({...parent(code),trigger:{above:10.5}}));
+  const file=join(f.dir,'intraday-preselection-v1/days',day,completed?'report.json':'pending.json');
+  const first=await collectIntradayPreselection({...f.options,fetch:async()=>new Response(line('sh600001',undefined,{3:'10.29'}))});
+  assert.equal(first.attempt.status,completed?'complete':'waiting_source');
+  const legacy=JSON.parse(await readFile(file));
+  assert.equal(legacy.method.nearBPolicy,'inclusive-2-percent-v1');
+  assert.equal(legacy.current[0].state,'near_B');
+  delete legacy.method.nearBPolicy;
+  legacy.current[0].state='watch';
+  legacy.tracks[0].original.state='watch';
+  const original=JSON.stringify(legacy);
+  await writeFile(file,original);
+  await writeFile(file+'.gz',gzipSync(original));
+  f.setClock(day+'T14:03:01+08:00');
+
+  const calls=[],result=await collectIntradayPreselection({...f.options,fetch:async url=>{calls.push(url);return new Response(line('sh600002','20261126140300',{3:'10.29'}));}});
+  assert.equal(result.attempt.status,completed?'no_new_snapshot':'complete');
+  assert.deepEqual(calls,completed?[]:['https://qt.gtimg.cn/q=sh600002']);
+  assert.deepEqual(result.lastSuccess.current[0],legacy.current[0]);
+  assert.deepEqual(result.lastSuccess.tracks[0],legacy.tracks[0]);
+  assert.equal(result.lastSuccess.method.nearBPolicy,undefined);
+  if(completed)assert.equal(await readFile(file,'utf8'),original);
+  else assert.equal(result.lastSuccess.current[1].state,'watch');
+ }
+});
+
 test('collects at most five symbols per request, freezes one cohort, and a second scheduled check makes no requests',async t=>{
  const f=await fixture(t);const first=await collectIntradayPreselection(f.options);assert.equal(first.attempt.status,'complete');assert.equal(f.requests.length,2);assert.equal(f.waits.length,1);assert.equal(f.waits[0],6500);assert.equal(first.lastSuccess.current.length,6);assert(first.lastSuccess.current.every(row=>row.generation===first.lastSuccess.generation));assert(first.lastSuccess.current.every(row=>row.qualified===false&&row.phase==='a14'));assert.equal(new Set(first.lastSuccess.current.map(row=>row.receivedAt)).size,2);
  const frozen=await readFile(join(f.dir,'intraday-preselection-v1/days',day,'report.json'));const second=await collectIntradayPreselection(f.options);assert.equal(second.attempt.status,'no_new_snapshot');assert.equal(f.requests.length,2);assert.deepEqual(await readFile(join(f.dir,'intraday-preselection-v1/days',day,'report.json')),frozen);
@@ -134,8 +176,9 @@ test('recent missing trading sessions are not replaced with older bars and old i
  const missing=input();missing.source.bars.splice(-10,1);assert.equal(recheckIntradayCandidate(missing).accepted,false);const halted=input();halted.source.bars.at(-4).volume=0;assert.equal(recheckIntradayCandidate(halted).accepted,false);
  const old=input();old.source.bars[0].close=0;const result=recheckIntradayCandidate(old);assert.equal(result.accepted,true);assert.equal(result.bars.length,61);assert.equal(result.bars[0].date,prices[1].date);
 });
-test('a stale whole first cohort does not freeze an empty day and the next scheduled fresh snapshot can proceed',async t=>{
- const f=await fixture(t,1);const first=await collectIntradayPreselection({...f.options,fetch:async()=>new Response(line('sh600001','20261126135959'))});assert.equal(first.attempt.status,'waiting_source');assert.equal(first.lastSuccess,null);await assert.rejects(readFile(join(f.dir,'intraday-preselection-v1/days',day,'report.json')),/ENOENT/);
+test('a stale quote with a mismatched previous close remains retryable until a fresh quote arrives',async t=>{
+ const f=await fixture(t,1);const first=await collectIntradayPreselection({...f.options,fetch:async()=>new Response(line('sh600001','20261125145900',{4:'9.80'}))});assert.equal(first.attempt.status,'waiting_source');assert.equal(first.lastSuccess,null);await assert.rejects(readFile(join(f.dir,'intraday-preselection-v1/days',day,'report.json')),/ENOENT/);
+ f.setClock(day+'T14:03:01+08:00');
  const next=await collectIntradayPreselection(f.options);assert.equal(next.attempt.status,'complete');assert.equal(next.lastSuccess.current.length,1);
 });
 test('wrong source bindings and future history reads fail before contacting the public quote source',async t=>{
@@ -152,26 +195,62 @@ test('a mixed fresh/stale first pass stays private and later requests only retry
  assert.equal(next.attempt.status,'complete');assert.deepEqual(calls.at(-1),['sh600006']);assert.equal(next.lastSuccess.current.length,6);assert.deepEqual(next.lastSuccess.current.slice(0,5),staged.current);assert.deepEqual(next.lastSuccess.tracks.slice(0,5),staged.tracks);assert.deepEqual(await readFile(join(target,'charts/600001.SH-60.svg')),firstChart);assert(next.lastSuccess.current.every(row=>row.generation===staged.generation));
 });
 
-test('the final 14:07 check can publish real partial rows with missing warnings, then the frozen archive never changes',async t=>{
- const f=await fixture(t),target=join(f.dir,'intraday-preselection-v1/days',day);let calls=0;
- const fetch=async url=>{calls++;return new Response(String(url).split('/q=')[1].split(',').map(symbol=>line(symbol,symbol==='sh600006'?'20261126135959':'20261126140030')).join('\n'));};
+test('the 14:07 check publishes real partial rows when Tencent keeps omitting a symbol, then freezes them',async t=>{
+ const f=await fixture(t),target=join(f.dir,'intraday-preselection-v1/days',day),calls=[];
+ const fetch=async url=>{calls.push(url);return new Response(String(url).split('/q=')[1].split(',').filter(symbol=>symbol!=='sh600004').map(symbol=>line(symbol)).join('\n'));};
  assert.equal((await collectIntradayPreselection({...f.options,fetch})).attempt.status,'waiting_source');const staged=JSON.parse(await readFile(join(target,'pending.json')));
- f.setClock(day+'T14:07:01+08:00');const last=await collectIntradayPreselection({...f.options,fetch});assert.equal(last.attempt.status,'complete');assert.equal(last.lastSuccess.current.length,5);assert.equal(last.lastSuccess.missing.length,1);assert.equal(last.lastSuccess.missing[0].retryable,true);assert.equal(last.lastSuccess.method.partial,true);assert.match(last.lastSuccess.method.reason,/最后补查.*缺项/);assert.deepEqual(last.lastSuccess.current,staged.current);assert.deepEqual(last.lastSuccess.tracks,staged.tracks);
- const original=await readFile(join(target,'report.json')),before=calls;await collectIntradayPreselection({...f.options,fetch:()=>{throw Error('must not request after freezing');}});assert.equal(calls,before);assert.deepEqual(await readFile(join(target,'report.json')),original);
+ f.setClock(day+'T14:07:01+08:00');const last=await collectIntradayPreselection({...f.options,fetch});assert.equal(last.attempt.status,'complete');assert.equal(last.lastSuccess.current.length,5);assert.deepEqual(last.lastSuccess.missing,[{code:'600004.SH',reason:'腾讯响应未返回该证券报价',retryable:true}]);assert.equal(last.lastSuccess.method.partial,true);assert.match(last.lastSuccess.method.reason,/最后补查.*缺项/);assert.deepEqual(last.lastSuccess.current,staged.current);assert.deepEqual(last.lastSuccess.tracks,staged.tracks);
+ assert.equal(calls.at(-1),'https://qt.gtimg.cn/q=sh600004');
+ const original=await readFile(join(target,'report.json'));const frozen=await collectIntradayPreselection({...f.options,fetch});assert.equal(frozen.attempt.requests,0);assert.equal(calls.length,3);assert.deepEqual(await readFile(join(target,'report.json')),original);
 });
 
-test('zero valid rows remain waiting even at the last 14:07 check and never publish a fake empty success',async t=>{
- const f=await fixture(t,1);f.setClock(day+'T14:07:01+08:00');const result=await collectIntradayPreselection({...f.options,fetch:async()=>new Response(line('sh600001','20261126135959'))});assert.equal(result.attempt.status,'waiting_source');assert.equal(result.lastSuccess,null);await assert.rejects(readFile(join(f.dir,'intraday-preselection-v1/days',day,'report.json')),/ENOENT/);assert.equal(JSON.parse(await readFile(join(f.dir,'intraday-preselection-v1/days',day,'pending.json'))).completed,false);
+test('the last check records an actionable failure when all usable quotes remain unavailable',async t=>{
+ const f=await fixture(t,1),root=join(f.dir,'intraday-preselection-v1'),target=join(root,'days',day);
+ f.setClock(day+'T14:07:01+08:00');const result=await collectIntradayPreselection({...f.options,fetch:async()=>new Response(line('sh600001','20261126135959'))});
+ assert.equal(result.attempt.status,'failed');assert.match(result.attempt.error,/最后补查.*检查腾讯行情/);
+ assert.equal(result.lastSuccess,null);assert.deepEqual(JSON.parse(await readFile(join(root,'status.json'))),result.attempt);
+ await assert.rejects(readFile(join(target,'report.json')),/ENOENT/);assert.equal(JSON.parse(await readFile(join(target,'pending.json'))).completed,false);
 });
 
-test('a validated frozen day restores a missing current pointer and failed status without new requests or rewriting the archive',async t=>{
+test('an empty shortlist shares one batch time even when the clock advances on every read',async t=>{
+ const f=await fixture(t,0);let clock=Date.parse(receivedAt);
+ const {attempt,lastSuccess}=await collectIntradayPreselection({...f.options,now:()=>clock++});
+ assert.equal(attempt.status,'complete');assert.equal(attempt.requests,0);
+ assert.equal(lastSuccess.summary.shortlistCount,0);assert.equal(lastSuccess.asOf,lastSuccess.computedAt);
+});
+
+test('a validated frozen day restores a missing or malformed pointer without requests or archive rewrites',async t=>{
  const f=await fixture(t,1),root=join(f.dir,'intraday-preselection-v1'),target=join(root,'days',day);const first=await collectIntradayPreselection(f.options),archive=await readFile(join(target,'report.json'));
- await unlink(join(root,'current.json'));await unlink(join(root,'current.json.gz'));await writeFile(join(root,'status.json'),JSON.stringify({status:'failed',error:'simulated current pointer I/O failure'}));
- const restored=await collectIntradayPreselection({...f.options,fetch:()=>{throw Error('recovery must stay offline');}});assert.equal(restored.attempt.status,'no_new_snapshot');assert.equal(restored.attempt.requests,0);assert.deepEqual(await readFile(join(root,'current.json')),archive);assert.deepEqual(await readFile(join(target,'report.json')),archive);assert.deepEqual(restored.lastSuccess,first.lastSuccess);assert.equal(JSON.parse(await readFile(join(root,'status.json'))).status,'no_new_snapshot');
+ await unlink(join(root,'current.json'));await unlink(join(root,'current.json.gz'));
+ for(const malformed of [false,true]){
+  if(malformed)await writeFile(join(root,'current.json'),'{broken');
+  await writeFile(join(root,'status.json'),JSON.stringify({status:'failed',error:'simulated current pointer I/O failure'}));
+  const restored=await collectIntradayPreselection(f.options);assert.equal(restored.attempt.status,'no_new_snapshot');assert.equal(restored.attempt.requests,0);assert.deepEqual(await readFile(join(root,'current.json')),archive);assert.deepEqual(await readFile(join(target,'report.json')),archive);assert.deepEqual(restored.lastSuccess,first.lastSuccess);assert.equal(JSON.parse(await readFile(join(root,'status.json'))).status,'no_new_snapshot');
+ }
+ assert.equal(f.requests.length,1);
+});
+
+test('an unreadable frozen archive or a malformed pointer without an archive records a failed attempt offline',async t=>{
+ const archived=await fixture(t,1),root=join(archived.dir,'intraday-preselection-v1'),archive=join(root,'days',day,'report.json');
+ await collectIntradayPreselection(archived.options);
+ const previous=await readFile(join(root,'current.json'));
+ for(const content of ['{broken','null']){
+  await writeFile(archive,content);
+  const failed=await collectIntradayPreselection(archived.options);
+  assert.equal(failed.attempt.status,'failed');assert.match(failed.attempt.error,/冻结归档读取失败/);
+  assert.deepEqual(JSON.parse(await readFile(join(root,'status.json'))),failed.attempt);
+  assert.deepEqual(await readFile(join(root,'current.json')),previous);assert.equal(await readFile(archive,'utf8'),content);assert.equal(archived.requests.length,1);
+ }
+
+ const missing=await fixture(t,1),brokenRoot=join(missing.dir,'intraday-preselection-v1');
+ await mkdir(brokenRoot);await writeFile(join(brokenRoot,'current.json'),'{}');
+ const noArchive=await collectIntradayPreselection(missing.options);
+ assert.equal(noArchive.attempt.status,'failed');assert.match(noArchive.attempt.error,/发布指针读取失败.*冻结归档/);
+ assert.equal(await readFile(join(brokenRoot,'current.json'),'utf8'),'{}');assert.equal(missing.requests.length,0);
 });
 
 test('wrong day, source, shortlist policy, cohort identity, history binding or changed frozen episodes cannot be recovered into the published pointer',async t=>{
- const changes=[report=>report.day=historyDay,report=>report.generation=day+'-1',report=>report.sourceId='wrong-source',report=>report.phase='close',report=>report.historyGeneration='2026-11-25-2',report=>report.computedAt=day+'T14:11:00+08:00',report=>report.method.shortlistPolicy='unknown',report=>report.current[0].id='wrong',report=>report.current[0].firstSeenAt=day+'T13:59:59+08:00',report=>{report.current[0].state='watch';report.tracks[0].original.state='watch';},report=>report.tracks[0].original.reference.close=12,report=>report.current[0].chartUrls[60]='/private/wrong.svg'];
+ const changes=[report=>report.day=historyDay,report=>report.generation=day+'-1',report=>report.sourceId='wrong-source',report=>report.phase='close',report=>report.historyGeneration='2026-11-25-2',report=>report.computedAt=day+'T14:11:00+08:00',report=>report.method.shortlistPolicy='unknown',report=>report.method.nearBPolicy='unknown',report=>report.current[0].id='wrong',report=>report.current[0].firstSeenAt=day+'T13:59:59+08:00',report=>{report.current[0].state='watch';report.tracks[0].original.state='watch';},report=>report.tracks[0].original.reference.close=12,report=>report.current[0].chartUrls[60]='/private/wrong.svg'];
  for(const change of changes){const f=await fixture(t,1),root=join(f.dir,'intraday-preselection-v1');await collectIntradayPreselection(f.options);const before=await readFile(join(root,'current.json')),file=join(root,'days',day,'report.json'),report=JSON.parse(await readFile(file));change(report);await writeFile(file,JSON.stringify(report));const bad=await collectIntradayPreselection({...f.options,fetch:()=>{throw Error('invalid recovery must not contact source');}});assert.equal(bad.attempt.status,'failed');assert.equal(bad.attempt.requests,0);assert.deepEqual(await readFile(join(root,'current.json')),before);assert.equal(await readFile(file,'utf8'),JSON.stringify(report));}
 });
 

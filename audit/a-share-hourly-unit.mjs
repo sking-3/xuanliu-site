@@ -79,7 +79,7 @@ test('each forbidden response persists a provider hold in the daily collector st
 });
 test('lunch, weekends, holidays and unverified years make zero quote requests; the close snapshot requires the 15:00 source time',async t=>{
   const dir=await fixture(t);let requests=0;
-  for(const value of ['2026-11-23T12:05:00+08:00','2026-11-22T10:05:00+08:00','2026-10-01T10:05:00+08:00','2027-01-04T10:05:00+08:00']){
+  for(const value of ['2026-11-23T12:05:00+08:00','2026-11-22T10:05:00+08:00','2026-10-01T10:05:00+08:00','2028-01-04T10:05:00+08:00']){
     const result=await collectHourly(options(dir,{now:()=>Date.parse(value),fetch:()=>{requests++;throw Error('not open');}}));assert.equal(result.attempt.status,'closed');assert.equal(result.attempt.requestCount,0);
   }
   assert.equal(requests,0);

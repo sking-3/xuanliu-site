@@ -1,12 +1,14 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
-import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,existsSync,readdirSync,rmSync,unlinkSync} from 'node:fs';
+import {spawn,spawnSync} from 'node:child_process';
+import {once} from 'node:events';
+import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,existsSync,readdirSync,rmSync,unlinkSync,utimesSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname,join} from 'node:path';
 import {gzipSync,gunzipSync} from 'node:zlib';
 import {createHash} from 'node:crypto';
-import {runRetention,restoreGeneration,restoreDatabaseSnapshot,assertCollectionSpace,readStoredFile} from '../server/a-share-retention.mjs';
+import {runRetention,restoreGeneration,restoreDatabaseSnapshot,assertCollectionSpace,readStoredFile,withWorkerLock} from '../server/a-share-retention.mjs';
 
 const fixed=()=>Date.parse('2026-11-24T10:00:00Z');
 const days=['2026-11-01','2026-11-02','2026-11-03','2026-11-04'];
@@ -126,6 +128,54 @@ test('another collector lock and a failed-attempt cache day retain active resume
   const f=fixture(t);writeFileSync(join(f.dir,'worker.lock'),'other-process');await assert.rejects(f.retain(),/采集任务运行中/);assert.equal(existsSync(join(f.dir,'archives')),false);
   writeFileSync(join(f.dir,'worker.lock'),String(process.pid));writeJson(join(f.dir,'status.json'),{attempt:{day:days[1],status:'failed'}});
   const result=await f.retain();assert.equal(result.caches.length,0);assert.equal(rows(join(f.dir,'collector.sqlite'),['history_v2'],days[1]).history_v2.length,4);assert.equal(readFileSync(join(f.dir,'worker.lock'),'utf8'),String(process.pid));
+});
+
+test('an active worker excludes standalone maintenance and restore across processes, then a fatal exit releases it',async t=>{
+  const f=fixture(t),lock=join(f.dir,'worker.lock'),target=join(f.root,'blocked-restore');
+  const moduleUrl=new URL('../server/a-share-retention.mjs',import.meta.url).href;
+  const script=`import {withWorkerLock} from ${JSON.stringify(moduleUrl)};
+    await withWorkerLock(process.argv[1],()=>{console.log(process.pid);setInterval(()=>{},1000);return new Promise(()=>{});});`;
+  const child=spawn(process.execPath,['--input-type=module','-e',script,f.dir],{stdio:['ignore','pipe','pipe']});
+  t.after(()=>{if(child.exitCode===null&&child.signalCode===null)child.kill('SIGKILL');});
+  const exited=once(child,'exit');
+  await Promise.race([once(child.stdout,'data'),exited.then(([code,signal])=>assert.fail('worker failed before acquiring lock: '+(code??signal)))]);
+  assert.equal(readFileSync(lock,'utf8'),String(child.pid));
+  await assert.rejects(f.retain(),/采集任务运行中/);
+  await assert.rejects(restoreGeneration({dir:f.dir,generation:generations[1],target,now:fixed}),/采集任务运行中/);
+  assert.equal(existsSync(target),false);
+  child.kill('SIGKILL');await exited;
+  assert.equal(readFileSync(lock,'utf8'),String(child.pid));
+  await withWorkerLock(f.dir,async token=>{
+    assert.equal(readFileSync(lock,'utf8'),String(process.pid));
+    await assert.rejects(f.retain(),/采集任务运行中/);
+    assert.equal((await runRetention({dir:f.dir,now:fixed},token)).status,'complete');
+  });
+  assert.equal(existsSync(lock),false);
+});
+
+test('legacy empty locks and recycled PIDs recover without replacing a living legacy worker',async t=>{
+  const f=fixture(t),lock=join(f.dir,'worker.lock');
+  writeFileSync(lock,'');
+  await withWorkerLock(f.dir,()=>assert.equal(readFileSync(lock,'utf8'),String(process.pid)));
+  assert.equal(existsSync(lock),false);
+
+  const bin=join(f.root,'bin');
+  mkdirSync(bin);
+  writeFileSync(join(bin,'ps'),"#!/bin/sh\nprintf '%s\\n' 'Tue Nov 24 10:00:00 2026 /usr/bin/node /opt/books/app/a-share-daily.mjs'\n",{mode:0o700});
+  const script=`import {withWorkerLock} from ${JSON.stringify(new URL('../server/a-share-retention.mjs',import.meta.url).href)};
+    await withWorkerLock(process.argv[1],()=>console.log('acquired'));`;
+  const run=()=>spawnSync(process.execPath,['--input-type=module','-e',script,f.dir],{encoding:'utf8',env:{...process.env,PATH:bin}});
+  writeFileSync(lock,String(process.pid));
+  const live=new Date('2026-11-24T10:01:00Z');utimesSync(lock,live,live);
+  const blocked=run();
+  assert.equal(blocked.status,1);
+  assert.match(blocked.stderr,/采集任务运行中/);
+  assert.equal(readFileSync(lock,'utf8'),String(process.pid));
+  const orphaned=new Date('2026-11-24T09:59:00Z');utimesSync(lock,orphaned,orphaned);
+  const recovered=run();
+  assert.equal(recovered.status,0,recovered.stderr);
+  assert.equal(recovered.stdout.trim(),'acquired');
+  assert.equal(existsSync(lock),false);
 });
 
 test('capacity preflight reports explicit required space without changing any data',async t=>{

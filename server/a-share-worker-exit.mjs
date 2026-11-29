@@ -1,6 +1,7 @@
 import {readFile,writeFile,rename,unlink} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {withWorkerMutex} from './a-share-retention.mjs';
 
 /** systemd runs this after a fatal worker exit, including failures JS cannot catch. */
 export function workerExitState(state,{serviceResult='',exitCode='',exitStatus='',now=Date.now}={}){
@@ -11,15 +12,31 @@ export function workerExitState(state,{serviceResult='',exitCode='',exitStatus='
   return {...state,attempt:{...state.attempt,status:'failed',finishedAt:new Date(now()).toISOString(),error}};
 }
 
-export async function recordWorkerExit({dir,...exit}={}){
-  const file=join(dir,'status.json');let body;
+async function updateWorkerStatus(file,exit,wrapAttempt=false){
+  let body;
   try{body=await readFile(file,'utf8');}catch(error){if(error.code==='ENOENT')return {updated:false,reason:'status_missing'};throw error;}
-  const state=JSON.parse(body),next=workerExitState(state,exit);
+  const saved=JSON.parse(body),state=wrapAttempt?{attempt:saved}:saved,next=workerExitState(state,exit);
   if(next===state)return {updated:false,reason:'unchanged'};
   const temporary=file+'.exit-'+process.pid+'.tmp';
-  try{await writeFile(temporary,JSON.stringify(next));await rename(temporary,file);}
+  try{await writeFile(temporary,JSON.stringify(wrapAttempt?next.attempt:next));await rename(temporary,file);}
   finally{try{await unlink(temporary);}catch(error){if(error.code!=='ENOENT')throw error;}}
   return {updated:true};
+}
+export async function recordWorkerExit({dir,...exit}={}){
+  try{
+    return await withWorkerMutex(dir,async()=>{
+      const results=await Promise.allSettled([
+        updateWorkerStatus(join(dir,'status.json'),exit),
+        updateWorkerStatus(join(dir,'stock-desk-v1','status.json'),exit,true)
+      ]);
+      const error=results.find(result=>result.status==='rejected');
+      if(error)throw error.reason;
+      return results.some(result=>result.value.updated)?{updated:true}:results[0].value;
+    },{existingOnly:true});
+  }catch(error){
+    if(error.code==='a_share_worker_busy')return {updated:false,reason:'worker_running'};
+    throw error;
+  }
 }
 
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){

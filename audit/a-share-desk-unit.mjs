@@ -158,6 +158,28 @@ test('wrong source roster or source changed during production cannot silently pu
 test('14:00 snapshot date and per-cohort times remain independent of the completed close batch',async t=>{
   const f=await fixture(t);await f.publish();const intraday=await publishA14(f.dir),later=Date.parse('2026-11-23T08:00:00Z'),view=await readStockDesk({dir:f.dir,now:later});assert.equal(view.a14.status,'ready');assert.equal(view.a14.data.day,'2026-11-23');assert.equal(view.close.data.day,day);assert.notEqual(view.a14.data.current[0].asOf,view.a14.data.current[1].asOf);assert.deepEqual(view.a14.data.tracks,intraday.tracks);assert.equal(view.a14.data.current[0].active,false);assert.equal(view.a14.data.current[0].displayState,'expired');assert.equal(view.a14.data.liveCandidateCount,0);
 });
+test('newer intraday wait and final failure retain the old marked snapshot and expose the reason',async t=>{
+  const f=await fixture(t);await f.publish();const published=await publishA14(f.dir);
+  const status=join(f.dir,'intraday-preselection-v1','status.json'),requestedDay='2026-11-24',checked=Date.parse(requestedDay+'T06:08:00Z');
+  for(const [state,error] of [['waiting_source','等待新鲜报价'],['failed','最后补查无可用报价']]){
+    await save(status,{status:state,day:requestedDay,error});
+    const view=await readStockDesk({dir:f.dir,now:checked});
+    assert.equal(view.a14.status,'unavailable');assert.equal(view.a14.reason,error);assert.equal(view.a14.data.day,published.day);
+    assert.equal(view.close.status,'ready');
+  }
+  await save(status,{status:'failed',day:'2026-11-20',error:'旧失败'});
+  assert.equal((await readStockDesk({dir:f.dir,now:checked})).a14.status,'ready');
+});
+test('unreadable desk progress never blocks independent published reports',async t=>{
+  const f=await fixture(t);await f.publish();await publishA14(f.dir);
+  const status=join(f.dir,directoryName,'status.json'),when=Date.parse('2026-11-23T08:00:00Z');
+  await writeFile(status,'{"status":');
+  let view=await readStockDesk({dir:f.dir,now:when});
+  assert.equal(view.attempt,null);assert.equal(view.close.status,'ready');assert.equal(view.a14.status,'ready');
+  await unlink(status);await writeFile(status+'.gz',Buffer.from([0x1f,0x8b]));
+  view=await readStockDesk({dir:f.dir,now:when});
+  assert.equal(view.attempt,null);assert.equal(view.close.status,'ready');assert.equal(view.a14.status,'ready');
+});
 test('projects matured close-ledger outcomes into frozen14 view without rewriting the original file',async t=>{
   const f=await fixture(t);await f.publish();const intraday=await publishA14(f.dir,{quoteDay:'2026-11-26',second:false}),track=structuredClone(intraday.tracks[0]);
   // After Thursday 11/26, the next three actual sessions are Friday, Monday and Tuesday.
@@ -175,7 +197,10 @@ test('rejects 14 window forgery and unpublished archive mutation while retaining
 });
 test('derived14 chart serves only currently published day/code/windows, with gzip restoration',async t=>{
   const f=await fixture(t);await publishA14(f.dir);const options={dir:f.dir,day:'2026-11-23',code:'600000.SH',window:60,now:Date.parse('2026-11-23T08:00:00Z')};
-  const compressed=await readA14Chart({...options,compressed:true});assert.match(gunzipSync(compressed.body).toString(),/derived/);await unlink(join(f.dir,'intraday-preselection-v1','days',options.day,'charts','600000.SH-60.svg'));assert.match((await readA14Chart(options)).body.toString(),/derived/);
+  const path=join(f.dir,'intraday-preselection-v1','days',options.day,'charts','600000.SH-60.svg');
+  await unlink(path+'.gz');
+  const compressed=await readA14Chart({...options,compressed:true});assert.match(gunzipSync(compressed.body).toString(),/derived/);
+  await writeFile(path+'.gz',compressed.body);await unlink(path);assert.match((await readA14Chart(options)).body.toString(),/derived/);
   for(const change of [{day:'2026-11-24'},{code:'600999.SH'},{code:'300001.SZ'},{day:'../../private'},{window:5}])assert.equal(await readA14Chart({...options,...change}),null);
 });
 test('workbench and a14-chart GETs are read-only, no private quote routes or source requests',async t=>{

@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { mkdir, readFile, writeFile, rename, unlink, access, open } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, rename, access, open } from 'node:fs/promises';
 import {createReadStream} from 'node:fs';
 import {createInterface} from 'node:readline';
 import { join, resolve, dirname } from 'node:path';
@@ -16,7 +16,7 @@ import {entryValidationVersion} from './a-share-entry-validation.mjs';
 import {signalChartVersion} from './a-share-signal-chart.mjs';
 import {precomputeCurrentEntries,rebuildCurrentEntries,currentEntryDirectory} from './a-share-entry-current-precompute.mjs';
 import {closeCandidateVersion} from './a-share-entry-current.mjs';
-import {assertCollectionSpace,runRetention,readStoredJson} from './a-share-retention.mjs';
+import {assertCollectionSpace,runRetention,readStoredJson,withWorkerLock} from './a-share-retention.mjs';
 import {precomputeViprasolStudy,viprasolStudyDirectory} from './a-share-viprasol-precompute.mjs';
 import {version as viprasolStudyVersion,familyId as viprasolFamilyId,sourceCommit as viprasolSourceCommit,definitions as viprasolRules} from './a-share-viprasol-study.mjs';
 import {writeViprasolCurrentChart} from './a-share-entry-current-chart.mjs';
@@ -279,11 +279,15 @@ export async function recomputeFromCache({dir,siteDir,now=Date.now,signal,comput
   return {attempt:{status:'complete',jobType:'recompute',day:base.day,total:base.expectedCount,checked:base.expectedCount,ready:previous.ready,missing:previous.total-previous.ready,requests:0,startedAt,finishedAt:result.finishedAt},lastSuccess:published};
 }
 
+function collectionAttempt(sourceId,dataPolicy,startedAt){
+  return { sourceId,dataPolicy,status: 'running', stage: 'calendar', day: null, total: 0, checked: 0, ready: 0, missing: 0, requests: 0, resumed: 0, currentCode: null, startedAt: new Date(startedAt).toISOString(), finishedAt: null, error: null,errorDetails:null };
+}
+
 export async function collect({ dir, siteDir, fetch: request = globalThis.fetch, now = Date.now, wait = sleep, interval = 1500, signal, calendar, pool, technicalFactory, sourceFactory=createTickflowSource, universeFactory=readTickflowUniverse,compute = precompute } = {}) {
   await mkdir(dir, { recursive: true });
   const db = openStore(join(dir, 'collector.sqlite'));
   const sourceId=technicalFactory?legacySourceId:tickflowSourceId,dataPolicy=technicalFactory?legacyPolicy:tickflowPolicy;
-  const attempt = { sourceId,dataPolicy,status: 'running', stage: 'calendar', day: null, total: 0, checked: 0, ready: 0, missing: 0, requests: 0, resumed: 0, currentCode: null, startedAt: new Date(now()).toISOString(), finishedAt: null, error: null,errorDetails:null };
+  const attempt=collectionAttempt(sourceId,dataPolicy,now());
   let pending = Promise.resolve();
   function progress(fields = {}) {
     Object.assign(attempt, fields);
@@ -412,26 +416,24 @@ async function main() {
   const dir = process.env.BOOKS_A_SHARE_DIR || '/var/lib/books/a-share-daily';
   const siteDir = resolve(process.env.BOOKS_SITE_DIR || '/opt/books/site');
   await mkdir(dir, { recursive: true });
-  const lock = join(dir, 'worker.lock');
-  try { await writeFile(lock, String(process.pid), { flag: 'wx' }); }
-  catch (error) {
-    if (error.code !== 'EEXIST') throw error;
-    const pid = Number(await readFile(lock, 'utf8'));
-    try { process.kill(pid, 0); throw Error('已有采集进程运行：' + pid); }
-    catch (failure) { if (failure.code !== 'ESRCH') throw failure; }
-    await unlink(lock);
-    await writeFile(lock, String(process.pid), { flag: 'wx' });
-  }
-  try {
+  await withWorkerLock(dir,async workerLock=>{
     const control = new AbortController();
     for (const event of ['SIGTERM', 'SIGINT']) process.once(event, () => control.abort(Error('任务被停止，已完成日线留待续跑；正式结果保持不变。')));
     const run=process.argv.includes('--rebuild-current-entry')?rebuildCurrentEntries:process.argv.includes('--recompute-cache')?recomputeFromCache:collect;
     const retention={dir,booksDb:process.env.BOOKS_DB,hotGenerations:Number(process.env.A_SHARE_HOT_GENERATIONS||1),reserveBytes:Number(process.env.A_SHARE_ARCHIVE_RESERVE_BYTES||1073741824)};
-    await runRetention(retention);
-    try{await assertCollectionSpace({dir,reserveBytes:retention.reserveBytes,batchBytes:Number(process.env.A_SHARE_BATCH_RESERVE_BYTES||1073741824)});}
-    catch(error){
-      const old=await optionalJson(join(dir,'status.json'));
-      await atomicJson(join(dir,'status.json'),{configured:true,schedule:SCHEDULE,attempt:{...old?.attempt,status:'failed',stage:'capacity',finishedAt:new Date().toISOString(),error:error.message,errorDetails:error.details||null}});
+    const preflightStartedAt=Date.now();
+    let checkingCapacity=false;
+    try{
+      await runRetention(retention,workerLock);
+      checkingCapacity=true;
+      await assertCollectionSpace({dir,reserveBytes:retention.reserveBytes,batchBytes:Number(process.env.A_SHARE_BATCH_RESERVE_BYTES||1073741824)});
+    }catch(error){
+      if(!checkingCapacity&&error.code!=='archive_capacity')throw error;
+      const attempt=collectionAttempt(tickflowSourceId,tickflowPolicy,preflightStartedAt),finishedAt=Date.now();
+      // Keep the capacity failure visible even if the calendar cannot be loaded.
+      try{attempt.day=require(join(siteDir,'market-calendar.js')).latestClosed('CN',finishedAt)?.date??null;}catch{}
+      Object.assign(attempt,{status:'failed',stage:'capacity',finishedAt:new Date(finishedAt).toISOString(),error:error.message,errorDetails:error.details||null});
+      await atomicJson(join(dir,'status.json'),{configured:true,schedule:SCHEDULE,attempt});
       throw error;
     }
     let result,taskError;
@@ -449,12 +451,12 @@ async function main() {
       }
     }catch(error){taskError=error;throw error;}
     finally{
-      try{const maintained=await runRetention(retention);if(result)result.retention=maintained;}
+      try{const maintained=await runRetention(retention,workerLock);if(result)result.retention=maintained;}
       catch(error){if(taskError)console.error('采集后存储维护失败：'+error.message);else throw error;}
     }
     console.log(JSON.stringify(result));
     if (!['complete', 'no_new_day', 'waiting_source'].includes(result.attempt.status)) process.exitCode = 1;
-  } finally { await unlink(lock); }
+  });
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main().catch(error => { console.error(error.message); process.exitCode = 1; });

@@ -48,10 +48,17 @@ test('new charts take precedence over a source-bound previous presentation',asyn
  const f=await fixture(t),path=f.paths[0],legacy=join(f.dir,'presentation','bs-v1',f.batch.generation);
  await save(join(legacy,'manifest.json'),{...f.batch,schema:presentationSchema,version:'bs-v1',completed:true,files:[path]});
  await save(join(legacy,path),'<svg>previous presentation</svg>');
+ await save(join(legacy,path+'.gz'),gzipSync('<svg>previous presentation</svg>'));
  const request={dir:f.dir,binding:f.batch,path};
  assert.equal((await readPresentedChart(request)).toString(),'<svg>previous presentation</svg>');
  await rebuildAShareChartPresentation({dir:f.dir,includeA14:false});
- assert.match((await readPresentedChart(request)).toString(),/B 突破观察价/);
+ const fresh=await readPresentedChart(request);
+ assert.match(fresh.toString(),/B 突破观察价/);
+ const latest=join(f.dir,presentationDirectory,f.batch.generation,path);
+ await unlink(latest+'.gz');
+ assert.deepEqual(gunzipSync(await readPresentedChart({...request,compressed:true})),fresh);
+ await save(latest+'.gz',gzipSync(fresh));await unlink(latest);
+ assert.deepEqual(await readPresentedChart(request),fresh);
 });
 test('wrong generation, source, day, asOf, incomplete inventory and missing files cannot select a derived image',async t=>{
  const f=await fixture(t);await rebuildAShareChartPresentation({dir:f.dir,includeA14:false});const options={dir:f.dir,binding:f.batch,path:f.paths[0]};
@@ -59,7 +66,9 @@ test('wrong generation, source, day, asOf, incomplete inventory and missing file
  assert.equal(await readPresentedChart({...options,path:'../private.svg'}),null);assert.equal(await readPresentedChart({...options,path:'generations/'+f.batch.generation+'/not-selected.svg'}),null);
  const manifest=join(f.dir,presentationDirectory,f.batch.generation,'manifest.json'),value=JSON.parse(await readFile(manifest));value.completed=false;await save(manifest,value);assert.equal(await readPresentedChart(options),null);
  const fallback=await readWorkbenchChart({dir:f.dir,generation:f.batch.generation,code:f.stock.code,window:60});assert.equal(fallback.body.toString(),'<svg>original frozen image</svg>');
- value.completed=true;await save(manifest,value);await unlink(join(f.dir,presentationDirectory,f.batch.generation,f.paths[0]));assert.equal(await readPresentedChart(options),null);
+ value.completed=true;await save(manifest,value);
+ const latest=join(f.dir,presentationDirectory,f.batch.generation,f.paths[0]);
+ await unlink(latest);await unlink(latest+'.gz');assert.equal(await readPresentedChart(options),null);
 });
 test('failure after staging charts publishes no manifest and preserves original source and fallback',async t=>{
  const f=await fixture(t);f.watch.charts[1].actualCandles=119;await save(join(f.target,'desk-watches-v1.json'),f.watch);const before=await readFile(join(f.dir,'current.json'));

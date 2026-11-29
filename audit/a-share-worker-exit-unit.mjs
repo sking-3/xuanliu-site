@@ -1,11 +1,12 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,writeFile,readFile,readdir,rm,access} from 'node:fs/promises';
+import {mkdtemp,mkdir,writeFile,readFile,readdir,rm,access} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {workerExitState,recordWorkerExit} from '../server/a-share-worker-exit.mjs';
+import {withWorkerLock} from '../server/a-share-retention.mjs';
 
 const now=()=>Date.parse('2026-11-24T12:30:00Z');
 const running=()=>({configured:true,schedule:'工作日20:10',attempt:{status:'running',stage:'entry-evidence',day:'2026-11-24',checked:1050,total:3460,ready:3182,missing:278,sourceId:'tickflow-free-forward-v1',dataPolicy:{rawPublic:false},startedAt:'2026-11-24T12:10:00Z',finishedAt:null,error:null,currentCode:'600519.SH',requests:72}});
@@ -35,6 +36,35 @@ test('the exit writer atomically updates status and never modifies current or co
   const first=await readFile(file);await recordWorkerExit({dir,serviceResult:'signal',exitCode:'killed',exitStatus:'TERM',now:()=>now()+60000});assert.deepEqual(await readFile(file),first);
 });
 
+test('fatal exit updates a running stock desk independently of the daily receipt',async t=>{
+  const dir=await fixture(t),daily=join(dir,'status.json'),folder=join(dir,'stock-desk-v1'),desk=join(folder,'status.json');
+  await mkdir(folder);
+  const complete=running();complete.attempt.status='complete';
+  const status={status:'running',stage:'decision-context',day:complete.attempt.day,checked:42,startedAt:'2026-11-24T12:15:00Z',finishedAt:null,error:null};
+  const dayReceipt=JSON.stringify(complete),current='{"generation":"2026-11-23-1"}';
+  await writeFile(daily,dayReceipt);await writeFile(desk,JSON.stringify(status));await writeFile(join(folder,'current.json'),current);
+  assert.deepEqual(await recordWorkerExit({dir,...oom}),{updated:true});
+  assert.equal(await readFile(daily,'utf8'),dayReceipt);
+  assert.equal(await readFile(join(folder,'current.json'),'utf8'),current);
+  const stopped=JSON.parse(await readFile(desk,'utf8'));
+  assert.equal(stopped.status,'failed');
+  assert.equal(stopped.finishedAt,new Date(now()).toISOString());
+  assert.equal(stopped.checked,status.checked);
+  assert.match(stopped.error,/core-dump.*ABRT/);
+  assert.equal((await recordWorkerExit({dir,...oom})).updated,false);
+});
+test('the exit hook leaves receipts untouched while another worker holds the lock',async t=>{
+  const dir=await fixture(t),daily=join(dir,'status.json'),folder=join(dir,'stock-desk-v1'),desk=join(folder,'status.json');
+  await mkdir(folder);
+  const state=running(),dayBody=JSON.stringify(state),deskBody=JSON.stringify(state.attempt);
+  await writeFile(daily,dayBody);await writeFile(desk,deskBody);
+  await withWorkerLock(dir,async()=>{
+    assert.deepEqual(await recordWorkerExit({dir,...oom}),{updated:false,reason:'worker_running'});
+    assert.equal(await readFile(daily,'utf8'),dayBody);
+    assert.equal(await readFile(desk,'utf8'),deskBody);
+  });
+  assert.deepEqual(await recordWorkerExit({dir,...oom}),{updated:true});
+});
 test('missing or invalid status is not replaced with fabricated collection data',async t=>{
   const dir=await fixture(t),file=join(dir,'status.json');assert.deepEqual(await recordWorkerExit({dir,...oom}),{updated:false,reason:'status_missing'});await assert.rejects(access(file),{code:'ENOENT'});
   await writeFile(file,'not-valid-json');await assert.rejects(recordWorkerExit({dir,...oom}),SyntaxError);assert.equal(await readFile(file,'utf8'),'not-valid-json');

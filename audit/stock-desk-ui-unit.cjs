@@ -10,9 +10,10 @@ function row(code='600000.SH',patch={}){
 }
 function report(phase='close'){
  const rows=[row(),row('000001.SZ',{qualified:false,state:'triggered_B',reasons:['独立留出验证未通过'],strategy:'short-term'})];
- for(const [index,item]of rows.entries()){item.phase=phase;item.id=phase+':'+item.id;if(phase==='a14')Object.assign(item,{qualified:false,historyGeneration:'2026-11-24-123',historySourceId:'tickflow-free-forward-v1',firstSeenAt:'2026-11-25T06:00:30Z',actualDiscoveryAt:'2026-11-25T06:00:30Z',conditionKnownAfter:'2026-11-25T06:00:30Z',asOf:'2026-11-25T06:00:0'+index+'Z',quoteSourceAt:'2026-11-25T06:00:0'+index+'Z',sourceFetchedAt:'2026-11-25T06:00:30Z',receivedAt:'2026-11-25T06:00:30Z',activeUntil:'2026-11-25T07:00:00Z',chartUrls:Object.fromEntries([60,120].map(window=>[window,'/api/a-share-daily/a14-chart?'+new URLSearchParams({day:item.day,code:item.code,window:String(window)})]))});}
+ for(const [index,item]of rows.entries()){item.phase=phase;item.id=phase+':'+item.id;if(phase==='a14')Object.assign(item,{familyId:'entry-confirmation-16',qualified:false,historyGeneration:'2026-11-24-123',historySourceId:'tickflow-free-forward-v1',firstSeenAt:'2026-11-25T06:00:30Z',actualDiscoveryAt:'2026-11-25T06:00:30Z',conditionKnownAfter:'2026-11-25T06:00:30Z',asOf:'2026-11-25T06:00:0'+index+'Z',quoteSourceAt:'2026-11-25T06:00:0'+index+'Z',sourceFetchedAt:'2026-11-25T06:00:30Z',receivedAt:'2026-11-25T06:00:30Z',activeUntil:'2026-11-25T07:00:00Z',chartUrls:Object.fromEntries([60,120].map(window=>[window,'/api/a-share-daily/a14-chart?'+new URLSearchParams({day:item.day,code:item.code,window:String(window)})]))});}
  return {schema:'books.a-share.opportunity-workbench.v1',version:ui.version,completed:true,datasetBound:true,...batch(),...(phase==='a14'?{asOf:rows[0].asOf,historyGeneration:rows[0].historyGeneration,historySourceId:rows[0].historySourceId}:{}),computedAt:phase==='a14'?'2026-11-25T06:01:00Z':'2026-11-25T08:30:00Z',marketContext:{regime:'mixed_or_range'},current:rows,tracks:rows.map(item=>{const original=clone(item);delete original.firstSeenAt;return {id:item.id,firstSeenAt:item.firstSeenAt,original,observations:clone(item.observations)};}),summary:{candidateCount:rows.length}};
 }
+const priorClose=()=>({...JSON.parse(JSON.stringify(report()).replaceAll('2026-11-24','2026-11-23').replaceAll('2026-11-25','2026-11-24').replaceAll('2026-11-26','2026-11-25')),version:ui.version});
 function envelope(){return {schema:ui.schema,close:{status:'ready',data:report()},a14:{status:'not_collected',reason:'14:00候选尚未采集。',data:null},institutions:{status:'not_collected',reason:'机构披露尚未采集。',checkedAt:null,byCode:{}},attempt:{status:'ready'}};}
 class Target{
  constructor(){this.events=new Map();}
@@ -218,7 +219,7 @@ test('a completed 14 batch with all candidates rejected identifies the actual ze
 test('an empty 14 batch opens automatically and returns to close at 15:00 without polling',async t=>{
  const f=fixture();t.after(()=>f.component.destroy());
  const data=envelope(),a14=report('a14');
- data.close.data=JSON.parse(JSON.stringify(report()).replaceAll('2026-11-25','2026-11-24').replaceAll('2026-11-26','2026-11-25'));data.close.data.version=ui.version;
+ data.close.data=priorClose();
  a14.current=[];a14.tracks=[];a14.asOf=a14.computedAt;a14.summary.shortlistCount=0;
  data.a14={status:'ready',data:a14};
  f.setNow('2026-11-25T06:03:00Z');f.setPayload(data);await f.component.refresh();
@@ -232,18 +233,49 @@ test('an empty 14 batch opens automatically and returns to close at 15:00 withou
  assert.match(f.el('empty').textContent,/本批 14:00/);
 });
 test('automatic phase prefers the newer live 14 snapshot then the published same-day close, while explicit phase stays chosen',async t=>{
- const f=fixture();t.after(()=>f.component.destroy());const data=envelope();data.close.data=JSON.parse(JSON.stringify(report()).replaceAll('2026-11-25','2026-11-24').replaceAll('2026-11-26','2026-11-25'));data.close.data.version=ui.version;data.a14={status:'ready',data:report('a14')};f.setNow('2026-11-25T06:05:00Z');f.setPayload(data);await f.component.refresh();assert.equal(f.component.getState().phase,'a14',f.el('error').textContent);assert.equal(f.component.getState().phaseExplicit,false);assert.match(f.el('results').textContent,/14:00/);
+ const f=fixture();t.after(()=>f.component.destroy());const data=envelope();data.close.data=priorClose();data.a14={status:'ready',data:report('a14')};f.setNow('2026-11-25T06:05:00Z');f.setPayload(data);await f.component.refresh();assert.equal(f.component.getState().phase,'a14',f.el('error').textContent);assert.equal(f.component.getState().phaseExplicit,false);assert.match(f.el('results').textContent,/14:00/);
  f.setNow('2026-11-25T08:35:00Z');data.close.data=report();f.setPayload(data);await f.component.refresh();assert.equal(f.el('phase').value,'close');assert.equal(cards(f).length,2);f.change('phase','a14');await f.component.refresh();assert.equal(f.el('phase').value,'a14');assert.equal(f.component.getState().phaseExplicit,true);assert.equal(cards(f).length,0);assert.match(f.el('empty').textContent,/已过期/);
  const g=fixture();t.after(()=>g.component.destroy());g.setNow('2026-11-25T06:05:00Z');g.change('phase','close');const prior=envelope();prior.close={status:'unavailable',data:null};prior.a14={status:'ready',data:report('a14')};g.setPayload(prior);await g.component.refresh();assert.equal(g.el('phase').value,'close');assert.equal(cards(g).length,0);
 });
 test('matured 14:00 outcomes use the later closed-ledger date and provenance without retiming the origin snapshot',async t=>{
- const f=fixture();t.after(()=>f.component.destroy());const data=envelope(),a14=JSON.parse(JSON.stringify(report('a14')).replaceAll('2026-11-25','2026-11-26'));a14.version=ui.version;Object.assign(a14,{observationDay:'2026-12-01',observationGeneration:'2026-12-01-456',observationAsOf:'2026-12-01T07:00:00Z'});const result=observation(3,{targetDay:'2026-12-01',status:'ready',returnPercent:5.2,checkedAt:'2026-12-01T08:30:00Z',generation:a14.observationGeneration,sourceId:a14.historySourceId,asOf:a14.observationAsOf,sourceFetchedAt:'2026-12-01T07:10:00Z'});a14.current[0].observations[3]=clone(result);a14.tracks[0].observations[3]=clone(result);data.a14={status:'ready',data:a14};data.close={status:'unavailable',data:null};const frozen=clone(data);f.setPayload(data);f.setNow('2026-12-01T09:00:00Z');await f.component.refresh();f.change('phase','a14');f.click('tracking-tab');assert.equal(f.component.getState().reports.a14.day,'2026-11-26');assert.equal(f.component.getState().reports.a14.computedAt,'2026-11-26T06:01:00Z');assert.equal(cards(f).length,0);assert.match(f.el('tracking-count').textContent,/跟踪截至 2026-12-01/);assert.match(f.el('tracking-rows').textContent,/\+5.2%/);assert.match(f.el('tracking-rows').children[0].children[5].title,/12\/01.*读取/);assert.deepEqual(data,frozen);
+ const f=fixture();t.after(()=>f.component.destroy());const data=envelope(),a14=JSON.parse(JSON.stringify(report('a14')).replaceAll('2026-11-25','2026-11-26'));a14.version=ui.version;Object.assign(a14,{observationDay:'2026-12-01',observationGeneration:'2026-12-01-456',observationAsOf:'2026-12-01T07:00:00Z'});const result=observation(3,{targetDay:'2026-12-01',status:'ready',returnPercent:5.2,checkedAt:'2026-12-01T08:30:00Z',generation:a14.observationGeneration,sourceId:a14.historySourceId,asOf:a14.observationAsOf,sourceFetchedAt:'2026-12-01T07:10:00Z'});a14.current[0].observations[3]=clone(result);a14.tracks[0].observations[3]=clone(result);data.a14={status:'ready',data:a14};data.close.data={...report(),day:a14.observationDay,generation:a14.observationGeneration,asOf:a14.observationAsOf,computedAt:result.checkedAt,current:[],tracks:[clone(a14.tracks[0])]};const frozen=clone(data);f.setPayload(data);f.setNow('2026-12-01T09:00:00Z');await f.component.refresh();f.change('phase','a14');f.click('tracking-tab');assert.equal(f.component.getState().reports.a14.day,'2026-11-26');assert.equal(f.component.getState().reports.a14.computedAt,'2026-11-26T06:01:00Z');assert.equal(cards(f).length,0);assert.match(f.el('tracking-count').textContent,/14:00 观察价到后续收盘变化.*跟踪截至 2026-12-01/);assert.match(f.el('tracking-rows').textContent,/\+5.2%/);assert.match(f.el('tracking-rows').children[0].children[5].title,/12\/01.*读取/);assert.deepEqual(data,frozen);
  for(const patch of [{targetDay:'2026-12-02'},{sourceId:'other-source'},{asOf:'2026-12-02T07:00:00Z'}]){const invalid=clone(data);Object.assign(invalid.a14.data.current[0].observations[3],patch);assert.throws(()=>ui.validate(invalid));}
  const wrongBatch=clone(data);wrongBatch.close={status:'ready',data:report()};assert.throws(()=>ui.validate(wrongBatch),/独立收盘批次/);
+ wrongBatch.close={status:'unavailable',data:null};assert.throws(()=>ui.validate(wrongBatch),/独立收盘批次/);
  const accepted=f.component.getState().reports.a14,older=clone(data);Object.assign(older.a14.data,{observationDay:'2026-11-30',observationGeneration:'2026-11-30-456',observationAsOf:'2026-11-30T07:00:00Z'});older.a14.data.current[0].observations[3]=observation(3);older.a14.data.tracks[0].observations[3]=observation(3);f.setPayload(older);await f.component.refresh();assert.equal(f.component.getState().reports.a14,accepted);assert.match(f.el('error').textContent,/后续观察截止时间回退/);assert.match(f.el('tracking-rows').textContent,/\+5.2%/);
 });
 test('a close ledger may retain frozen 14 episodes but selected-phase tracking never labels them as close records',async t=>{
- const f=fixture();t.after(()=>f.component.destroy());const data=envelope(),intraday=report('a14').tracks[0];data.close.data.tracks.push(intraday);f.setPayload(data);await f.component.refresh();assert.equal(f.component.getState().reports.close.tracks.length,3);f.click('tracking-tab');assert.equal(f.el('tracking-rows').children.length,2);assert.match(f.el('tracking-count').textContent,/2 只 · 2 条条件记录/);assert.equal(ui.selectTracks(data.close.data,{phase:'a14',strategy:'all',shape:'all',query:''},data.institutions).length,1);
+ const f=fixture();t.after(()=>f.component.destroy());const data=envelope(),intraday=report('a14').tracks[0];data.close.data.tracks.push(intraday);f.setPayload(data);await f.component.refresh();assert.equal(f.component.getState().reports.close.tracks.length,3);f.click('tracking-tab');assert.equal(f.el('tracking-rows').children.length,2);assert.match(f.el('tracking-count').textContent,/2 只 · 2 条条件记录 · 收盘到收盘变化/);assert.equal(ui.selectTracks(data.close.data,{phase:'a14',strategy:'all',shape:'all',query:''},data.institutions).length,1);
+});
+test('a new 14:00 batch remains usable during a close outage and keeps earlier trusted tracking',async t=>{
+ const f=fixture();t.after(()=>f.component.destroy());
+ const data=envelope(),captured=report('a14');
+ const close={...report(),day:'2026-11-26',generation:'2026-11-26-123',asOf:'2026-11-26T07:00:00Z',computedAt:'2026-11-26T08:30:00Z',current:[],tracks:[]};
+ Object.assign(captured,{observationDay:close.day,observationGeneration:close.generation,observationAsOf:close.asOf});
+ const result=observation(1,{status:'ready',targetDay:close.day,returnPercent:5.2,generation:close.generation,asOf:close.asOf,sourceFetchedAt:'2026-11-26T07:10:00Z',checkedAt:close.computedAt});
+ captured.tracks[0].observations[1]=result;
+ close.tracks.push(clone(captured.tracks[0]));
+ data.close={status:'ready',data:close};data.a14={status:'ready',data:captured};
+ f.setNow('2026-11-26T09:00:00Z');f.setPayload(data);await f.component.refresh();
+ f.change('phase','a14');f.click('tracking-tab');
+ assert.match(f.el('tracking-count').textContent,/2 条条件记录.*跟踪截至 2026-11-26/);
+
+ const next=envelope(),incoming=JSON.parse(JSON.stringify(report('a14')).replaceAll('2026-11-25','2026-11-27'));
+ Object.assign(incoming,{version:ui.version,observationDay:null,observationGeneration:null,observationAsOf:null});
+ next.close={status:'unavailable',data:null,reason:'收盘批次暂不可读'};next.a14={status:'ready',data:incoming};
+ f.setNow('2026-11-27T06:05:00Z');f.setPayload(next);await f.component.refresh();
+ assert.equal(f.el('error').hidden,true);
+ assert.equal(f.component.getState().reports.a14.day,'2026-11-27');
+ assert.equal(f.component.getState().slots.close.status,'unavailable');
+ assert.match(f.el('tracking-count').textContent,/4 条条件记录.*跟踪截至 2026-11-26/);
+ assert.match(f.el('tracking-rows').textContent,/\+5.2%/);
+ assert.match(f.el('tracking-rows').children.find(row=>row.textContent.includes('+5.2%')).children[3].title,/11\/26.*读取/);
+ assert.ok(f.el('tracking-rows').children.filter(row=>row.children[1].textContent==='2026-11-27').every(row=>!row.textContent.includes('+5.2%')));
+
+ const fabricated=clone(next);fabricated.a14.data.tracks[0].observations[1]=clone(result);
+ assert.throws(()=>ui.validate(fabricated),/后续观察/);
+ f.click('candidates-tab');assert.equal(cards(f).length,2);
+ f.change('phase','close');assert.match(f.el('status').textContent,/收盘批次暂不可读.*保留上次数据/);
 });
 test('new daily 14 snapshots retain older episodes through the third future session using the close ledger without retiming originals',async t=>{
  const f=fixture();t.after(()=>f.component.destroy());
@@ -252,8 +284,8 @@ test('new daily 14 snapshots retain older episodes through the third future sess
  const snapshots=['2026-11-26','2026-11-27','2026-11-30','2026-12-01'].map(day=>intraday(day,day+'原14观察')),origin=clone(snapshots[0].tracks[0]),data=envelope(),ledger=[];
  data.close.data=report();data.a14={status:'ready',data:snapshots[0]};f.setNow('2026-11-26T06:05:00Z');f.setPayload(data);await f.component.refresh();f.change('phase','a14');f.click('tracking-tab');assert.equal(f.el('tracking-rows').children.length,1);
  for(let index=1;index<snapshots.length;index++){ledger.push(clone(snapshots[index-1].tracks[0]));data.a14={status:'ready',data:snapshots[index]};const close=dated('close',snapshots[index-1].day);close.tracks.push(...clone(ledger));data.close={status:'ready',data:close};f.setNow(snapshots[index].day+'T06:05:00Z');f.setPayload(data);await f.component.refresh();assert.equal(f.el('tracking-rows').children.length,index+1);assert.match(f.el('tracking-rows').textContent,/2026-11-26原14观察/);}
- const latest=snapshots.at(-1),matured=clone(origin);matured.observations=Object.fromEntries([['2026-11-27',1],['2026-11-30',2],['2026-12-01',5.2]].map(([targetDay,value],index)=>[index+1,observation(index+1,{targetDay,status:'ready',returnPercent:value,checkedAt:'2026-12-01T08:30:00Z',generation:'2026-12-01-456',sourceId:origin.original.historySourceId,asOf:'2026-12-01T07:00:00Z',sourceFetchedAt:'2026-12-01T07:10:00Z'})]));const close=dated('close','2026-12-01');close.tracks.push(matured,...ledger.slice(1),{...clone(latest.tracks[0]),observations:{1:observation(1)}});data.close={status:'ready',data:close};f.setNow('2026-12-01T09:00:00Z');f.setPayload(data);const before=clone(data);await f.component.refresh();assert.equal(f.el('tracking-rows').children.length,4);const oldRow=f.el('tracking-rows').children.find(row=>row.textContent.includes('2026-11-26原14观察'));assert.ok(oldRow);assert.match(oldRow.textContent,/\+5.2%/);assert.match(oldRow.children[6].textContent,/11\/26 14:00/);assert.match(f.el('tracking-count').textContent,/跟踪截至 2026-12-01/);assert.ok(f.el('shape').children.some(option=>option.value==='key-k-entry-16:old-26-shape'));
- const merged=ui.mergeTracking(f.component.getState().reports,'a14'),latestMerged=merged.find(track=>track.id===latest.tracks[0].id);assert.equal(latestMerged.original,f.component.getState().reports.a14.tracks[0].original);assert.equal(merged.find(track=>track.id===origin.id).original.firstSeenAt,origin.original.firstSeenAt);assert.equal(merged.every(track=>track.original.qualified===false),true);assert.deepEqual(data,before);f.change('shape','key-k-entry-16:old-26-shape');assert.equal(f.el('tracking-rows').children.length,1);assert.match(f.el('tracking-rows').textContent,/\+5.2%/);f.change('phase','close');assert.equal(f.el('tracking-rows').children.length,2);assert.doesNotMatch(f.el('tracking-rows').textContent,/原14观察/);
+ const latest=snapshots.at(-1),matured=clone(origin);matured.observations=Object.fromEntries([['2026-11-27',1],['2026-11-30',2],['2026-12-01',5.2]].map(([targetDay,value],index)=>[index+1,observation(index+1,{targetDay,status:'ready',returnPercent:value,checkedAt:'2026-12-01T08:30:00Z',generation:'2026-12-01-456',sourceId:origin.original.historySourceId,asOf:'2026-12-01T07:00:00Z',sourceFetchedAt:'2026-12-01T07:10:00Z'})]));const close=dated('close','2026-12-01');close.tracks.push(matured,...ledger.slice(1),{...clone(latest.tracks[0]),observations:{1:observation(1)}});data.close={status:'ready',data:close};f.setNow('2026-12-01T09:00:00Z');f.setPayload(data);const before=clone(data);await f.component.refresh();assert.equal(f.el('tracking-rows').children.length,4);const oldRow=f.el('tracking-rows').children.find(row=>row.textContent.includes('2026-11-26原14观察'));assert.ok(oldRow);assert.match(oldRow.textContent,/\+5.2%/);assert.match(oldRow.children[6].textContent,/11\/26 14:00/);assert.match(f.el('tracking-count').textContent,/跟踪截至 2026-12-01/);assert.ok(f.el('shape').children.some(option=>option.value==='entry-confirmation-16:old-26-shape'));
+ const merged=ui.mergeTracking(f.component.getState().reports,'a14'),latestMerged=merged.find(track=>track.id===latest.tracks[0].id);assert.equal(latestMerged.original,f.component.getState().reports.a14.tracks[0].original);assert.equal(merged.find(track=>track.id===origin.id).original.firstSeenAt,origin.original.firstSeenAt);assert.equal(merged.every(track=>track.original.qualified===false),true);assert.deepEqual(data,before);f.change('shape','entry-confirmation-16:old-26-shape');assert.equal(f.el('tracking-rows').children.length,1);assert.match(f.el('tracking-rows').textContent,/\+5.2%/);f.change('phase','close');assert.equal(f.el('tracking-rows').children.length,2);assert.doesNotMatch(f.el('tracking-rows').textContent,/原14观察/);
 });
 test('official disclosure minute timestamps retain their precision without assigning midnight to date-only entries',async t=>{
  const f=fixture();t.after(()=>f.component.destroy());const data=envelope();data.institutions={status:'ready',checkedAt:'2026-11-25T08:00:00Z',byCode:{'600000.SH':[{id:'cninfo-minute',code:'600000.SH',title:'回购进展公告',url:'https://static.cninfo.com.cn/finalpage/2026-11-25/123.PDF',sourceDate:'2026-11-25',publishedAt:'2026-11-25T02:15:00Z',precision:'minute',firstSeenAt:'2026-11-25T08:00:00Z',kind:'repurchase',summary:'公司回购进展披露；不等于外部机构买入。'}]}};f.setPayload(data);await f.component.refresh();assert.match(part(cards(f)[0],'institution-body').textContent,/2026-11-25 10:15 北京（分钟精度）.*不等于|不等于.*2026-11-25 10:15 北京（分钟精度）/);assert.doesNotMatch(part(cards(f)[0],'institution-body').textContent,/00:00/);
@@ -319,6 +351,27 @@ test('refresh recovery stays on the tracking tab',async t=>{
 test('native missing-chart records remain honest observations with no legacy chart request',async t=>{
  const f=fixture();t.after(()=>f.component.destroy());const data=envelope();data.close.data.current[0].chartUrls={};data.close.data.current[0].qualified=false;f.setPayload(data);await f.component.refresh();assert.match(part(cards(f)[0],'chart').textContent,/暂无可发布的同批日K/);assert.equal(all(part(cards(f)[0],'chart'),node=>node.tagName==='img').length,0);assert.deepEqual(f.calls.map(call=>call.path),['/api/a-share-daily/workbench']);
 });
+test('a broken optional ladder or event review leaves candidate and chart rendering recoverable',async t=>{
+ const f=fixture();t.after(()=>f.component.destroy());const data=envelope(),item=data.close.data.current[0];
+ item.research.position={limitUp:{status:'ready',atLimit:true,consecutiveCount:1}};
+ const group={kind:'repurchase',counts:[{horizon:1,sampleCount:1,medianExcessPercent:1.5,upPercent:100,pendingCount:0,missingCount:0}]};
+ const review={basis:{from:'2026-11-24',to:'2026-11-24'},events:[{id:'1',url:'https://static.cninfo.com.cn/finalpage/2026-11-24/1.PDF',anchorDay:'2026-11-25',returns:{1:1.5}}],groups:[group]};
+ const ladder={coverage:{currentComparable:3000},previousDay:'2026-11-24',fetchedAt:'2026-11-25T07:10:00Z',sections:[{boards:1,count:15,onePriceCount:3,priorCount:12,continued:2,comparable:12,meanReturnPercent:0.5}]};
+ data.close.data.cardEvidence={computedAt:data.close.data.computedAt,ladder,eventsByCode:{'600000.SH':review,'000001.SZ':clone(review)}};
+ const good=clone(data);f.setPayload(data);await f.component.refresh();
+ const chart=find(part(cards(f)[0],'chart'),node=>node.tagName==='img');
+ assert.match(part(cards(f)[0],'ladder').textContent,/首板.*3,000|3,000.*首板/);
+ assert.match(part(cards(f)[0],'event-review').textContent,/巨潮公告.*回购/);
+ ladder.sections=[null];review.basis=undefined;
+ f.setPayload(data);await f.component.refresh();
+ assert.equal(f.el('error').hidden,true);assert.equal(cards(f).length,2);
+ assert.equal(find(part(cards(f)[0],'chart'),node=>node.tagName==='img'),chart);
+ assert.match(part(cards(f)[0],'ladder').textContent,/梯队暂不可用/);
+ assert.match(part(cards(f)[0],'event-review').textContent,/回看暂不可用/);
+ assert.match(part(cards(f)[1],'event-review').textContent,/巨潮公告.*回购/);
+ f.setPayload(good);await f.component.refresh();
+ assert.equal(f.calls.length,3);assert.match(part(cards(f)[0],'event-review').textContent,/巨潮公告.*回购/);
+});
 test('listed close-watch families use only their bound workbench chart without granting B or fabricating missing levels',async t=>{
  const f=fixture();t.after(()=>f.component.destroy());const data=envelope(),item=row('600001.SH',{id:'listed-watch',familyId:'close-limitup-watch',setupId:'close-limitup:2026-11-25',ruleIds:['close-limitup'],strategy:'short-term',state:'watch',qualified:false,reference:{close:12,trigger:null,invalidation:null},research:{rules:[{id:'close-limitup',label:'收盘涨停观察'}]}});item.chartUrls=Object.fromEntries([60,120].map(window=>[window,'/api/a-share-daily/workbench-chart?'+new URLSearchParams({generation:item.generation,code:item.code,window:String(window)})]));data.close.data.current=[item];data.close.data.tracks=[];f.setPayload(data);await f.component.refresh();assert.equal(cards(f).length,1);assert.equal(part(cards(f)[0],'stage').textContent,'截至2026-11-25 收盘：收盘近涨停（次日待核验）');assert.equal(part(cards(f)[0],'reason').textContent,'参考价 12');assert.equal(part(cards(f)[0],'plan').hidden,false);assert.equal(part(cards(f)[0],'plan-levels').textContent,'');assert.match(part(cards(f)[0],'plan-note').textContent,/持续一字、封死或无法核实可成交则跳过.*开板后等待新的回踩或突破条件/);assert.doesNotMatch(part(cards(f)[0],'reason').textContent,/[<>] —/);assert.match(find(part(cards(f)[0],'chart'),node=>node.tagName==='img').getAttribute('src'),/^\/api\/a-share-daily\/workbench-chart\?/);assert.doesNotMatch(part(cards(f)[0],'research-body').textContent,/样本 0|验证通过|15日平均变化 0/);
  for(const patch of [{qualified:true},{state:'triggered_B'},{familyId:'key-k-entry-16'},{reference:{close:12,trigger:12.1,invalidation:null}}]){const invalid=clone(data);Object.assign(invalid.close.data.current[0],patch);assert.throws(()=>ui.validate(invalid),/日K/);}
@@ -378,6 +431,26 @@ test('changing one chart window preserves sibling card content and the current s
 test('schema and phase contract reject incomplete batches external charts fabricated observations and mixed phase rows',()=>{
  for(const mutate of [v=>v.schema='other',v=>v.close.data.completed=false,v=>v.close.data.datasetBound=false,v=>v.close.data.current[0].phase='a14',v=>v.close.data.current[0].reference.close=null,v=>v.close.data.current[0].chartUrls[60]='https://other.invalid/chart.svg',v=>v.close.data.tracks[0].observations[1].returnPercent=0,v=>v.close.data.tracks[0].observations[1]=observation(1,{targetDay:'2026-11-26',status:'ready',returnPercent:0}),v=>v.close.data.tracks[0].observations[1]=observation(1,{targetDay:'2026-11-24',status:'ready',returnPercent:0}),v=>v.close.data.current.push(clone(v.close.data.current[0]))]){const data=envelope();mutate(data);assert.throws(()=>ui.validate(data));}
  assert.equal(ui.observationLabel(observation(3)),'— / 待满');assert.equal(ui.observationLabel(observation(3,{status:'ready',targetDay:'2026-11-30',returnPercent:-1.2})),'-1.2%');assert.equal(ui.validate(envelope()).close.data.tracks[0].original.firstSeenAt,undefined);
+});
+test('active chart identity includes the stock family, setup date or original rule and exact parameters',()=>{
+ const data=envelope(),native=data.close.data.current[1];
+ Object.assign(native,{familyId:'viprasol-original-long-next-open-13',setupId:'trend-structure',ruleIds:['trend-structure']});
+ native.chartUrls=Object.fromEntries([60,120].map(window=>[window,'/api/a-share-daily/viprasol-current-chart?'+new URLSearchParams({generation:native.generation,code:native.code,rule:native.setupId,window:String(window)})]));
+ assert.equal(ui.validate(data),data);
+ for(const [index,mutate] of [
+  [0,url=>url.replace('setup=2026-11-24','setup=2026-11-23')],
+  [0,url=>url+'&setup=2026-11-24'],
+  [0,url=>url+'&raw=true'],
+  [1,url=>url.replace('rule=trend-structure','rule=alternate')],
+  [1,url=>url.replace('viprasol-current-chart','entry-current-chart')],
+  [1,url=>url+'#section']
+ ]){
+  const invalid=clone(data),item=invalid.close.data.current[index];item.chartUrls[60]=mutate(item.chartUrls[60]);
+  assert.throws(()=>ui.validate(invalid),/日K/);
+ }
+ const differentDay=clone(data),item=differentDay.close.data.current[0];
+ item.setupId=item.code+':'+item.day;item.chartUrls[60]=item.chartUrls[60].replace('setup=2026-11-24','setup=2026-11-25');
+ assert.throws(()=>ui.validate(differentDay),/日K/);
 });
 test('only the new controller mounts the workbench; retired page controllers and old import workspace remain absent',()=>{
  const html=fs.readFileSync(require.resolve('../screening/index.html'),'utf8');assert.equal([...html.matchAll(/src="stock-desk-controller\.js\?/g)].length,1);for(const id of ['stock-desk','stock-desk-card-template','stock-desk-tracking-rows'])assert.match(html,new RegExp('id="'+id+'"'));assert.doesNotMatch(html,/src="(?:trend-controller|entry-opportunities-controller|viprasol-opportunities-controller|schemes-controller|review)\.js/);assert.doesNotMatch(html,/id="(?:entry-opportunities|viprasol-opportunities|trend-research-view|pick-file)"/);const source=fs.readFileSync(require.resolve('../screening/stock-desk-controller.js'),'utf8');assert.doesNotMatch(source,/signal-chart|research-data\/snapshot|\.style\.|localStorage|location\.(?:href|assign)/);assert.equal(ui.mount({getElementById:()=>null}),null);

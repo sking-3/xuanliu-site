@@ -1,9 +1,9 @@
-import {readFile,stat} from 'node:fs/promises';
+import {stat} from 'node:fs/promises';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
 import {gzip} from 'node:zlib';
-import {readStoredFile,readStoredJson} from './a-share-retention.mjs';
-import {readPresentedChart} from './a-share-chart-presentation.mjs';
+import {readStoredJson} from './a-share-retention.mjs';
+import {readEncodedFile,readPresentedChart} from './a-share-chart-presentation.mjs';
 import {closeCandidateVersion} from './a-share-entry-current.mjs';
 import {currentEntryDirectory} from './a-share-entry-current-precompute.mjs';
 import {entryPolicyVersion} from './a-share-entry-bars.mjs';
@@ -202,7 +202,7 @@ export function createAShareCache({directory}){
       let body;
       try{
         if(['entry-chart','entry-current-chart','viprasol-current-chart'].includes(route))body=await readPresentedChart({dir:directory,binding:completed.completion,path:'generations/'+generation+'/'+filename,compressed});
-        body??=compressed?await readFile(join(completed.location,filename+'.gz')):await readStoredFile(join(completed.location,filename));
+        body??=await readEncodedFile(join(completed.location,filename),compressed);
       }
       catch(error){if(error.code==='ENOENT'){reply(503,{error:'cache_unavailable'});return true;}throw error;}
       res.writeHead(200,{'content-type':['entry-chart','signal-chart','entry-current-chart','viprasol-current-chart'].includes(route)?'image/svg+xml; charset=utf-8':'application/json; charset=utf-8','cache-control':'no-cache','vary':'Accept-Encoding',...(compressed?{'content-encoding':'gzip'}:{})});

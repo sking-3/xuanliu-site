@@ -3,8 +3,8 @@ import {mkdir,writeFile,rename} from 'node:fs/promises';
 import {join} from 'node:path';
 import {createRequire} from 'node:module';
 import {isDeepStrictEqual} from 'node:util';
-import {readStoredFile,readStoredJson} from './a-share-retention.mjs';
-import {readPresentedChart} from './a-share-chart-presentation.mjs';
+import {readStoredJson} from './a-share-retention.mjs';
+import {readEncodedFile,readPresentedChart} from './a-share-chart-presentation.mjs';
 import {runOpportunityTracking,viewOpportunityWorkbench,directoryName as trackingDirectory,version as trackingVersion,schema as trackingSchema} from './a-share-opportunity-tracking.mjs';
 import {precomputeMarketPreference,filename as preferenceFilename,version as preferenceVersion} from './a-share-market-preference.mjs';
 import {collectInstitutionDisclosures,readInstitutionDisclosures,sourceId as disclosureSourceId} from './a-share-institution-disclosures.mjs';
@@ -102,8 +102,9 @@ function validateA14(report,now){
 async function readA14(dir,now){
   const root=join(dir,'intraday-preselection-v1'),attempt=await optional(join(root,'status.json')),report=await optional(join(root,'current.json'));
   if(report){validateA14(report,now);const frozen=await readStoredJson(join(root,'days',report.day,'report.json'));if(!isDeepStrictEqual(report,frozen))throw Error('14:00 published snapshot differs from its frozen archive');}
-  const held=attempt?.status==='held',failed=attempt?.status==='failed';
-  return {status:held?'held':failed?'unavailable':report?'ready':'not_collected',reason:attempt?.error||(report?null:'尚未取得14:00–14:10的真实小名单快照。'),data:report,attempt:attempt||null};
+  const issue=(!report||!attempt?.day||attempt.day>=report.day)&&['held','failed','waiting_source'].includes(attempt?.status);
+  const status=issue?(attempt.status==='held'?'held':'unavailable'):report?'ready':'not_collected';
+  return {status,reason:(issue?attempt.error:null)||(report?null:'尚未取得14:00–14:10的真实小名单快照。'),data:report,attempt:attempt||null};
 }
 function projectA14(value,close,now){
   if(!value.data)return value;
@@ -116,7 +117,7 @@ function projectA14(value,close,now){
 /** Read-only presentation: never starts collectors, rewrites a frozen episode, or grants eligibility. */
 export async function readStockDesk({dir,now=Date.now()}={}){
   let close={status:'unavailable',data:null},a14,institutions;
-  const attempt=await optional(join(dir,directoryName,'status.json'));
+  const attempt=await optional(join(dir,directoryName,'status.json')).catch(()=>null);
   try{const value=await readInstitutionDisclosures({dataDir:dir});institutions={...value,status:['complete','partial'].includes(value.status)?'ready':['held','failed'].includes(value.status)?value.status:'held',partial:value.status==='partial'};}
   catch(error){institutions={status:'failed',checkedAt:null,byCode:{},reason:error.message};}
   if(attempt?.institutions?.status==='failed'&&(!institutions.checkedAt||Date.parse(attempt.institutions.checkedAt)>=Date.parse(institutions.checkedAt)))institutions={...institutions,...attempt.institutions};
@@ -168,7 +169,7 @@ export async function readA14Chart({dir,day:requestedDay,code,window,compressed=
   const value=await readA14(dir,now),report=value.data;
   if(!report||report.day!==requestedDay||!report.current.some(row=>row.code===code))return null;
   const file=join(dir,'intraday-preselection-v1','days',requestedDay,'charts',code+'-'+window+'.svg');
-  return {body:await readPresentedChart({dir,binding:report,path:'intraday-preselection-v1/days/'+requestedDay+'/charts/'+code+'-'+window+'.svg',compressed})??await readStoredFile(compressed?file+'.gz':file),compressed};
+  return {body:await readPresentedChart({dir,binding:report,path:'intraday-preselection-v1/days/'+requestedDay+'/charts/'+code+'-'+window+'.svg',compressed})??await readEncodedFile(file,compressed),compressed};
 }
 
 export async function readWorkbenchChart({dir,generation:requestedGeneration,code,window,compressed=false}={}){
@@ -179,7 +180,7 @@ export async function readWorkbenchChart({dir,generation:requestedGeneration,cod
   if(complete.completed!==true||!same(complete,marker)||report.schema!==watchSchema||report.version!==watchVersion||report.completed!==true||report.datasetBound!==true||!same(report,marker)||!Array.isArray(report.current)||!Array.isArray(report.charts))return null;
   const path=watchChartDirectory+'/'+code+'-'+window+'.svg',chart=report.charts.find(item=>item.code===code&&item.window===Number(window));
   if(!report.current.some(row=>row.code===code&&row.qualified===false&&row.state==='watch'&&same(row,marker))||!chart||!same(chart,marker)||chart.path!==path||chart.priceBasis!=='first-close-percent')return null;
-  const file=join(target,path);return {body:await readPresentedChart({dir,binding:marker,path:'generations/'+requestedGeneration+'/'+path,compressed})??await readStoredFile(compressed?file+'.gz':file),compressed};
+  const file=join(target,path);return {body:await readPresentedChart({dir,binding:marker,path:'generations/'+requestedGeneration+'/'+path,compressed})??await readEncodedFile(file,compressed),compressed};
 }
 
 export async function readContextChart({dir,generation:requestedGeneration,code,kind,window,compressed=false,now=Date.now()}={}){
@@ -190,7 +191,7 @@ export async function readContextChart({dir,generation:requestedGeneration,code,
   if(complete.completed!==true||!same(complete,marker))return null;validateDecisionContext(report,marker,now);
   const path=contextChartDirectory+'/'+kind+'/'+code+'-'+window+'.svg',chart=report.charts.find(item=>item.code===code&&item.kind===kind&&item.window===Number(window));
   if(!report.current.some(row=>row.code===code&&row.research.plan.kind===kind)||!chart||!same(chart,marker)||chart.path!==path||chart.priceBasis!=='first-close-percent')return null;
-  const file=join(target,path);return {body:await readPresentedChart({dir,binding:marker,path:'generations/'+requestedGeneration+'/'+path,compressed})??await readStoredFile(compressed?file+'.gz':file),compressed};
+  const file=join(target,path);return {body:await readPresentedChart({dir,binding:marker,path:'generations/'+requestedGeneration+'/'+path,compressed})??await readEncodedFile(file,compressed),compressed};
 }
 
 function nextVerifiedSession(calendar,sourceDay){

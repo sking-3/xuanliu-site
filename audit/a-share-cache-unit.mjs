@@ -86,6 +86,16 @@ test('gzip negotiation serves stored bytes and honors explicit q=0',async t=>{
     const plain=await f.request('/api/a-share-daily/market',{'accept-encoding':encoding});assert.equal(plain.status,200);assert.equal(plain.headers['content-encoding'],undefined);assert.equal(plain.json().day,'2026-11-20');
   }
 });
+test('gzip clients get the same data when only the plain artifact is present',async t=>{
+  const f=await fixture(t);f.publish();
+  const path='/api/a-share-daily/market';
+  const plain=await f.request(path,{'accept-encoding':'identity'});
+  unlinkSync(join(f.cache,'generations',generation,'market.json.gz'));
+  const encoded=await f.request(path,{'accept-encoding':'gzip'});
+  assert.equal(encoded.status,200);
+  assert.equal(encoded.headers['content-encoding'],'gzip');
+  assert.deepEqual(gunzipSync(encoded.body),plain.body);
+});
 test('cold generations serve gzip-only results without changing source export policy',async t=>{
   const f=await fixture(t);f.publish();
   const location=join(f.cache,'generations',generation),file=join(location,'result-consensus-20-120-000300.SH.json');
