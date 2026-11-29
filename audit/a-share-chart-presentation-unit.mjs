@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {dirname,join} from 'node:path';
 import {gzipSync,gunzipSync} from 'node:zlib';
 import {rebuildAShareChartPresentation} from '../server/a-share-chart-presentation-rebuild.mjs';
-import {readPresentedChart,presentationDirectory} from '../server/a-share-chart-presentation.mjs';
+import {readPresentedChart,presentationDirectory,presentationSchema} from '../server/a-share-chart-presentation.mjs';
 import {readWorkbenchChart,readA14Chart,schema as deskSchema} from '../server/a-share-desk.mjs';
 import {schema as watchSchema,version as watchVersion} from '../server/a-share-desk-watches.mjs';
 import {schema as trackingSchema,version as trackingVersion} from '../server/a-share-opportunity-tracking.mjs';
@@ -33,16 +33,25 @@ async function fixture(t){
 test('frozen selection is re-rendered atomically without network, source changes or gzip differences',async t=>{
  const f=await fixture(t),before=await Promise.all([readFile(join(f.dir,'current.json')),readFile(f.history),readFile(join(f.target,'entry-current-v2/report.json')),...f.paths.map(path=>readFile(join(f.dir,path)))]),fetch=globalThis.fetch;let requests=0;globalThis.fetch=()=>{requests++;throw Error('network prohibited');};t.after(()=>{globalThis.fetch=fetch;});
  const result=await rebuildAShareChartPresentation({dir:f.dir,includeA14:false});assert.equal(result.main.completed,true);assert.equal(result.main.files.length,4);assert.equal(requests,0);
- for(const path of result.main.files){const body=await readPresentedChart({dir:f.dir,binding:f.batch,path}),compressed=await readPresentedChart({dir:f.dir,binding:f.batch,path,compressed:true});assert.match(body.toString(),/B 买入参考/);assert.match(body.toString(),/S 卖出参考/);assert.deepEqual(gunzipSync(compressed),body);assert.doesNotMatch(body.toString(),/data-kind="S"/);}
+ for(const path of result.main.files){const body=await readPresentedChart({dir:f.dir,binding:f.batch,path}),compressed=await readPresentedChart({dir:f.dir,binding:f.batch,path,compressed:true});assert.match(body.toString(),/B 突破观察价/);assert.match(body.toString(),/S 失效参考位/);assert.deepEqual(gunzipSync(compressed),body);assert.doesNotMatch(body.toString(),/data-kind="S"/);}
  const after=await Promise.all([readFile(join(f.dir,'current.json')),readFile(f.history),readFile(join(f.target,'entry-current-v2/report.json')),...f.paths.map(path=>readFile(join(f.dir,path)))]);assert.deepEqual(after,before);
- const chart=await readWorkbenchChart({dir:f.dir,generation:f.batch.generation,code:f.stock.code,window:60});assert.match(chart.body.toString(),/B 买入参考/);
- const api=await f.request('/api/a-share-daily/entry-current-chart?'+new URLSearchParams({generation:f.batch.generation,code:f.stock.code,setup:f.item.formationDay}));assert.equal(api.status,200);assert.match(api.body.toString(),/B 买入参考/);
+ const chart=await readWorkbenchChart({dir:f.dir,generation:f.batch.generation,code:f.stock.code,window:60});assert.match(chart.body.toString(),/B 突破观察价/);
+ const api=await f.request('/api/a-share-daily/entry-current-chart?'+new URLSearchParams({generation:f.batch.generation,code:f.stock.code,setup:f.item.formationDay}));assert.equal(api.status,200);assert.match(api.body.toString(),/B 突破观察价/);
  const repeat=await rebuildAShareChartPresentation({dir:f.dir,includeA14:false});assert.deepEqual(repeat,result);
 });
 test('original source and eligibility guards run before presentation selection',async t=>{
  const f=await fixture(t);await rebuildAShareChartPresentation({dir:f.dir,includeA14:false});
  f.watch.current[0].qualified=true;await save(join(f.target,'desk-watches-v1.json'),f.watch);assert.equal(await readWorkbenchChart({dir:f.dir,generation:f.batch.generation,code:f.stock.code,window:60}),null);
  f.entry.current=[];await save(join(f.target,'entry-current-v2/report.json'),f.entry);const api=await f.request('/api/a-share-daily/entry-current-chart?'+new URLSearchParams({generation:f.batch.generation,code:f.stock.code,setup:f.item.formationDay}));assert.equal(api.status,404);
+});
+test('new charts take precedence over a source-bound previous presentation',async t=>{
+ const f=await fixture(t),path=f.paths[0],legacy=join(f.dir,'presentation','bs-v1',f.batch.generation);
+ await save(join(legacy,'manifest.json'),{...f.batch,schema:presentationSchema,version:'bs-v1',completed:true,files:[path]});
+ await save(join(legacy,path),'<svg>previous presentation</svg>');
+ const request={dir:f.dir,binding:f.batch,path};
+ assert.equal((await readPresentedChart(request)).toString(),'<svg>previous presentation</svg>');
+ await rebuildAShareChartPresentation({dir:f.dir,includeA14:false});
+ assert.match((await readPresentedChart(request)).toString(),/B 突破观察价/);
 });
 test('wrong generation, source, day, asOf, incomplete inventory and missing files cannot select a derived image',async t=>{
  const f=await fixture(t);await rebuildAShareChartPresentation({dir:f.dir,includeA14:false});const options={dir:f.dir,binding:f.batch,path:f.paths[0]};
@@ -78,7 +87,7 @@ test('14:00 derived image uses its frozen captured quote and history generation,
  await save(join(root,'current.json'),report);await save(join(root,'days',day,'report.json'),report);await save(join(root,'days',day,'private-quotes-1795759210000-0.json.gz'),gzipSync(JSON.stringify({sourceId,receivedAt,quotes:[{code:f.stock.code,sourceAt:quoteSourceAt,prevClose:100,open:100,high:101,low:99.5,price:100.5}]})));
  for(const window of [60,120])await save(join(root,'days',day,'charts',f.stock.code+'-'+window+'.svg'),'<svg>old quote</svg>');
  const result=await rebuildAShareChartPresentation({dir:f.dir});assert.equal(result.a14.files.length,2);assert.equal(result.a14.historyGeneration,f.batch.generation);
- const chart=await readA14Chart({dir:f.dir,day,code:f.stock.code,window:60,now:Date.parse(day+'T07:00Z')});assert.match(chart.body.toString(),/B 买入参考/);assert.match(chart.body.toString(),/data-unclosed="true"/);assert.doesNotMatch(chart.body.toString(),/data-kind="B"/);
+ const chart=await readA14Chart({dir:f.dir,day,code:f.stock.code,window:60,now:Date.parse(day+'T07:00Z')});assert.match(chart.body.toString(),/B 突破观察价/);assert.match(chart.body.toString(),/data-unclosed="true"/);assert.doesNotMatch(chart.body.toString(),/data-kind="B"/);
  const wrong=await readPresentedChart({dir:f.dir,binding:{...report,historyGeneration:'2026-11-25-123'},path:result.a14.files[0]});assert.equal(wrong,null);
 });
 test('14:00 per-stock quote times differ from the report minimum and remain independently bound to raw captures',async t=>{
@@ -89,7 +98,7 @@ test('14:00 per-stock quote times differ from the report minimum and remain inde
  await save(join(root,'days',day,'private-quotes-1795759241114-0.json'),{sourceId,receivedAt,quotes:stocks.map((stock,index)=>({code:stock.code,sourceAt:quoteTimes[index],prevClose:100,open:100,high:101,low:99.5,price:100.5}))});
  for(const stock of stocks)for(const window of [60,120])await save(join(root,'days',day,'charts',stock.code+'-'+window+'.svg'),'<svg>old quote</svg>');
  const result=await rebuildAShareChartPresentation({dir:f.dir});assert.equal(result.a14.files.length,4);assert.equal(result.a14.asOf,quoteTimes[1]);assert.notEqual(current[0].asOf,report.asOf);
- for(const row of current){const chart=await readA14Chart({dir:f.dir,day,code:row.code,window:60,now:Date.parse(day+'T07:00Z')});assert.match(chart.body.toString(),/B 买入参考/);assert.match(chart.body.toString(),/参考价 100.5/);}
+ for(const row of current){const chart=await readA14Chart({dir:f.dir,day,code:row.code,window:60,now:Date.parse(day+'T07:00Z')});assert.match(chart.body.toString(),/B 突破观察价/);assert.match(chart.body.toString(),/参考价 100.5/);}
  report.asOf=quoteTimes[0];await publish();await assert.rejects(rebuildAShareChartPresentation({dir:f.dir}),/earliest captured row quote time/);
  report.asOf=quoteTimes[1];current[0].asOf=day+'T06:00:39.000Z';await publish();await rm(join(f.dir,presentationDirectory,generation),{recursive:true});
  await assert.rejects(rebuildAShareChartPresentation({dir:f.dir}),/frozen quote or historical price binding differs/);assert.equal(await readFile(join(root,'days',day,'charts',stocks[0].code+'-60.svg'),'utf8'),'<svg>old quote</svg>');
