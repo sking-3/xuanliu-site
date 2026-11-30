@@ -43,7 +43,7 @@ function template(){
 }
 function fixture(options={}){
  const env=new Target(),doc=new Target(),ids=new Map(),calls=[],intervals=new Map(),timeouts=new Map();let sequence=0,data=envelope(),response=null,clock=Date.parse('2026-11-25T09:00:00Z');
- for(const id of ['','date','status','source','market-position','error','tabs','candidates-tab','tracking-tab','filter-form','filters','phase','strategy','shape','query','candidates','tracking','count','refresh','a14-report','a14-counts','a14-reasons','results','empty','tracking-count','tracking-rows','tracking-empty',...['candidates','tracking'].flatMap(tab=>['pages','page','prev','next'].map(name=>tab+'-'+name))])ids.set('stock-desk'+(id?'-'+id:''),new Element());
+ for(const id of ['','date','status','source','market-position','error','tabs','candidates-tab','tracking-tab','filter-form','filters','phase','strategy','shape','query','reset-filters','symbol-lookup','candidates','tracking','count','refresh','a14-report','a14-counts','a14-reasons','results','empty','tracking-count','tracking-rows','tracking-empty',...['candidates','tracking'].flatMap(tab=>['pages','page','prev','next'].map(name=>tab+'-'+name))])ids.set('stock-desk'+(id?'-'+id:''),new Element());
  const table=new Element('table'),head=new Element('thead');table.append(head,ids.get('stock-desk-tracking-rows'));
  for(const value of ['close','a14']){const option=new Element('option');option.value=value;ids.get('stock-desk-phase').append(option);}
  ids.set('stock-desk-card-template',template());
@@ -56,6 +56,14 @@ function fixture(options={}){
 }
 const cards=f=>all(f.el('results'),node=>node.tagName==='article');
 const part=(card,name)=>card.querySelector('[data-stock-desk-'+name+']');
+const lookupCalls=f=>f.calls.filter(({path})=>path.startsWith('/api/a-share-daily/symbol-search?'));
+const lookupPayload=rows=>({schema:'books.a-share.symbol-search.v1',status:'ready',collectedAt:'2026-11-25T07:12:00Z',rows});
+async function runSymbolLookup(f){
+ const timer=[...f.timeouts.values()].find(({ms})=>ms===250);
+ assert.ok(timer,'stock roster lookup is debounced');
+ timer.fn();
+ await settle();
+}
 function contextRow(kind='range-support',patch={}){
  const item=row('600002.SH',{id:'daily:'+kind,familyId:'daily-setup-watch',setupId:kind+':2026-11-25',ruleIds:[kind],state:'watch',qualified:false,strategy:'trend',reference:{close:10,trigger:10.5,invalidation:9.4},research:{rules:[],plan:{version:'daily-plan-v1',kind,label:'真实日线条件',modelState:kind==='range-support'?'existing_position_T_watch':'next_session_watch',signalDay:'2026-11-25',buyZone:{low:9.8,high:10.2},reduceZone:{low:11.5,high:12},trigger:10.5,invalidation:9.4,reason:['只使用形成时已知日线'],holdingRequired:kind==='range-support',qualified:false,actualFillVerified:false},position:{metrics:{return5:2,rangePosition60Percent:24,ma20Deviation:1.3},strength:{return20Percentile:85,return20Denominator:3000},limitUp:{status:'ready',consecutiveCount:0,atLimit:false,onePrice:false}}},...patch});
  item.chartUrls=Object.fromEntries([60,120].map(window=>[window,'/api/a-share-daily/context-chart?'+new URLSearchParams({generation:item.generation,code:item.code,kind,window:String(window)})]));return item;
@@ -146,6 +154,126 @@ test('same-regime three-session descriptive samples stay inline and never grant 
 });
 test('strategy shape query and institution filters return real matching rows without new requests',async t=>{
  const f=fixture();t.after(()=>f.component.destroy());const data=envelope();data.institutions={status:'ready',checkedAt:'2026-11-25T08:00:00Z',byCode:{'600000.SH':[{id:'cninfo-1',code:'600000.SH',title:'真实机构调研',sourceDate:'2026-11-24',publishedAt:null,precision:'day',firstSeenAt:'2026-11-25T08:00:00Z',kind:'research_visit',summary:'已披露机构调研记录。',url:'https://www.cninfo.com.cn/disclosure/sample'}]}};f.setPayload(data);await f.component.refresh();f.change('strategy','short-term');assert.equal(cards(f).length,1);assert.match(f.el('results').textContent,/研究乙/);f.change('strategy','trend');assert.equal(cards(f).length,1);assert.match(f.el('results').textContent,/研究甲/);f.change('strategy','institution');assert.equal(cards(f).length,1);assert.match(part(cards(f)[0],'institution-body').textContent,/真实机构调研.*已披露机构调研记录.*2026-11-24（日期精度）/);assert.doesNotMatch(part(cards(f)[0],'institution-body').textContent,/00:00/);assert.equal(all(f.el('results'),node=>node.tagName==='a')[0].href,'https://www.cninfo.com.cn/disclosure/sample');f.change('query','不存在');assert.equal(cards(f).length,0);f.change('query','600000');assert.equal(cards(f).length,1);f.change('shape','other:shape');assert.equal(cards(f).length,0);assert.equal(f.calls.length,1);
+});
+test('stock matching accepts trading code formats, full-width digits and name with code',()=>{
+ const stock={code:'600519.SH',name:'贵州茅台'};
+ for(const query of ['600519','600519.SH','sh600519','SH:600519','SSE:600519','６００５１９','  贵州茅台  ','600519 贵州茅台','贵州茅台 600519','ＳＨ：６００５１９　贵州茅台']){
+  assert.equal(ui.stockMatcher(query)(stock),true,query);
+ }
+ for(const query of ['SZ600519','600519.SZ','600519 深圳','600529','盐湖股份']){
+  assert.equal(ui.stockMatcher(query)(stock),false,query);
+ }
+});
+test('shape choices follow strategy and live phase, with batch count independent of search and tracking',async t=>{
+ const f=fixture();t.after(()=>f.component.destroy());const data=envelope();
+ const close=data.close.data;
+ close.current.push(contextRow('support-reclaim'),row('600000.SH',{id:'additional-trend-condition',ruleIds:['second-condition']}));
+ close.current.push(contextRow('range-support',{id:'expired-shape',activeUntil:'2026-11-25T09:00:00Z'}));
+ data.a14={status:'ready',data:report('a14')};
+ f.setPayload(data);await f.component.refresh();
+ const shapes=()=>f.el('shape').children.map(node=>node.value);
+ assert.ok(shapes().includes('daily-setup-watch:support-reclaim'));
+ assert.ok(!shapes().includes('daily-setup-watch:range-support'));
+ assert.match(f.el('status').textContent,/收盘批次 · 3 只候选/);
+ f.change('shape','daily-setup-watch:support-reclaim');
+ assert.equal(cards(f)[0].dataset.code,'600002.SH');
+ f.change('strategy','short-term');
+ assert.equal(f.el('shape').value,'all');
+ assert.ok(!shapes().includes('daily-setup-watch:support-reclaim'));
+ assert.equal(cards(f)[0].dataset.code,'000001.SZ');
+ f.change('query','没匹配');
+ assert.equal(cards(f).length,0);
+ assert.ok(shapes().includes('key-k-entry-16:regain-ma-20'));
+ assert.match(f.el('status').textContent,/收盘批次 · 3 只候选/);
+ f.click('tracking-tab');
+ assert.equal(f.el('tracking-rows').children.length,0);
+ assert.match(f.el('status').textContent,/收盘批次 · 3 只候选/);
+ f.change('phase','a14');
+ assert.ok(!shapes().includes('daily-setup-watch:support-reclaim'));
+ f.click('reset-filters');
+ assert.equal(f.el('phase').value,'a14');
+ assert.equal(f.el('tracking').hidden,false);
+ assert.equal(f.el('strategy').value,'all');
+ assert.equal(f.el('shape').value,'all');
+ assert.equal(f.el('query').value,'');
+ assert.equal(f.el('tracking-rows').children.length,2);
+ assert.equal(f.calls.length,1);
+});
+test('a missing latest 14:00 report can still show and filter prior tracking',async t=>{
+ const f=fixture();t.after(()=>f.component.destroy());const data=envelope();
+ data.close.data.tracks.push(report('a14').tracks[0]);
+ f.setPayload(data);await f.component.refresh();f.change('phase','a14');f.click('tracking-tab');
+ assert.equal(f.component.getState().reports.a14,null);
+ assert.equal(f.el('tracking-rows').children.length,1);
+ f.change('query','盐湖股份');
+ assert.equal(f.el('tracking-rows').children.length,0);
+ assert.match(f.el('tracking-empty').textContent,/筛选|匹配/);
+ assert.doesNotMatch(f.el('tracking-empty').textContent,/尚未采集/);
+ f.click('reset-filters');
+ assert.equal(f.el('tracking-rows').children.length,1);
+});
+test('public roster lookup runs after debounce only for unresolved symbols and keeps results outside candidates',async t=>{
+ const f=fixture();t.after(()=>f.component.destroy());await f.component.refresh();
+ f.setResponse(async path=>{
+  const q=new URL(path,'https://books.invalid').searchParams.get('q');
+  return {ok:true,json:async()=>lookupPayload(q==='000792'?[{code:'000792.SZ',name:'盐湖股份'}]:[])};
+ });
+ f.change('query','盐');
+ assert.equal(cards(f).length,0);
+ assert.equal(lookupCalls(f).length,0);
+ assert.equal([...f.timeouts.values()].some(({ms})=>ms===250),false);
+ f.change('query','600000');
+ assert.equal(cards(f).length,1);
+ assert.equal([...f.timeouts.values()].some(({ms})=>ms===250),false);
+ f.change('query','0007');f.change('query','000792');
+ assert.equal(cards(f).length,0);
+ assert.equal(lookupCalls(f).length,0);
+ assert.match(f.el('symbol-lookup').textContent,/公开名册/);
+ await runSymbolLookup(f);
+ assert.equal(lookupCalls(f).length,1);
+ assert.match(lookupCalls(f)[0].path,/\?q=000792$/);
+ assert.match(f.el('symbol-lookup').textContent,/公开名册.*盐湖股份.*000792\.SZ|公开名册.*000792\.SZ.*盐湖股份/s);
+ assert.equal(cards(f).length,0);
+ f.change('query','不存在的股票');
+ await runSymbolLookup(f);
+ assert.match(f.el('symbol-lookup').textContent,/公开名册/);
+ assert.match(f.el('symbol-lookup').textContent,/未找到|未匹配|无匹配|没有.*匹配/);
+ f.click('reset-filters');
+ assert.equal(f.el('query').value,'');
+ assert.equal(f.el('symbol-lookup').hidden,true);
+ assert.equal(cards(f).length,2);
+});
+test('an older roster lookup response never replaces the latest query state',async t=>{
+ const f=fixture();t.after(()=>f.component.destroy());await f.component.refresh();
+ let answerFirst;
+ f.setResponse(async path=>{
+  const q=new URL(path,'https://books.invalid').searchParams.get('q');
+  if(q==='000792')return new Promise(resolve=>{answerFirst=resolve;});
+  return {ok:true,json:async()=>lookupPayload([{code:'601728.SH',name:'中国电信'}])};
+ });
+ f.change('query','000792');
+ await runSymbolLookup(f);
+ assert.equal(typeof answerFirst,'function');
+ f.change('query','601728');
+ await runSymbolLookup(f);
+ assert.match(f.el('symbol-lookup').textContent,/中国电信/);
+ answerFirst({ok:true,json:async()=>lookupPayload([{code:'000792.SZ',name:'盐湖股份'}])});
+ await settle();
+ assert.equal(lookupCalls(f).length,2);
+ assert.equal(lookupCalls(f)[0].init.signal.aborted,true);
+ assert.match(f.el('symbol-lookup').textContent,/中国电信/);
+ assert.doesNotMatch(f.el('symbol-lookup').textContent,/盐湖股份/);
+});
+test('an unavailable public roster stays distinct from a verified lookup with no matches',async t=>{
+ const f=fixture();t.after(()=>f.component.destroy());await f.component.refresh();
+ f.setResponse(async()=>({ok:false,status:503,json:async()=>({...lookupPayload([]),status:'unavailable',collectedAt:null})}));
+ f.change('query','000792');
+ await runSymbolLookup(f);
+ assert.match(f.el('symbol-lookup').textContent,/公开名册/);
+ assert.match(f.el('symbol-lookup').textContent,/暂|无法|失败|不可|待/);
+ assert.doesNotMatch(f.el('symbol-lookup').textContent,/未找到|未匹配|无匹配/);
+ assert.equal(f.el('error').hidden,true);
+ assert.equal(cards(f).length,0);
 });
 test('institution filter recognizes explicit institution classes but preserves ordinary shareholder and repurchase notices only as public evidence',async t=>{
  const f=fixture();t.after(()=>f.component.destroy());const data=envelope(),event={id:'fact',code:'600000.SH',title:'真实公开披露',url:'https://static.cninfo.com.cn/finalpage/2026-11-25/123.PDF',sourceDate:'2026-11-25',publishedAt:null,precision:'day',firstSeenAt:'2026-11-25T08:00:00Z',summary:'仅说明公告事实，不推断机构买入。'};data.institutions={status:'ready',checkedAt:event.firstSeenAt,byCode:{'600000.SH':[]}};

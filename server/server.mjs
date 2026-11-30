@@ -395,6 +395,15 @@ export function createApp({ dbFile = ':memory:', siteDir = DEFAULT_SITE_DIR, aSh
         const movers = await homeMovers();
         return json(res, movers.snapshot ? 200 : 503, movers);
       }
+      if (path === '/api/a-share-daily/symbol-search') {
+        if (req.method !== 'GET') return json(res, 405, {error:'method_not_allowed'}, {allow:'GET'});
+        const query = url.searchParams.get('q')?.normalize('NFKC').trim() || '';
+        if (url.searchParams.size !== 1 || query.length < 2 || query.length > 48 || /[\x00-\x1f\x7f]/.test(query)) {
+          return json(res, 400, {error:'invalid_query'});
+        }
+        const search = await homeMovers.search(query);
+        return json(res, search.collectedAt ? 200 : 503, search);
+      }
       if (path === '/api/a-share-daily/schemes') {
         await schemes().handle(req, res, {path, url, json}); return;
       }

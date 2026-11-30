@@ -3,6 +3,7 @@ import { join } from 'node:path';
 
 const sourceUrl = 'https://raw.githubusercontent.com/wenyuanw/a-share-heatmap/main/src/lib/data/market-heatmap-fallback.json';
 const schema = 'books.home.a-daily-movers.v1';
+const searchSchema = 'books.a-share.symbol-search.v1';
 const maxBytes = 2 * 1024 * 1024;
 const refreshEvery = 15 * 60_000;
 
@@ -20,7 +21,7 @@ async function readSource(response) {
 
 export function createHomeMovers({siteDir, fetch: fetchSource = globalThis.fetch, now = Date.now, timeoutMs = 8_000}) {
   const require = createRequire(join(siteDir,'home-daily-movers.js'));
-  let snapshot = null, etag, pending, nextCheck = 0, status = 'unavailable';
+  let snapshot = null, symbols = [], etag, pending, nextCheck = 0, status = 'unavailable';
   const result = () => ({schema, status, snapshot});
 
   async function update() {
@@ -43,13 +44,15 @@ export function createHomeMovers({siteDir, fetch: fetchSource = globalThis.fetch
         if (!response.ok) throw Error('source_unavailable');
         const {summarize} = require('./home-daily-movers.js');
         const checkedAt = now();
-        const next = summarize(await readSource(response), checkedAt);
+        const raw = await readSource(response);
+        const next = summarize(raw, checkedAt);
         if (next.tradingDate) {
           const {dailyDates} = require('./home-market-radar.js');
           next.tradingDate = dailyDates(next, require('./market-calendar.js'), checkedAt).tradingDate;
         }
         if (snapshot && (next.collectedAt < snapshot.collectedAt ||
           (snapshot.tradingDate && (!next.tradingDate || next.tradingDate < snapshot.tradingDate)))) throw Error('source_snapshot_older');
+        symbols = raw.stocks.map(({code,name}) => ({code,name:name.trim()}));
         snapshot = next;
         etag = response.headers.get('etag');
         status = 'ready';
@@ -63,10 +66,26 @@ export function createHomeMovers({siteDir, fetch: fetchSource = globalThis.fetch
     return result();
   }
 
-  return function readMovers() {
+  function readMovers() {
     if (pending) return pending;
     if (status === 'restricted' || now() < nextCheck) return Promise.resolve(result());
     pending = update().finally(() => { pending = null; });
     return pending;
+  }
+
+  readMovers.search = async query => {
+    const {status,snapshot} = await readMovers();
+    const rows = [];
+    if (snapshot) {
+      const {stockMatcher} = require('./screening/stock-desk-controller.js');
+      const match = stockMatcher(query), exact = query.toLowerCase();
+      for (const stock of symbols) {
+        if (!match(stock)) continue;
+        if ([stock.code,stock.code.slice(0,6),stock.name].some(value => value.normalize('NFKC').toLowerCase() === exact)) rows.unshift(stock);
+        else if (rows.length < 8) rows.push(stock);
+      }
+    }
+    return {schema:searchSchema,status,collectedAt:snapshot?.collectedAt ?? null,rows:rows.slice(0,8)};
   };
+  return readMovers;
 }

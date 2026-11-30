@@ -49,11 +49,13 @@
           <label for="stock-desk-shape">形态
             <select id="stock-desk-shape" name="shape"><option value="all">全部形态</option></select>
           </label>
-          <label for="stock-desk-query">股票
-            <input id="stock-desk-query" name="query" type="search" placeholder="代码或名称" autocomplete="off">
+          <label for="stock-desk-query">搜索股票
+            <input id="stock-desk-query" name="query" type="search" placeholder="代码或名称" maxlength="48" autocomplete="off">
           </label>
         </fieldset>
+        <button id="stock-desk-reset-filters" type="button" hidden>清除筛选</button>
       </form>
+      <div id="stock-desk-symbol-lookup" class="stock-desk-empty" role="status" aria-atomic="true" hidden></div>
 
       <p id="stock-desk-source" class="stock-desk-source">来源日期与读取时间待核验</p>
       <p id="stock-desk-market-position" class="stock-desk-market-position" hidden></p>
@@ -132,6 +134,6 @@
       </article>
     </template>
   </main>
-<script defer src="stock-desk-controller.js?v=desk-16-fixes-20261129-1"></script>
+<script defer src="stock-desk-controller.js?v=desk-search-20261201-1"></script>
 </body>
 </html>

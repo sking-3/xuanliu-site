@@ -1,7 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createHomeMovers } from '../server/home-movers.mjs';
+import { createApp } from '../server/server.mjs';
 import { summarize } from '../home-daily-movers.js';
 
 const siteDir = fileURLToPath(new URL('..',import.meta.url));
@@ -14,6 +18,8 @@ const stocks = Array.from({length:5001}, (_, i) => {
 });
 const raw = {updatedAt:capturedAt,stockCount:stocks.length,stocks};
 const ok = (value = raw, etag = '"v1"') => new Response(JSON.stringify(value), {headers:{etag}});
+const lookupStock = {code:'600519.SH',exchange:'SH',name:'贵州茅台'};
+const lookupRaw = {...raw,stocks:stocks.slice(0,-1).concat(lookupStock)};
 
 test('concurrent loads share one bounded source request and reuse an unchanged result',async()=>{
   let now=start,release;
@@ -87,4 +93,64 @@ test('unbounded bodies and transfer timeouts fail without inventing a first snap
   now+=15*minutes;
   assert.equal((await read()).snapshot,null);
   assert.equal(fetchers.length,0);
+});
+
+test('symbol search and homepage share one verified roster and keep prior identities through source refusal',async()=>{
+  let now=start,calls=0,finish;
+  const read=createHomeMovers({siteDir,now:()=>now,fetch:async()=>++calls===1?
+    new Promise(resolve=>{finish=resolve;}) : new Response(null,{status:403})});
+  const searching=read.search('sh600519'),homepage=read();
+  assert.equal(calls,1);
+  finish(ok(lookupRaw));
+  const expected={schema:'books.a-share.symbol-search.v1',status:'ready',collectedAt:capturedAt,rows:[{code:'600519.SH',name:'贵州茅台'}]};
+  assert.deepEqual(await searching,expected);
+  assert.deepEqual((await homepage).snapshot,summarize(lookupRaw,start));
+  assert.deepEqual(await read.search('贵州茅台'),expected);
+  assert.deepEqual((await read.search('600519.SZ')).rows,[]);
+  assert.equal((await read.search('股票')).rows.length,8);
+  assert.equal(calls,1);
+  now+=15*minutes;
+  assert.deepEqual(await read.search('600519'),{...expected,status:'restricted'});
+  assert.equal((await read()).status,'restricted');
+  assert.equal(calls,2);
+});
+
+test('symbol search route validates one normalized query and distinguishes unavailable from no match',async t=>{
+  const scratch=await mkdtemp(join(tmpdir(),'books-symbol-search-'));
+  const fetchBefore=globalThis.fetch;
+  let calls=0,ready=true,app,offlineApp;
+  try {
+    globalThis.fetch=async()=>{calls++;return ready ? ok(lookupRaw) : new Response(null,{status:503});};
+    app=createApp({siteDir,avatarDirectory:scratch});
+    offlineApp=createApp({siteDir,avatarDirectory:scratch});
+  } finally {
+    globalThis.fetch=fetchBefore;
+  }
+  t.after(async()=>{app.close();offlineApp.close();await rm(scratch,{recursive:true,force:true});});
+  async function request(suffix,method='GET',service=app){
+    const result={};
+    await service.handle({url:'/api/a-share-daily/symbol-search'+suffix,method,headers:{host:'localhost'}},{
+      writeHead(status,headers){Object.assign(result,{status,headers});},
+      end(body){result.body=JSON.parse(body);}
+    });
+    return result;
+  }
+  for(const suffix of ['', '?q=6', '?q=茅', '?q=%00aa', '?q=600519&q=贵州茅台','?q=600519&extra=0','?q='+('x'.repeat(49))]){
+    assert.equal((await request(suffix)).status,400,suffix);
+  }
+  assert.equal((await request('?q=600519','POST')).status,405);
+  assert.equal(calls,0);
+  const match=await request('?q='+encodeURIComponent(' ６００５１９．ＳＨ '));
+  assert.equal(match.status,200);
+  assert.equal(match.headers['cache-control'],'no-store');
+  assert.deepEqual(match.body.rows,[{code:'600519.SH',name:'贵州茅台'}]);
+  const missing=await request('?q=不存在');
+  assert.equal(missing.status,200);
+  assert.deepEqual(missing.body,{...match.body,rows:[]});
+  assert.equal(calls,1);
+  ready=false;
+  const unavailable=await request('?q=600519','GET',offlineApp);
+  assert.equal(unavailable.status,503);
+  assert.deepEqual(unavailable.body,{...match.body,status:'unavailable',collectedAt:null,rows:[]});
+  assert.equal(calls,2);
 });
