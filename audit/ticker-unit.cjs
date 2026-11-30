@@ -62,6 +62,15 @@ check('an unconfirmed current candle, future date or wrong code never becomes th
   const rows=data(symbol,stamp);rows.data.sh000001.day.push(['2026-11-17','42','42']);
   assert.equal(quote(symbol,rows,now).closing.date,'2026-11-16');
 });
+check('a quote stamped before the bell remains incomplete on later calendar days',()=>{
+  const symbol='SSE:000001';
+  const partial=data(symbol,'20261116140000');
+  const completed=data(symbol,'20261116150000');
+  for (const instant of ['2026-11-16T07:01:00Z','2026-11-17T02:30:00Z','2026-11-18T02:30:00Z']) {
+    assert.equal(quote(symbol,partial,new Date(instant)).closing.date,'2026-11-13');
+    assert.equal(quote(symbol,completed,new Date(instant)).closing.date,'2026-11-16');
+  }
+});
 check('verified intraday snapshots retain exchange-local time and separated last closed session',()=>{
   for (const [s,stamp,clock,expected] of [
     ['SSE:000001','20261116104230','2026-11-16T02:45:00Z','2026-11-16T02:42:30.000Z'],
@@ -89,3 +98,63 @@ check('malformed and duplicate series fail independently',()=>{
   assert.equal(quote(s,{code:403},now),null);
 });
 console.log(count+' ticker regression checks passed.');
+
+const test = require('node:test');
+test('older primary data do not block the backup and provider refusal stops the attempt', async () => {
+  const symbol='SSE:000001',calendar=require('../market-calendar.js');
+  const now=Date.parse('2026-11-17T09:30:00Z');
+  const primary='https://web.ifzq.gtimg.cn', backup='https://proxy.finance.qq.com/ifzqgtimg';
+  const newer=data(symbol,'20261117150000',102,101);
+  newer.data.sh000001.day.push(['2026-11-17','101','102']);
+  const older=data(symbol,'20261113150000',100,98);
+  older.data.sh000001.day.pop();
+
+  async function run(primaryStatus, primaryBody=older) {
+    const calls=[],stored={
+      closing:{[symbol]:{date:'2026-11-16',close:101,previousDate:'2026-11-13',previousClose:100,url:endpoint(primary,feeds[symbol])}},
+      attempted:Object.fromEntries(Object.keys(feeds).filter(key=>key!==symbol).map(key=>[key,now]))
+    };
+    class FrozenDate extends Date {
+      constructor(...args){super(...(args.length?args:[now]));}
+      static now(){return now;}
+    }
+    function makeGroup() {
+      const makeAnchor=key=>{
+        const nodes={time:{dateTime:'2026-11-13'}};
+        return {dataset:{symbol:key,close:'100',previousDate:'2026-11-12',previousClose:'98',sourceUrl:endpoint(primary,feeds[key])},
+          querySelector(name){return nodes[name]??={dataset:{}};}};
+      };
+      const anchors=Object.fromEntries(Object.keys(feeds).map(key=>[key,makeAnchor(key)]));
+      return {cloneNode:makeGroup,setAttribute(){},querySelectorAll(){return Object.values(anchors);},
+        querySelector(selector){return anchors[selector.split('"')[1]];}};
+    }
+    const tape={dataset:{},querySelector:name=>name==='.tape-track'?{querySelector:makeGroup,append(){}}:null};
+    const win={addEventListener(){}};
+    let finish;
+    const saved=new Promise(resolve=>{finish=resolve;});
+    vm.runInNewContext(fs.readFileSync('market-strip.js','utf8'),{
+      BooksMarketCalendar:{...calendar,latestClosed:(market,time=now)=>calendar.latestClosed(market,time)},
+      AbortController,URL,Date:FrozenDate,
+      document:{querySelector:()=>tape,addEventListener(){}},window:win,parent:win,
+      setTimeout:()=>0,clearTimeout(){},setInterval(){},
+      localStorage:{getItem(key){assert.equal(key,'books.indexTape.v2');return JSON.stringify(stored);},
+        setItem(_key,value){finish(JSON.parse(value));}},
+      async fetch(url){
+        calls.push(url);
+        const status=calls.length===1?primaryStatus:200;
+        return {status,ok:status===200,json:async()=>calls.length===1?primaryBody:newer};
+      }
+    });
+    return {calls,cache:await saved};
+  }
+  for(const body of [older,data(symbol,'20261116150000')]){
+    const {calls,cache}=await run(200,body);
+    assert.deepEqual(calls,[endpoint(primary,feeds[symbol]),endpoint(backup,feeds[symbol])]);
+    assert.equal(cache.closing[symbol].date,'2026-11-17');
+  }
+  for(const status of [401,403,429]){
+    const {calls,cache}=await run(status);
+    assert.deepEqual(calls,[endpoint(primary,feeds[symbol])]);
+    assert.equal(cache.closing[symbol].date,'2026-11-16');
+  }
+});

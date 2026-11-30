@@ -33,11 +33,17 @@
     });
   }
 
-  function stockView(data, market, now) {
-    const records = [...(data.observations || []), ...(data.alerts || [])].filter(row =>
-      row.market === market && Date.parse(row.sourceTime) <= now + 5000);
+  function stockView(data, market, now, calendar) {
+    function eligible(row) {
+      if (row.market !== market) return false;
+      const time = Date.parse(row.sourceTime);
+      return time <= now + 5000 && calendar?.inSession(market,calendar.clock(market,time));
+    }
+    const observations = (data.observations || []).filter(eligible);
+    const alertsInSession = (data.alerts || []).filter(eligible);
+    const records = [...observations,...alertsInSession];
     const recent = records.filter(row => fresh(Date.parse(row.sourceTime), now, 120000));
-    const alerts = (data.alerts || []).filter(row => row.market === market && fresh(Date.parse(row.sourceTime),now,120000))
+    const alerts = alertsInSession.filter(row => fresh(Date.parse(row.sourceTime),now,120000))
       .sort((a,b) => Date.parse(b.sourceTime) - Date.parse(a.sourceTime));
     const last = records.reduce((max,item) => Math.max(max, Date.parse(item.sourceTime)), 0);
     return {last, count:new Set(recent.map(row => row.symbol)).size, alerts};
@@ -57,7 +63,7 @@
   function minuteState(snapshot, market, now, calendar, readError) {
     const empty = {alerts:[]};
     if (!snapshot) return {...empty, status:readError?'source_failure':'loading', text:readError?'公开分钟文件暂时无法读取':'正在读取分钟记录…'};
-    const info = stockView(snapshot,market,now);
+    const info = stockView(snapshot,market,now,calendar);
     const sourceStatus = snapshot.markets?.[market]?.status;
     const last = info.last ? ' · 最近样本 '+stamp(info.last) : '';
     if (!info.last && sourceStatus === 'not_configured') return {...empty, status:'not_configured', text:'还没有接入公开分钟样本'};
@@ -65,7 +71,8 @@
     if (!info.count && sourceStatus === 'restricted') return {...empty, status:'restricted', text:'分钟数据展示权限待核验'+last};
     const marketClock = calendar?.clock(market,now);
     const day = marketClock && calendar.session(market,marketClock.date);
-    if (day?.verified && !calendar.inSession(market,marketClock)) {
+    if (!day?.verified) return {...empty, status:'calendar_unverified', text:'交易日历待核验'+last};
+    if (!calendar.inSession(market,marketClock)) {
       const label = !day.open?'休市':marketClock.time>=day.close?'已收盘':marketClock.time<day.intervals[0][0]?'盘前':'午间休市';
       return {...empty, status:'closed', text:label+last};
     }
@@ -144,6 +151,7 @@
       const alternate = link('', '');
       alternate.hidden = true; alternate.target = '_blank'; alternate.rel = 'noopener nofollow';
       const sources = el('div', null, 'radar-mover-sources');
+      sources.hidden = true;
       sources.append(source, alternate);
       const feedback = el('p', '', 'radar-mover-feedback');
       feedback.setAttribute('role','status');
@@ -192,9 +200,7 @@
           alternate.href = opposite.source;
           alternate.textContent = opposite.label + '原榜 ↗';
         }
-        alternate.hidden = true;
-        sources.hidden = true;
-        retry.hidden = true;
+        retry.setAttribute('aria-disabled','true');
         stage.hidden = false;
         stage.setAttribute('aria-busy','true');
         feedback.textContent = '正在读取' + config.label + '…';
@@ -205,7 +211,10 @@
             if (!active) return;
             clearTimeout(timer);
             stage.setAttribute('aria-busy','false');
-            feedback.textContent = fallback ? '简表暂不可用，已显示完整报价。' : '';
+            feedback.textContent = fallback ? '简表暂不可用，外部报价内容待核验。' : '外部组件已载入，报价内容待核验。';
+            sources.hidden = false;
+            retry.hidden = false;
+            retry.setAttribute('aria-disabled','false');
           }, {once:true});
           frame.addEventListener('error', unavailable, {once:true});
         }
@@ -226,6 +235,7 @@
           alternate.hidden = market !== 'us';
           feedback.textContent = config.label + (autoRetry ? '连接失败，稍后自动重试。' : '暂时无法加载，可打开行情来源。');
           retry.hidden = false;
+          retry.setAttribute('aria-disabled','false');
           if (autoRetry) retryTimer = setTimeout(() => { if (!doc.hidden) load(false, fallback); }, 20000);
         }
         cleanup = dispose;
@@ -241,6 +251,8 @@
               clearTimeout(timer);
               stage.setAttribute('aria-busy','false');
               feedback.textContent = '';
+              sources.hidden = false;
+              retry.setAttribute('aria-disabled','false');
             } else if (event.data.status === 'unavailable') useFullQuotes();
           };
           env.addEventListener('message', messageListener);
@@ -273,7 +285,9 @@
         script.addEventListener('error',unavailable,{once:true});
         wrapper.append(script);
       }
-      retry.addEventListener('click', () => load(true, board.dataset.watchMode === 'fallback'));
+      retry.addEventListener('click', () => {
+        if (retry.getAttribute('aria-disabled') !== 'true') load(true, board.dataset.watchMode === 'fallback');
+      });
       env.addEventListener('online', () => { if (lastFailure && !doc.hidden) load(true, board.dataset.watchMode === 'fallback'); });
       doc.addEventListener('visibilitychange', () => {
         if (!doc.hidden && lastFailure && Date.now()-lastFailure >= 20000) load(true, board.dataset.watchMode === 'fallback');
@@ -286,12 +300,14 @@
       source.target = '_blank'; source.rel = 'noopener';
       const footer = el('div', null, 'radar-mover-sources');
       const info = el('p', '正在读取最近涨跌榜…', 'radar-cadence');
+      info.dataset.dailyState = 'loading';
       const distribution = el('div', null, 'radar-day-lists');
       const refreshStatus = el('span', '', 'radar-cadence');
       footer.append(source, refreshStatus);
       panel.append(info, distribution, footer);
       const cacheKey = 'books-home-daily-ranks-v1';
-      let current, origin, polling = false, lastCheck = 0;
+      let current, origin, polling = false, archivePending = true, lastCheck = 0;
+      let nearViewport = !env.IntersectionObserver;
       function describe() {
         if (!current) return;
         const {collectedAt,tradingDate,historical} = dailyDates(current,calendar,Date.now());
@@ -306,9 +322,9 @@
       }
       function show(data, nextOrigin) {
         const collected = Date.parse(data?.collectedAt ?? data?.asOf);
-        if (!Number.isFinite(collected) || collected > Date.now() || !Number.isInteger(data.priced) || data.priced < 1) return;
+        if (!Number.isFinite(collected) || collected > Date.now() || !Number.isInteger(data.priced) || data.priced < 1) throw Error('涨跌榜快照未通过校验');
         if (!['gainers','losers'].every(key => Array.isArray(data[key]) && data[key].length <= 3 &&
-          data[key].every(row => row && /^\d{6}$/.test(row.code) && typeof row.name === 'string'))) return;
+          data[key].every(row => row && /^\d{6}$/.test(row.code) && typeof row.name === 'string'))) throw Error('涨跌榜名单未通过校验');
         if (current) {
           const before = dailyDates(current,calendar,Date.now()), next = dailyDates(data,calendar,Date.now());
           if (Date.parse(before.collectedAt) > collected ||
@@ -339,33 +355,51 @@
           distribution.append(group);
         }
       }
-      async function json(url, signal) {
-        const response = await env.fetch(url, {credentials:'omit',referrerPolicy:'no-referrer',cache:'no-cache',signal});
-        if (!response.ok) throw Error('行情来源无法读取');
-        return response.json();
+      function showUnavailable() {
+        if (current || archivePending || polling || !lastCheck) return;
+        info.dataset.dailyState = 'unavailable';
+        info.textContent = '暂无可核验的涨跌榜，可打开数据来源查看。';
+      }
+      async function json(url, timeoutMs, allowFailure = false) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(),timeoutMs);
+        try {
+          const response = await env.fetch(url, {credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',cache:'no-cache',signal:controller.signal});
+          if (!response.ok && !(allowFailure && response.status === 503)) throw Error('行情来源无法读取');
+          return await response.json();
+        } finally {
+          clearTimeout(timer);
+        }
       }
       async function refresh() {
+        if (!nearViewport || doc.hidden) return;
         describe();
-        if (doc.hidden || polling || Date.now() - lastCheck < 15 * minute) return;
+        if (polling || Date.now() - lastCheck < 15 * minute) return;
         polling = true;
         lastCheck = Date.now();
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(),15000);
         try {
-          const snapshot = await json('https://raw.githubusercontent.com/' + path,controller.signal);
-          show(env.BooksDailyMovers.summarize(snapshot), 'upstream');
-          refreshStatus.textContent = '';
+          const result = await json('api/home/a-daily-movers',10_000,true);
+          if (result?.schema !== 'books.home.a-daily-movers.v1' || (result.status === 'ready' && !result.snapshot)) throw Error('涨跌榜格式未通过校验');
+          if (result.snapshot) show(result.snapshot, 'upstream');
+          refreshStatus.textContent = result.status === 'ready' ? '' :
+            result.status === 'restricted' ? '数据来源拒绝访问' :
+            result.status === 'rate_limited' ? '数据来源限流，稍后更新' : '上游本次未能刷新';
         } catch {
           refreshStatus.textContent = '上游本次未能刷新';
         } finally {
           polling = false;
-          clearTimeout(timer);
+          showUnavailable();
         }
       }
       try { show(JSON.parse(env.localStorage.getItem(cacheKey)), 'cached'); } catch {}
-      json('research-data/a-daily-movers.json').then(data => show(data,'bundled')).catch(() => {
-        if (!current) info.textContent = '本站快照暂不可用，可打开快照来源。';
+      json('research-data/a-daily-movers.json',8000).then(data => show(data,'bundled')).catch(() => {}).finally(() => {
+        archivePending = false;
+        showUnavailable();
       });
+      if (env.IntersectionObserver) new env.IntersectionObserver(entries => {
+        nearViewport = entries.at(-1)?.isIntersecting ?? nearViewport;
+        refresh();
+      }, {rootMargin:'160px 0px'}).observe(panel);
       refresh();
       setInterval(refresh, 15 * minute);
       doc.addEventListener('visibilitychange',refresh);

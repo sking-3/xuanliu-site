@@ -23,7 +23,8 @@ vm.runInNewContext(fs.readFileSync(source,'utf8'),context);
 function send(symbol,price,ts){socket.onmessage({data:JSON.stringify({data:[{instId:symbol,lastPr:String(price),open24h:'100',change24h:'0.01',ts:String(ts)}]})});}
 function paint(){for(const [id,t] of [...timers])if(t.ms===400){timers.delete(id);t.fn();}}
 send('BTCUSDT',101,now);send('ETHUSDT',102,now);paint();
-assert.equal(mount.dataset.cryptoState,'ready');
+assert.equal(mount.dataset.cryptoState,'partial');
+assert.match(status.textContent,/2\/20 对有近期报价/);
 now+=120000;
 send('BTCUSDT',103,now);paint();
 const quotes=events.at(-1).detail.quotes;
@@ -36,7 +37,7 @@ console.log(JSON.stringify(summary,null,2));
  assert.match(host.innerHTML,/报价已过期/);
  assert.match(status.textContent,/1 个交易对报价已过期/);
  now+=10000;send('ETHUSDT',104,now);paint();
- assert.equal(mount.dataset.cryptoState,'ready');
+ assert.equal(mount.dataset.cryptoState,'partial');
  assert.ok(!host.innerHTML.includes('报价已过期'));
  now+=100000;send('BTCUSDT',105,now+100000);for(const tick of intervals)tick();paint();
  assert.equal(events.at(-1).detail.quotes.find(q=>q.id==='BTC-USDT').price,103);

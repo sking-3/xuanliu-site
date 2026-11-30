@@ -24,6 +24,7 @@
     const marketName=card.querySelector('.pulse-market-name'),pause=card.querySelector('.pulse-pause');
     const host=card.querySelector('.pulse-host'),state=card.querySelector('.pulse-state'),buttons=card.querySelectorAll('[data-view]');
     const liveButton=[...buttons].find(button=>button.dataset.view==='live'),liveLabel=liveButton.textContent;
+    const macro=card.dataset.pulse==='macro';
     const markets=Object.keys(spec.symbols||{});
     const drawer=card.closest?.('details');
     const inactive=()=>document.hidden || (drawer && !drawer.open);
@@ -31,6 +32,7 @@
     let marketIndex=1,paused=false,rotationTimer=null,nextRotationAt=null,remaining=rotationMs;
     let selected=card.dataset.defaultView||'live',observer=null,timer=null,generation=0,failed=false,frameLoaded=false;
     const currentMarket=()=>markets[marketIndex];
+    const updateLiveLabel=()=>{liveButton.textContent=failed||macro&&selected==='live'&&frameLoaded?'重试'+liveLabel:liveLabel;};
     const rotationNote=card.querySelector('.pulse-rotation-note');
     function progress(){if(!rotationNote)return;const seconds=Math.max(0,Math.ceil(((nextRotationAt||Date.now()+remaining)-Date.now())/1000));rotationNote.textContent=paused?'轮播已暂停':`自动轮播 · ${Math.floor(seconds/60)}:${String(seconds%60).padStart(2,'0')} 后切换 · A股 / 美股 / 加密`;}
     function stopRotation(){clearTimeout(rotationTimer);rotationTimer=null;}
@@ -45,6 +47,7 @@
     }
     function show() {
       if(failed)selected='saved';
+      updateLiveLabel();
       live.hidden=selected!=='live';saved.hidden=selected==='live';
       for(const b of buttons)b.setAttribute('aria-pressed',String(b.dataset.view===selected));
       // Keep pending provider scripts attached; removing their host does not cancel async initialization.
@@ -61,7 +64,7 @@
         if(stamp!==generation)return;
         generation++;clearTimeout(timer);stopRotation();observer?.disconnect();
         failed=true;host.setAttribute('data-pulse-state','error');selected='saved';show();
-        notice.hidden=false;liveButton.textContent='重试'+liveLabel;
+        notice.hidden=false;
         if(pause)pause.disabled=true;
       }
       onUnavailable=unavailable;
@@ -74,7 +77,8 @@
           frameLoaded=true;
           clearTimeout(timer);
           host.setAttribute('data-pulse-state','embedded');
-          state.textContent=spec.notes?.[currentMarket()]||spec.note;
+          state.textContent=macro?'外部组件已载入，快讯内容待核验。可重试或查看来源。':spec.notes?.[currentMarket()]||spec.note;
+          updateLiveLabel();
           rotateLater();
         },{once:true});
         frame.addEventListener('error',unavailable,{once:true});        rotateLater();
@@ -89,8 +93,8 @@
     notice.hidden=true;notice.textContent='动态来源未加载，显示保存的快照。可重试连接。';
     if(card.insertBefore)card.insertBefore(notice,saved);else card.append(notice);
     for(const b of buttons)b.addEventListener('click',()=>{
-      if(b===liveButton&&failed){
-        clear();failed=false;notice.hidden=true;liveButton.textContent=liveLabel;
+      if(b===liveButton&&(failed||macro&&selected==='live'&&frameLoaded)){
+        clear();failed=false;notice.hidden=true;
         nextRotationAt=null;remaining=rotationMs;if(pause)pause.disabled=false;
       }
       selected=b.dataset.view;show();

@@ -60,27 +60,32 @@
     // Tencent uses both formatted exchange-local times and compact timestamps.
     const stamp = String(qt?.[30] || '').replace(/[-/: ]/g,'');
     const today = clock.date;
-    const stampToday = (code===expected || code===ticker.toUpperCase())
-      && /^\d{8}(?:[01]\d|2[0-3])(?:[0-5]\d){2}$/.test(stamp) && stamp.slice(0,8) === today.replaceAll('-','');
+    const stampDate = /^\d{8}(?:[01]\d|2[0-3])(?:[0-5]\d){2}$/.test(stamp)
+      ? stamp.slice(0,4)+'-'+stamp.slice(4,6)+'-'+stamp.slice(6,8) : null;
+    const matchedStamp = (code===expected || code===ticker.toUpperCase()) && validDay(stampDate);
+    const stampToday = matchedStamp && stampDate===today;
     const quoteTime = stamp.slice(8);
-    const session = calendar?.session(zone,today);
-    const closeTime = session?.close;
-    const closedToday = session?.verified && session.open && stampToday && clock.time>=closeTime && quoteTime>=closeTime && quoteTime<=clock.time;
     const closes = [];
     for (const row of rows) {
       if (!Array.isArray(row) || !validDay(row[0])) return null;
       const daySession = calendar?.session(zone,row[0]);
       if (daySession?.verified && !daySession.open) continue;
-      if (row[0] > today || row[0] === today && !closedToday) continue;
+      const date = row[0];
+      if (date>today || matchedStamp && date>stampDate) continue;
+      // The latest stamped bar can still be a forming candle after midnight.
+      if (date===today || date===stampDate) {
+        if (!matchedStamp || date!==stampDate || !daySession?.verified || !daySession.open
+            || quoteTime<daySession.close || date===today && quoteTime>clock.time
+            || !positive(qt[3]) || Math.abs(Number(row[2])-Number(qt[3]))>0.015) continue;
+      }
       if (!positive(row[2])) return null;
       closes.push({date:row[0],close:Number(row[2])});
     }
     closes.sort((a,b) => a.date.localeCompare(b.date));
     if (closes.some((bar,i)=>i>0 && bar.date===closes[i-1].date)) return null;
-    if (closes.at(-1)?.date === today && (!positive(qt[3]) || Math.abs(closes.at(-1).close-Number(qt[3]))>0.015)) closes.pop();
     const latest = closes.at(-1), previous = closes.at(-2);
     if (!latest) return null;
-    const consistent = latest.date !== today || (positive(qt[4]) && Math.abs(previous?.close-Number(qt[4]))<=0.015);
+    const consistent = latest.date !== stampDate || (positive(qt[4]) && Math.abs(previous?.close-Number(qt[4]))<=0.015);
     const closing = {...latest,...precedingClose(zone,latest.date,previous?.date,consistent?previous?.close:null)};
     let delayed = null;
     const age = seconds(clock.time) - seconds(quoteTime);
@@ -131,7 +136,7 @@
   if (typeof ResizeObserver === 'function') new ResizeObserver(measure).observe(tape);
   measure();
 
-  const cacheKey = 'books.indexTape.v1';
+  const cacheKey = 'books.indexTape.v2';
   const symbols = Object.keys(feeds);
   const closing = {}, delayed = {}, attempted = {};
   const links = new Map();
@@ -210,12 +215,13 @@
         if ([401,403,429].includes(response.status)) return;
         if (!response.ok) continue;
         const result = quote(symbol,await response.json());
-        if (result) {
-          result.closing.url = url;
-          if (acceptClose(symbol,result.closing)) delayed[symbol] = result.delayed;
-          display(symbol);
-          return;
-        }
+        if (!result) continue;
+        result.closing.url = url;
+        if (!acceptClose(symbol,result.closing)) continue;
+        delayed[symbol] = result.delayed;
+        display(symbol);
+        const expected = calendar?.latestClosed(feed[2]);
+        if (!expected || result.closing.date>=expected.date) return;
       } catch {} finally { clearTimeout(timeout); }
     }
   }

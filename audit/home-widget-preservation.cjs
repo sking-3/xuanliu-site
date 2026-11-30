@@ -103,6 +103,10 @@ for (const market of ['cn', 'us', 'crypto']) {
     for (const expanded of [false, true]) {
       const snapshot = clone(sentiment);
       if (state === 'unavailable') Object.assign(snapshot.markets[market], {status: 'unavailable', data: null, asOf: null, fetchedAt: null});
+      else if (market === 'us') {
+        // Keep the parity case on its latest eligible session. Older VIX dates are tested below.
+        snapshot.markets.us.asOf = snapshot.markets.us.data.sessionDate = '2026-11-23';
+      }
       const oldDOM = sentimentDOM(), newDOM = sentimentDOM();
       previousSentiment.render(oldDOM.doc, oldDOM.root, snapshot, state === 'stale', now, market, false, expanded);
       currentSentiment.render(newDOM.doc, newDOM.root, snapshot, state === 'stale', now, market, false, expanded);
@@ -120,6 +124,36 @@ for (const market of ['cn', 'us', 'crypto']) {
   currentSentiment.render(newDOM.doc, newDOM.root, null, false, now, market, true);
   assert.deepEqual(tree(newDOM.root), tree(oldDOM.root));
   checks++;
+}
+{
+  const cases = [
+    ['2026-11-20','2026-11-24T01:26:00Z','2026-11-26T15:00:00Z','stale'],
+    ['2026-11-25','2026-11-25T21:16:00Z','2026-11-27T18:14:59Z','ready'],
+    ['2026-11-25','2026-11-25T21:16:00Z','2026-11-27T18:15:00Z','stale'],
+    ['2026-11-27','2026-11-27T18:14:59Z','2026-11-28T15:00:00Z','unverified'],
+    ['2026-11-27','2026-11-27T18:15:00Z','2026-11-27T18:14:59Z','unverified'],
+    ['2026-11-27','2026-11-27T18:15:00Z','2026-11-28T15:00:00Z','ready'],
+    ['2026-11-27','2026-11-27T18:15:00Z','2026-11-30T21:14:59Z','ready'],
+    ['2026-11-27','2026-11-27T18:15:00Z','2026-11-30T21:15:00Z','stale'],
+    ['2026-11-28','2026-11-29T18:15:00Z','2026-11-30T18:15:00Z','unverified'],
+    ['2028-01-04','2028-01-04T21:20:00Z','2028-01-04T21:30:00Z','unverified']
+  ];
+  for (const [asOf,fetchedAt,checkedAt,expected] of cases) {
+    const snapshot = clone(sentiment);
+    const card = snapshot.markets.us;
+    Object.assign(card,{asOf,fetchedAt});
+    card.data.sessionDate = asOf;
+    const {doc,root} = sentimentDOM();
+    currentSentiment.render(doc,root,snapshot,false,Date.parse(checkedAt),'us');
+    const panel = root.querySelector('[data-sentiment-market="us"]');
+    assert.equal(panel.getAttribute('data-state'),expected,`${asOf} at ${checkedAt}`);
+    assert.ok(panel.querySelector('.sentiment-meta').textContent.includes('美东交易日 '+asOf));
+    assert.equal(Boolean(panel.querySelector('.sentiment-number')),expected !== 'unverified');
+    assert.equal(root.querySelector('[data-sentiment-state]').textContent,{
+      ready:'日收盘', stale:'历史数据 · 待更新', unverified:'收盘待核验'
+    }[expected]);
+    checks++;
+  }
 }
 {
   const doc = document(), host = doc.createElement('article');

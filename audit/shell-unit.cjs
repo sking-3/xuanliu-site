@@ -235,3 +235,32 @@ console.log('PASS: delayed navigation hide, pointer recall, keyboard pin, mobile
 console.log('PASS: scroll/pointer handlers perform zero geometry reads; viewport resize, navigation ResizeObserver and ticker ResizeObserver refresh recall bounds; duplicate initialization retains one observer; reduced motion overrides later component transitions.');
 
 console.log('PASS: original navigation and optional shortcut nodes move into one panel without cloning; closed mobile panel is hidden/inert, desktop panel stays available; shortcut focus recovers on desktop-to-mobile changes; ordinary/Ctrl/Meta shortcut selection and outside click dismiss with focus recovery.');
+
+function homeResearch(narrow) {
+  const content = {};
+  const research = {open:true,contains:node=>node===content};
+  const document = {activeElement:null,querySelector:()=>research};
+  const media = {matches:narrow,addEventListener(_type,listener){this.change=listener;}};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'..','home-layout.js'),'utf8'),{
+    document,matchMedia:()=>media
+  });
+  return {research,document,content,rotate(matches){media.matches=matches;media.change({matches});}};
+}
+{
+  const {research,rotate}=homeResearch(true);
+  assert.equal(research.open,false);
+  research.open=true;
+  rotate(false);rotate(true);
+  assert.equal(research.open,true,'mobile expansion survives wider layout');
+  research.open=false;
+  rotate(false);assert.equal(research.open,true,'desktop cards always show');
+  rotate(true);assert.equal(research.open,false,'mobile collapse is also remembered');
+}
+{
+  const {research,document,content,rotate}=homeResearch(false);
+  assert.equal(research.open,true);
+  document.activeElement=content;
+  rotate(true);
+  assert.equal(research.open,true,'focused research content stays available');
+}
+console.log('PASS: homepage research disclosure preserves narrow choices and focused content across rotation.');

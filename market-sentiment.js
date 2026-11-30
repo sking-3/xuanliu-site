@@ -5,7 +5,10 @@ const SOURCES = {
   us: ['Cboe · VIX', 'https://www.cboe.com/tradable_products/vix/vix_historical_data'],
   crypto: ['Alternative.me', 'https://alternative.me/crypto/fear-and-greed-index/']
 };
-const MAX_AGE = {cn:4*86400000, us:7*86400000, crypto:3*86400000};
+const MAX_AGE = {cn:4*86400000, crypto:3*86400000};
+const calendar = typeof module==='object' && module.exports ? require('./market-calendar.js') : global.BooksMarketCalendar;
+// Cboe VIX regular hours end 15 minutes after the cash-equity close, including early closes.
+const vixCloseOffset = 15*60000;
 const CLASSIFICATIONS = {'Extreme Fear':'极度恐惧', Fear:'恐惧', Neutral:'中性', Greed:'贪婪', 'Extreme Greed':'极度贪婪'};
 const SCORES = ['momHeat','baoma','novice','retail','composite','bullishRatio','bearishRatio','chaseRatio','panicRatio'];
 // Display scales encode heat or risk; they do not invent provider ratings.
@@ -94,6 +97,12 @@ function merge(previous, payload, now=Date.now()) {
 }
 function state(market, card, now=Date.now()) {
   if (!card?.data) return 'unavailable';
+  if (market==='us') {
+    const latest=calendar?.latestClosed('US',now-vixCloseOffset);
+    const atCollection=calendar?.latestClosed('US',Date.parse(card.fetchedAt)-vixCloseOffset);
+    if (!latest || !atCollection || !calendar.session('US',card.asOf).open || card.asOf>latest.date || card.asOf>atCollection.date) return 'unverified';
+    return card.status==='ready' && card.asOf===latest.date ? 'ready' : 'stale';
+  }
   return card.status!=='ready' || now-time(card.asOf,now)>MAX_AGE[market] ? 'stale' : 'ready';
 }
 function formatted(value, suffix='', digits=1) { return value===null?'样本不足':value.toLocaleString('zh-CN',{maximumFractionDigits:digits})+suffix; }
@@ -153,7 +162,8 @@ function render(doc, root, snapshot, readFailed=false, now=Date.now(), activeMar
     return;
   }
   const market=activeMarket,card=snapshot?.markets[market]||empty(market);
-  const status=readFailed&&card.data?'stale':state(market,card,now);
+  const assessed=state(market,card,now);
+  const status=readFailed&&assessed==='ready'?'stale':assessed;
   const section=root.querySelector('[data-sentiment-market="'+market+'"]');
   const body=section.querySelector('.sentiment-body');
   const previousContent=body.querySelector('.sentiment-content');
@@ -164,7 +174,7 @@ function render(doc, root, snapshot, readFailed=false, now=Date.now(), activeMar
     const row=node(doc,'p',undefined,'sentiment-comparison');
     row.append(node(doc,'span',label),node(doc,'strong',value));parts.push(row);
   };
-  if (card.data) {
+  if (card.data && status!=='unverified') {
     const data=card.data,value=market==='cn'?data.composite:data.value;
     const scale=displayScale(market,value);
     body.style.setProperty('--sentiment-color',scale?.color||'#536174');
@@ -201,9 +211,9 @@ function render(doc, root, snapshot, readFailed=false, now=Date.now(), activeMar
       comparison(market==='us'?'前一交易日':'昨日',data.previous===null?'—':formatted(data.previous,'',market==='us'?2:1));
       note(market==='us'?'展示刻度 0–60+ 点':'日度情绪指标 · 非盘中报价');
     }
-  } else note('尚未取得可核验数据，可打开来源核对。');
+  } else if (status!=='unverified') note('尚未取得可核验数据，可打开来源核对。');
   if (status!=='ready' || readFailed) {
-    const text=readFailed?(card.data?'页面读取失败，保留已有数据':'页面读取失败，尚无有效数据'):status==='stale'?(card.errorCode?'来源读取失败，保留上次数据':'历史数据，等待来源更新'):'尚无有效数据';
+    const text=status==='unverified'?'该交易日的 VIX 收盘待核验，可打开来源核对。':readFailed?(card.data?'页面读取失败，保留已有数据':'页面读取失败，尚无有效数据'):status==='stale'?(card.errorCode?'来源读取失败，保留上次数据':'历史数据，等待来源更新'):'尚无有效数据';
     const warning=node(doc,'p',text,'sentiment-status');warning.setAttribute('data-state',status);parts.push(warning);
   }
   const meta=node(doc,'footer',undefined,'sentiment-meta');
@@ -219,7 +229,7 @@ function render(doc, root, snapshot, readFailed=false, now=Date.now(), activeMar
   content.scrollTop=scrollTop;
   if(contentFocused)content.focus({preventScroll:true});
   section.setAttribute('data-state',status);
-  root.querySelector('[data-sentiment-state]').textContent=status==='ready'?({cn:'社区样本',us:'日收盘',crypto:'日度'})[market]:status==='stale'?'历史数据 · 待更新':'暂无数据';
+  root.querySelector('[data-sentiment-state]').textContent=status==='ready'?({cn:'社区样本',us:'日收盘',crypto:'日度'})[market]:({stale:'历史数据 · 待更新',unverified:'收盘待核验',unavailable:'暂无数据'})[status];
   root.setAttribute('aria-busy','false');
   if (focusedHref) [...body.querySelectorAll('a')].find(a=>a.href===focusedHref)?.focus();
   else if (methodFocused) body.querySelector('.sentiment-method > summary')?.focus();

@@ -29,7 +29,7 @@ class El{
  setAttribute(k,v){this.attrs[k]=String(v);}
  getAttribute(k){return this.attrs[k]??null;}
  contains(item){return this===item||this.children.some(c=>c.contains(item));}
- querySelectorAll(selector){const match=el=>selector==='a'?el.tagName==='a':selector.startsWith('.')?el.className.split(' ').includes(selector.slice(1)):selector==='[data-ranking-period]'?'data-ranking-period' in el.attrs:false;return this.children.flatMap(c=>[...(match(c)?[c]:[]),...c.querySelectorAll(selector)]);}
+ querySelectorAll(selector){const match=el=>selector.startsWith('.')?el.className.split(' ').includes(selector.slice(1)):selector.startsWith('[')?selector.slice(1,-1) in el.attrs:el.tagName===selector;return this.children.flatMap(c=>[...(match(c)?[c]:[]),...c.querySelectorAll(selector)]);}
  querySelector(s){return this.querySelectorAll(s)[0]||null;}
  addEventListener(k,f){(this.events[k]??=[]).push(f);}
  removeEventListener(k,f){this.events[k]=(this.events[k]||[]).filter(x=>x!==f);}
@@ -107,6 +107,29 @@ await test('bookmarked period loads directly and updates only its own query para
   assert.match(d.ids['home-ranking-more'].href,/period=90D/);
  }finally{app.destroy();}
 });
+await test('automatic refresh follows the viewport and tab, with no duplicate re-entry request',async()=>{
+ const d=dom();let t=T,requests=0,tick,intersect,disconnected=false;
+ d.doc.defaultView={IntersectionObserver:class{
+  constructor(callback){intersect=visible=>callback([{isIntersecting:visible}]);}
+  observe(node){assert.equal(node,d.ids['home-trader-ranking']);}
+  disconnect(){disconnected=true;}
+ }};
+ const original=global.setInterval;
+ global.setInterval=callback=>{tick=callback;return 0;};
+ let app;
+ try{app=UI.mount(d.doc,{now:()=>t,fetch:async()=>{requests++;return response(summary(Data,{...fixture(),failures:{}},t));}});}
+ finally{global.setInterval=original;}
+ try{
+  await tick();assert.equal(requests,0);
+  intersect(true);await app.refresh();assert.equal(requests,1);
+  intersect(false);t+=60_000;await tick();assert.equal(requests,1);
+  d.doc.visibilityState='hidden';intersect(true);await tick();assert.equal(requests,1);
+  d.doc.visibilityState='visible';await d.doc.events.visibilitychange[0]();assert.equal(requests,2);
+  intersect(false);intersect(true);await tick();assert.equal(requests,2);
+  t+=60_000;await tick();assert.equal(requests,3);
+ }finally{app.destroy();}
+ assert.equal(disconnected,true);
+});
 await test('static distribution fetches only the staged summary when its API route is absent',async()=>{
  const d=dom(),calls=[];
  const app=UI.mount(d.doc,{fetch:async url=>{calls.push(url);return url===UI.SUMMARY.url?new Response('{}',{status:404}):response(summary(Data,{...fixture(),failures:{}},T));}});
@@ -120,6 +143,21 @@ await test('optional history failures do not block the monthly feed or fabricate
 await test('a failed refresh retains last good per-file values with failure metadata',async()=>{let failed=false;const m=mounted(async(url,options,f)=>{if(failed)throw Error('offline');return response(f[kind(url)]);});try{await m.app.refresh();failed=true;await m.app.refresh();assert.equal(m.app.getView().rows[0].pnl,12000000);assert.equal(m.app.getView().rows[0].winRate,75);assert.match(m.ids['home-ranking-list'].textContent,/收益截至.*历史快照/);assert.equal(m.app.getView().stale,true);}finally{m.app.destroy();}});
 await test('first-read failure shows no rankings and no invented zero values',async()=>{const m=mounted(async()=>{throw Error('offline');});try{await m.app.refresh();assert.equal(m.app.getView(),null);assert.match(m.ids['home-ranking-list'].textContent,/暂未取得可用榜单/);assert.doesNotMatch(m.ids['home-ranking-list'].textContent,/Trader|0.00%/);}finally{m.app.destroy();}});
 await test('rollback checks cover source snapshots and per-account collection dates',()=>{const f=fixture();for(const k of Object.keys(f)){const next=copy(f[k]);if(k==='feed')next.source.snapshotAt=iso(T-900000);else next.accounts[address].fetchedAt=iso(T-900000);assert.throws(()=>UI.rejectOlder(k,next,f[k]));}const next=copy(f.feed);next.traders=[];assert.doesNotThrow(()=>UI.rejectOlder('feed',next,f.feed));});
+await test('Bitget compares the original capture by account and period across reordering and republishing',()=>{
+ const before={generatedAt:iso(T-1000),accounts:[
+  {portfolioId:'1471101878518808576',performance:{'30D':{lastSuccessAt:iso(T-9000)},'90D':{lastSuccessAt:iso(T-8000),roi:178.67}}},
+  {portfolioId:'1455003034485477376',performance:{'90D':{lastSuccessAt:iso(T-11000)}}}
+ ]};
+ const next=copy(before);next.generatedAt=iso(T);next.accounts.reverse();
+ assert.doesNotThrow(()=>UI.rejectOlder('bitgetPeriods',next,before));
+ const current=next.accounts[1].performance;
+ current['90D']={lastSuccessAt:iso(T-12000),roi:227.08};
+ assert.throws(()=>UI.rejectOlder('bitgetPeriods',next,before));
+ current['90D'].lastSuccessAt=iso(T-5000);
+ delete current['30D'];
+ next.accounts.shift();
+ assert.doesNotThrow(()=>UI.rejectOlder('bitgetPeriods',next,before));
+});
 await test('invalid or older incoming data cannot replace accepted rows',async()=>{let old=false;const m=mounted(async(url,options,f)=>{const p=copy(f[kind(url)]);if(old&&kind(url)==='feed'){p.source.snapshotAt=iso(T-999999);p.traders[0].pnl=1;}return response(p);});try{await m.app.refresh();old=true;await m.app.refresh();assert.equal(m.app.getView().rows[0].pnl,12000000);assert.equal(m.app.getView().stale,true);}finally{m.app.destroy();}});
 await test('HTML and oversized responses are rejected before schema validation',async()=>{await assert.rejects(UI.readJSON(async()=>new Response('<html>',{headers:{'content-type':'text/html'}}),UI.FILES.feed));let cancelled=false;const stream=new ReadableStream({start(c){c.enqueue(new Uint8Array(UI.FILES.feed.limit+1));},cancel(){cancelled=true;}});await assert.rejects(UI.readJSON(async()=>new Response(stream,{headers:{'content-type':'application/json'}}),UI.FILES.feed));assert.equal(cancelled,true);});
 await test('fixed JSON snapshot paths accept the VPS octet-stream MIME while the JS reference stays restricted',async()=>{
@@ -177,6 +215,26 @@ await test('a Bitget-only successful source can render independently of every ot
  finally{app.destroy();}
 });
 await test('focus survives a list refresh and destroy removes listeners',async()=>{const m=mounted();try{await m.app.refresh();const link=m.ids['home-ranking-list'].querySelector('a');link.focus();await m.app.refresh();assert.equal(m.doc.activeElement.href,link.href);assert.notEqual(m.doc.activeElement,link);m.app.destroy();m.buttons[2].click();assert.equal(m.app.getPeriod(),'30D');const calls=m.calls.length;await m.app.refresh();assert.equal(m.calls.length,calls);}finally{m.app.destroy();}});
+await test('short histories keep the account or evidence link focused and recover when an account disappears',()=>{
+ const {doc,ids,buttons}=dom(),short=ids['home-ranking-short']=doc.createElement('details');
+ const toggle=doc.createElement('summary'),body=doc.createElement('div');
+ body.setAttribute('data-short-rows','');
+ short.append(toggle,body);
+ ids['home-trader-ranking'].append(short);
+ const first={name:'Trader A',href:'trader/index.html?account=one',accountAgeDays:80,roi:42,evidencePath:'proof/one.json'};
+ const second={...first,name:'Trader B',href:'trader/index.html?account=two',evidencePath:'proof/two.json'};
+ const render=short=>UI.render(doc,{rows:[],eligibleCount:0,short},'365D',null);
+ render([first,second]);short.open=true;
+ for(const href of [first.href,'trader/'+first.evidencePath]){
+  const previous=body.querySelectorAll('a').find(link=>link.href===href);
+  previous.focus();render([second,first]);
+  assert.equal(doc.activeElement.href,href);
+  assert.equal(body.contains(doc.activeElement),true);
+  assert.equal(body.contains(previous),false);
+ }
+ render([second]);assert.equal(doc.activeElement,toggle);
+ render([]);assert.equal(doc.activeElement,buttons[2]);
+});
 await test('published Binance reference alone enables the three periods with the same ROI, units and account URL as the plaza',async()=>{
  const fs=require('node:fs'),path=require('node:path'),real=require('../home-trader-data.js'),ref=require('../trader/reference-data.js');
  const body=fs.readFileSync(path.join(__dirname,'../trader/aoying-history.js'),'utf8');

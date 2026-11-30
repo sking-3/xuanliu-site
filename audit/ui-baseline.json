@@ -8,7 +8,7 @@
   "verifiedSource": "Published UI snapshots and HTTPS assets recovered 2026-11-24. A-share feature HTML is independently rebased against the published source.",
   "files": {
     "a-shares.html": {
-      "sha256": "e2f87a6b9a07db2d38c4b358a82c5f58484253e0dc33943196754a0996aeca06",
+      "sha256": "31094367dc63ea7c93405c0df25c63fe509c40c2c605c0bfd7c39ac0010acaba",
       "bytes": 15118,
       "versions": [],
       "linkMigration": {
@@ -208,7 +208,7 @@
       "change": "Preserve current published layout and data; unify shared component styling and add explicit indicator research entry."
     },
     "crypto.html": {
-      "sha256": "6eb83e438e25971b7a35fd4034141e16f04f0b87eda294498939688baa5dfbaf",
+      "sha256": "566c5bd2231ebb679e64220c3fabbf1df0210168a6071ce191453b5cf13da30f",
       "bytes": 5120,
       "versions": []
     },
@@ -246,8 +246,8 @@
       ]
     },
     "index.html": {
-      "sha256": "6cdfba8a05813162438cf1b40ef4141671bcf678ecec71ee1dc89efcafca1196",
-      "bytes": 24945,
+      "sha256": "4b9bde8f7d029e3cae8b52938ea08384078de3ebf71b1e7bc8afda992e842bb7",
+      "bytes": 24884,
       "versions": [],
       "sourceSha256": "49736af6f530bd4b5b46719e756302a8f0d7972d31e2414af8ed6d5415cabd7c",
       "change": "Add shared data-bound chart CSS/script references; existing published UI markup and business logic retained.",
@@ -266,10 +266,10 @@
       ]
     },
     "market-sentiment.js": {
-      "sha256": "4c594a549e3f5449e675f1d7daf1fd341cc7b18e68205999b679b20dee73d4f8",
-      "bytes": 17812,
+      "sha256": "3b0ccf0fa4eba88d0fd4a03a2c181fc8302871ee079d73d9668930e803d1484a",
+      "bytes": 18687,
       "versions": [
-        "4c594a54"
+        "3b0ccf0f"
       ]
     },
     "market-strip.css": {
@@ -280,7 +280,7 @@
       ]
     },
     "market-strip.html": {
-      "sha256": "2d4bc58b50be2190fdda8e7f1cdb5ead9319b8db2718cd8b5eb3570003254f94",
+      "sha256": "1b6ac4264b98fb579c856d9e1f637a751eea9b780b3e49b55d91324795022e37",
       "bytes": 5559,
       "versions": [
         "compact-20261123-1",

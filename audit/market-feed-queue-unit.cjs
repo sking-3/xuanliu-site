@@ -40,6 +40,7 @@ class Element extends Target {
 function feed(index) {
   const section = new Element('section'), area = new Element(), status = new Element('p');
   const controls = new Element(), retry = new Element('button'), shortcuts = new Element('details');
+  controls.hidden = true; controls.append(status,retry); shortcuts.hidden = true;
   const heading = new Element('h3'), config = new Element('script'); heading.textContent = '市场 ' + index;
   config.textContent = JSON.stringify({tabs:[{symbols:[{s:'NASDAQ:AAPL'}]}],showChart:false});
   section.querySelector = selector => ({'.feed-widget-area':area, '.feed-status':status,
@@ -101,9 +102,29 @@ test('at most two initializations run and iframe insertion alone does not free a
   assert.equal(h.feeds[0].phase(), 'loading'); assert.equal(h.feeds[2].script(), null);
   frame.emit('load');
   assert.deepEqual(h.feeds.map(item => item.phase()), ['embedded','loading','loading','queued']);
-  assert.match(h.feeds[0].status.textContent, /组件已载入.*逐项更新/);
+  assert.match(h.feeds[0].status.textContent, /组件已载入.*内容待核验/);
   assert.doesNotMatch(h.feeds[0].status.textContent, /报价完整|实时行情已就绪|行情已全部/);
-  assert.equal(h.feeds[0].controls.hidden, true);
+  assert.equal(h.feeds[0].controls.hidden, false);
+});
+test('an opaque empty iframe keeps recovery and the same focusable retry through another attempt', () => {
+  const h = harness(3); h.near(h.feeds);
+  const card = h.feeds[0], frame = h.frame(card);
+  frame.src = 'about:blank'; frame.emit('load');
+  assert.equal(card.phase(), 'embedded');
+  assert.match(card.status.textContent,/报价内容待核验/);
+  assert.equal(card.controls.hidden,false); assert.equal(card.shortcuts.hidden,false);
+  const focused = card.retry; h.document.activeElement = focused;
+  focused.emit('click'); assert.equal(card.phase(),'queued');
+  assert.equal(focused.attrs['aria-disabled'],'true'); assert.equal(focused.disabled,false);
+  assert.equal(card.controls.hidden,false); assert.ok(card.controls.children.includes(focused));
+  h.message(frame,'tv-widget-ready'); assert.equal(card.phase(),'queued');
+  card.script().onerror(); assert.equal(card.phase(),'queued');
+  h.frame(h.feeds[1]).emit('load'); assert.equal(card.phase(),'loading');
+  const next = card.script();
+  focused.emit('click'); assert.equal(card.script(),next);
+  h.message(frame,'tv-widget-no-data'); assert.equal(card.phase(),'loading');
+  next.onerror(); assert.equal(card.phase(),'error');
+  assert.equal(h.document.activeElement,focused); assert.equal(focused.attrs['aria-disabled'],'false');
 });
 test('visible queued feeds time out into a usable local fallback', () => {
   const h = harness(3); h.near(h.feeds); h.frame(h.feeds[0]); h.frame(h.feeds[1]);
@@ -199,7 +220,7 @@ test('pagehide keeps pending embeds attached; BFCache identifies frames and resu
   h.window.emit('pageshow', {persisted:true});
   assert.deepEqual(h.feeds.map(item => item.phase()), ['embedded','loading','embedded']);
   h.feeds.forEach((item,index) => { assert.equal(item.area.children[0], containers[index]); assert.equal(item.script(), scripts[index]); });
-  assert.match(lateFrame.title, /市场 2/); assert.match(h.feeds[2].status.textContent, /保留原组件.*逐项更新/);
+  assert.match(lateFrame.title, /市场 2/); assert.match(h.feeds[2].status.textContent, /保留原组件.*内容待核验/);
   assert.equal(h.timers.size, 1); h.frame(h.feeds[1]).emit('load');
   assert.equal(h.feeds[1].phase(), 'embedded'); assert.equal(h.timers.size, 0);
 });

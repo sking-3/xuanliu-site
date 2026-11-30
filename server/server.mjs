@@ -11,6 +11,7 @@ import { createControlService } from './control-service.mjs';
 import { createAShareCache } from './a-share-cache.mjs';
 import { createUSSelectionCache } from './us-selection-api.mjs';
 import { createHomeRanking } from './home-ranking.mjs';
+import { createHomeMovers } from './home-movers.mjs';
 import { createSchemeStore } from './a-share-schemes.mjs';
 import { createSchemeApi } from './a-share-schemes-api.mjs';
 import { spawn } from 'node:child_process';
@@ -315,6 +316,7 @@ export function createApp({ dbFile = ':memory:', siteDir = DEFAULT_SITE_DIR, aSh
   const aShareCache = createAShareCache({directory:aShareDir});
   const usSelectionCache = createUSSelectionCache({directory:process.env.BOOKS_US_SELECTION_DIR || '/var/lib/books/us-selection'});
   const homeRanking = createHomeRanking({siteDir:resolve(siteDir)});
+  const homeMovers = createHomeMovers({siteDir:resolve(siteDir)});
   const attempts = new Map();
   const corsOrigins = allowedOriginSet(allowedOrigins);
   const configuredPaymentProvider = paymentProvider || buildEnvPaymentProvider({
@@ -386,6 +388,12 @@ export function createApp({ dbFile = ':memory:', siteDir = DEFAULT_SITE_DIR, aSh
         if (url.search) return json(res, 400, {error:'invalid_query'});
         const summary=await homeRanking();
         return summary ? json(res, 200, summary, {'cache-control':'public, max-age=30'}) : json(res, 503, {error:'ranking_unavailable'});
+      }
+      if (path === '/api/home/a-daily-movers') {
+        if (req.method !== 'GET') return json(res, 405, {error:'method_not_allowed'}, {allow:'GET'});
+        if (url.search) return json(res, 400, {error:'invalid_query'});
+        const movers = await homeMovers();
+        return json(res, movers.snapshot ? 200 : 503, movers);
       }
       if (path === '/api/a-share-daily/schemes') {
         await schemes().handle(req, res, {path, url, json}); return;

@@ -2,13 +2,20 @@
 (() => {
   const research = document.querySelector('.home-research-fold');
   const narrow = matchMedia('(max-width: 760px)');
-  function syncResearch() {
-    if (!narrow.matches) {
-      research.open = true;
-    } else if (!research.contains(document.activeElement)) {
-      research.open = false;
-    }
+  let narrowOpen = false;
+
+  function restoreNarrow() {
+    research.open = narrowOpen || research.contains(document.activeElement);
   }
-  syncResearch();
-  narrow.addEventListener('change', syncResearch);
+
+  if (narrow.matches) restoreNarrow();
+  else research.open = true;
+  narrow.addEventListener('change', event => {
+    if (event.matches) {
+      restoreNarrow();
+    } else {
+      narrowOpen = research.open;
+      research.open = true;
+    }
+  });
 })();

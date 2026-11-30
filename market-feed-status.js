@@ -12,9 +12,13 @@
   const frameTimeoutMs = mobileMode ? 1800 : 5000;
   const queueTimeoutMs = loadTimeoutMs;
   function phase(s, value) { s.phase = value; s.section.setAttribute('data-feed-state', value); }
-  function recovery(s, visible) {
-    s.controls.hidden = !visible;
-    if (s.shortcuts) { s.shortcuts.hidden = !visible; if (visible) s.shortcuts.open = true; }
+  function recovery(s, expand) {
+    s.controls.hidden = false;
+    if (s.shortcuts) { s.shortcuts.hidden = false; if (expand) s.shortcuts.open = true; }
+  }
+  function setRetry(s, available) {
+    s.retry.disabled = !available && s.controls.hidden;
+    s.retry.setAttribute('aria-disabled', String(!available));
   }
   function stopWatching(s) {
     clearTimeout(s.timer); clearTimeout(s.queueTimer); s.timer = null; s.queueTimer = null; s.observer?.disconnect(); s.observer = null;
@@ -37,13 +41,13 @@
   }
   function embedded(s, message) {
     stopWatching(s); release(s); phase(s, 'embedded');
-    s.retry.disabled = false; s.status.textContent = message;
-    s.area.hidden = false; recovery(s, false); pump();
+    s.status.textContent = message;
+    s.area.hidden = false; recovery(s, false); setRetry(s, true); pump();
   }
   function fail(s, message) {
     stopWatching(s); release(s); phase(s, 'error');
-    s.retry.disabled = false; s.status.textContent = message;
-    s.area.hidden = true; recovery(s, true); pump();
+    s.status.textContent = message;
+    s.area.hidden = true; recovery(s, true); setRetry(s, true); pump();
   }
   function watch(s) {
     const generation = s.generation, container = s.container;
@@ -52,7 +56,7 @@
       if (!frame || s.observer !== observer || generation !== s.generation || suspended) return;
       frame.title = s.label + '（TradingView）'; s.frame = frame;
       s.onLoad = () => {
-        if (s.observer === observer && generation === s.generation && !suspended) embedded(s, '组件已载入，报价仍由来源逐项更新；价格、延迟与可用性以来源显示为准。');
+        if (s.observer === observer && generation === s.generation && !suspended) embedded(s, '外部组件已载入，报价内容待核验。可重试或查看来源。');
       };
       frame.addEventListener('load', s.onLoad, {once:true});
       observer.disconnect();
@@ -70,8 +74,8 @@
   function start(s) {
     const generation = ++s.generation;
     stopWatching(s); s.loading = true; active++; phase(s, 'loading');
-    s.retry.disabled = true; s.status.textContent = '正在加载行情组件，报价将由来源逐项更新…';
-    s.area.hidden = false; recovery(s, false); s.pendingError = false;
+    setRetry(s, false); s.status.textContent = '正在加载行情组件，报价将由来源逐项更新…';
+    s.area.hidden = false; s.pendingError = false;
     const container = document.createElement('div'), widget = document.createElement('div');
     container.className = 'tradingview-widget-container'; widget.className = 'tradingview-widget-container__widget';
     container.append(widget); s.area.replaceChildren(container); s.container = container; s.frame = null;
@@ -79,7 +83,7 @@
     const script = document.createElement('script'); script.src = sourceScript; script.async = true;
     script.textContent = JSON.stringify(s.config);
     script.onerror = () => {
-      if (generation !== s.generation) return;
+      if (generation !== s.generation || s.phase === 'queued') return;
       if (suspended) s.pendingError = true;
       else fail(s, '组件加载失败，已收起空白区域。请重试或查看来源。');
     };
@@ -98,9 +102,9 @@
     } finally { pumping = false; }
   }
   function enqueue(s) {
-    phase(s, 'queued'); s.retry.disabled = true;
+    phase(s, 'queued'); setRetry(s, false);
     s.status.textContent = '行情组件等待载入；进入可视区域后连接来源。';
-    recovery(s, false); if (!queue.includes(s)) queue.push(s); armQueueTimeout(s); pump();
+    if (!queue.includes(s)) queue.push(s); armQueueTimeout(s); pump();
   }
   function observe(s) {
     if (viewport) {
@@ -129,8 +133,8 @@
       states.set(section, s);
       if (!area.id) area.id = 'market-feed-area-' + index;
       try { s.config = JSON.parse(configNode.textContent); }
-      catch { fail(s, '行情配置无法读取，请查看来源。'); retry.disabled = true; return; }
-      retry.addEventListener('click', () => { if (s.phase === 'error') enqueue(s); });
+      catch { fail(s, '行情配置无法读取，请查看来源。'); retry.disabled = true; retry.setAttribute('aria-disabled', 'true'); return; }
+      retry.addEventListener('click', () => { if (s.phase === 'error' || s.phase === 'embedded') enqueue(s); });
       enqueue(s); observe(s);
     });
     pump();
@@ -138,10 +142,11 @@
   window.addEventListener('message', event => {
     if (suspended || event.origin !== 'https://www.tradingview-widget.com') return;
     for (const s of states.values()) {
+      if (s.phase === 'queued') continue;
       const frame = s.area.querySelector('iframe');
       if (!frame || event.source !== frame.contentWindow) continue;
       const name = event.data && event.data.name;
-      if (name === 'tv-widget-ready' || name === 'tv-widget-load') embedded(s, '组件已响应，报价由来源逐项更新；价格、延迟与可用性以来源显示为准。');
+      if (name === 'tv-widget-ready' || name === 'tv-widget-load') embedded(s, '外部组件已响应，报价内容待核验。可重试或查看来源。');
       else if (name === 'tv-widget-no-data') fail(s, '来源暂无可用数据。没有以零值或示例行情替代，可重试或查看来源。');
     }
   });
@@ -172,7 +177,7 @@
         if (s.pendingError) fail(s, '组件加载失败，已收起空白区域。请重试或查看来源。');
         else {
           const frame = s.area.querySelector('iframe');
-          if (frame) { frame.title = s.label + '（TradingView）'; s.frame = frame; embedded(s, '已保留原组件，报价仍由来源逐项更新；价格与时效以来源显示为准。'); }
+          if (frame) { frame.title = s.label + '（TradingView）'; s.frame = frame; embedded(s, '已保留原组件，报价内容待核验。可重试或查看来源。'); }
           else watch(s);
         }
       }
