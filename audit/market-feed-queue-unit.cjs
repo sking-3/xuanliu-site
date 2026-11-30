@@ -88,6 +88,8 @@ function test(name, check) { check(); count++; console.log('PASS ' + name); }
 test('offscreen feeds stay queued until the 240px viewport margin is entered', () => {
   const h = harness();
   assert.equal(h.intersections[0].options.rootMargin, '240px 0px');
+  h.near(h.feeds, false);
+  h.advance();
   assert.ok(h.feeds.every(item => item.phase() === 'queued' && !item.script()));
   h.near([h.feeds[2]]); assert.equal(h.feeds[2].phase(), 'loading');
   assert.equal(h.feeds[0].script(), null); assert.equal(h.feeds[2].retry.disabled, true);
@@ -111,6 +113,18 @@ test('visible queued feeds time out into a usable local fallback', () => {
   assert.equal(h.feeds[2].controls.hidden, false);
   assert.equal(h.feeds[2].shortcuts.hidden, false);
   assert.equal(h.feeds[2].shortcuts.open, true);
+});
+test('leaving the viewport cancels a queued feed timeout and returning can load it', () => {
+  const h = harness(3); h.near(h.feeds);
+  const frame = h.frame(h.feeds[0]); h.frame(h.feeds[1]);
+  assert.equal(h.timers.size, 3);
+  h.near([h.feeds[2]], false);
+  assert.equal(h.timers.size, 2);
+  h.advance();
+  assert.equal(h.feeds[2].phase(), 'queued');
+  assert.equal(h.feeds[2].script(), null);
+  h.near([h.feeds[2]]); frame.emit('load');
+  assert.equal(h.feeds[2].phase(), 'loading');
 });
 test('hidden documents do not start queued feeds and successful frames survive visibility changes', () => {
   const h = harness(4, {hidden:true}); h.near(h.feeds);
@@ -164,7 +178,7 @@ test('legacy re-execution scans new feeds without rebuilding existing feeds or d
 });
 test('closed legacy details defer loading and reopening does not recreate a successful frame', () => {
   const h = harness(1), details = new Element('details'); details.append(h.feeds[0].section);
-  h.near(h.feeds); assert.equal(h.feeds[0].phase(), 'queued');
+  h.near(h.feeds); h.advance(); assert.equal(h.feeds[0].phase(), 'queued');
   details.open = true; h.document.emit('toggle', {target:details});
   const frame = h.frame(h.feeds[0]); frame.emit('load'); const container = h.feeds[0].area.children[0];
   details.open = false; h.document.emit('toggle', {target:details});

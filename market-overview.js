@@ -131,11 +131,16 @@ function chineseRelease(payload,now){
   if(card.data&&(!isStatisticsLink(card.data.latest.url)||card.data.events.some(event=>!isStatisticsLink(event.url))))fail();
   return {generatedAt,card};
 }
+function chooseMacroCard(primary,fallback){
+  if(primary?.data)return primary;
+  if(fallback?.data)return fallback;
+  return primary||fallback;
+}
 function macroSnapshot(payload,base,now=Date.now()){
   try{
     const {generatedAt,card}=chineseRelease(payload,now);
     const latest=Date.parse(generatedAt)>Date.parse(base.generatedAt)?generatedAt:base.generatedAt;
-    return {...base,generatedAt:latest,cards:{...base.cards,macro:card}};
+    return {...base,generatedAt:latest,cards:{...base.cards,macro:chooseMacroCard(card,base.cards.macro)}};
   }catch(_){return null;}
 }
 function node(doc,tag,text,cls){const el=doc.createElement(tag);if(text!==undefined)el.textContent=text;if(cls)el.className=cls;return el;}
@@ -258,26 +263,31 @@ function mount(doc,options={}){
   const root=doc.getElementById('market-insights');if(!root)return null;
   const hosts=Object.fromEntries(IDS.map(id=>[id,doc.getElementById('insight-'+id)]).filter(([,host])=>host));
   const presentIds=Object.keys(hosts);if(!presentIds.length)return null;
+  const overviewIds=presentIds.filter(id=>id!=='macro');
   const fetcher=options.fetch||global.fetch.bind(global),now=options.now||Date.now;
-  let aggregate=null,chinese=null,inflight=null,aggregateFailed=false,chineseFailed=false,aggregateError=null,chineseError=null,cardErrors={};
+  let aggregate=null,chinese=null,inflight=null,aggregateError=null,chineseError=null,cardErrors={};
   function getSnapshot(){
     if(!aggregate||!chinese)return aggregate;
     const generatedAt=Date.parse(chinese.generatedAt)>Date.parse(aggregate.generatedAt)?chinese.generatedAt:aggregate.generatedAt;
-    return {...aggregate,generatedAt,cards:{...aggregate.cards,macro:chinese.card}};
+    const macro=chooseMacroCard(chinese.card,aggregate.cards.macro);
+    return {...aggregate,generatedAt,cards:{...aggregate.cards,macro}};
   }
-  function render(){
-    const active=doc.activeElement,focusId=presentIds.find(id=>hosts[id].contains?.(active)),href=active?.href;
-    for(const id of presentIds){
-      const source=id==='macro'&&chinese?chinese.card:aggregate?.cards[id];
+  function render(ids=presentIds){
+    const active=doc.activeElement,focusId=ids.find(id=>hosts[id].contains?.(active)),href=active?.href;
+    const awaitingAggregate=!aggregate&&!aggregateError,awaitingChinese=!chinese&&!chineseError;
+    for(const id of ids){
+      const isMacro=id==='macro';
+      const source=isMacro?chooseMacroCard(chinese?.card,aggregate?.cards.macro):aggregate?.cards[id];
+      if(!source?.data&&(awaitingAggregate||isMacro&&awaitingChinese))continue;
       if(source){
-        const failed=id==='macro'&&chinese?chineseFailed:aggregateFailed||!!cardErrors[id]||(id==='macro'&&chineseFailed);
+        const failed=isMacro&&source===chinese?.card?!!chineseError:!!(aggregateError||cardErrors[id]||(isMacro&&chineseError));
         renderCard(doc,hosts[id],id,source,now(),failed);
       }else{
-        const error=id==='macro'?(chineseError||aggregateError):aggregateError;
+        const error=isMacro?(chineseError||aggregateError):aggregateError;
         renderCard(doc,hosts[id],id,unavailableCard(id,error),now(),!!error);
       }
     }
-    if(focusId&&href){const replacement=[...hosts[focusId].querySelectorAll('a')].find(a=>a.href===href);replacement?.focus();}
+    if(focusId&&href){const replacement=[...hosts[focusId].querySelectorAll('a')].find(a=>a.href===href);if(replacement!==active)replacement?.focus({preventScroll:true});}
   }
   async function readJson(path,signal){
     if(path!=='market-overview.json'&&path!=='macro-cn.json')readFailure('snapshot_origin');
@@ -328,6 +338,7 @@ function mount(doc,options={}){
       if(regresses(before,after))next.cards[id]={...before,status:'stale',lastAttemptAt:after.lastAttemptAt,errorCode:after.errorCode||'older_snapshot'};
     }
     aggregate=next;
+    aggregateError=null;
     cardErrors=errors;
   }
   async function readChinese(signal){
@@ -335,16 +346,18 @@ function mount(doc,options={}){
     try{next=chineseRelease(payload,now());}catch(_){readFailure('snapshot_invalid_card');}
     if(chinese&&(Date.parse(next.generatedAt)<Date.parse(chinese.generatedAt)||regresses(chinese.card,next.card)))readFailure('snapshot_older');
     chinese=next;
+    chineseError=null;
   }
   async function read(){
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),10000);
     try{
-      const [overview,release]=await Promise.allSettled([readAggregate(controller.signal),readChinese(controller.signal)]);
-      aggregateFailed=overview.status==='rejected';
-      chineseFailed=release.status==='rejected';
-      aggregateError=aggregateFailed?failureCode(overview.reason):null;
-      chineseError=chineseFailed?failureCode(release.reason):null;
-      render();
+      const overview=readAggregate(controller.signal).catch(error=>{aggregateError=failureCode(error);})
+        .then(()=>render(chinese?.card.data?overviewIds:presentIds));
+      const release=readChinese(controller.signal).catch(error=>{chineseError=failureCode(error);})
+        .then(()=>{if(hosts.macro)render(['macro']);});
+      const results=await Promise.allSettled([overview,release]);
+      const renderFailure=results.find(result=>result.status==='rejected');
+      if(renderFailure)throw renderFailure.reason;
     }finally{clearTimeout(timer);}
   }
   function refresh(){if(inflight)return inflight;inflight=read().finally(()=>{inflight=null;});return inflight;}

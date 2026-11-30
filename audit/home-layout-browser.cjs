@@ -5,8 +5,9 @@ const assert = require('node:assert/strict');
 async function tape(page, scope, {motion}) {
   const body=scope.locator('body');
   const charts=scope.locator('[data-tape-group]:first-child a[data-symbol]');
-  await charts.first().waitFor({state:'attached'});
-  assert.equal(await scope.locator('.tape-toggle').count(),0,'top quote strip pause button removed');
+  await scope.locator('[data-tape-group]:first-child a[data-symbol][data-quote-freshness]').first().waitFor({state:'attached'});
+  const toggle=scope.locator('.tape-toggle'),track=scope.locator('.tape-track'),scroller=scope.locator('.tape-window');
+  assert.equal(await toggle.count(),1,'one pause control for the animated strip');
   const symbols=await charts.evaluateAll(anchors=>[...new Set(anchors.map(anchor=>new URL(anchor.href).searchParams.get('tvwidgetsymbol')))]);
   assert.equal(await body.getAttribute('data-strip-mode'),'native');
   assert.equal(symbols.length,6);
@@ -15,25 +16,34 @@ async function tape(page, scope, {motion}) {
   }
   const inputs=await charts.evaluateAll(anchors=>anchors.map(a=>({
     symbol:a.dataset.symbol,price:Number(a.querySelector('.tape-price').textContent.replace(/[,，]/g,'')),
-    change:Number(a.querySelector('.tape-change').textContent.replace(/[,，%％]/g,'').replace('−','-')),
+    changeText:a.querySelector('.tape-change').textContent,
     kind:a.dataset.quoteKind ?? 'close',label:a.querySelector('.tape-kind').textContent,
-    point:Number(a.dataset.price ?? a.dataset.close),close:Number(a.dataset.close),previousClose:Number(a.dataset.previousClose),
+    point:Number(a.dataset.price ?? a.dataset.close),close:Number(a.dataset.close),previousClose:a.dataset.previousClose ? Number(a.dataset.previousClose) : null,
     previousDate:a.dataset.previousDate,
     date:a.querySelector('time').dateTime,source:a.querySelector('.tape-source').textContent,sourceURL:a.dataset.sourceUrl
   })));
   for(const item of inputs) {
-    assert.ok(item.point>0 && item.close>0 && item.previousClose>0 && Math.abs(item.price-item.point)<=.0051,item.symbol+' displayed point value');
-    assert.ok(Math.abs(item.change-(item.point/item.previousClose-1)*100)<=.0051,item.symbol+' index change');
-    assert.ok(Number.isFinite(Date.parse(item.date)) && /^\d{4}-\d\d-\d\d$/.test(item.previousDate) && item.source,item.symbol+' dated source');
+    assert.ok(item.point>0 && item.close>0 && Math.abs(item.price-item.point)<=.0051,item.symbol+' displayed point value');
+    assert.ok(Number.isFinite(Date.parse(item.date)) && item.source,item.symbol+' dated source');
+    if(item.previousClose===null){
+      assert.equal(item.changeText,'—',item.symbol+' missing previous session cannot produce a daily return');
+      assert.equal(item.previousDate,'');
+      assert.equal(item.kind,'close');
+    }else{
+      assert.ok(item.previousClose>0);
+      assert.match(item.previousDate,/^\d{4}-\d\d-\d\d$/);
+      const change=Number(item.changeText.replace(/[,，%％]/g,'').replace('−','-'));
+      assert.ok(Math.abs(change-(item.point/item.previousClose-1)*100)<=.0051,item.symbol+' index change');
+    }
     if (item.kind==='delayed') {
       assert.equal(item.label,'延时报价');
       assert.match(item.date,/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/);
       assert.ok(Math.abs(item.close-item.previousClose)<=.015,item.symbol+' delayed value must use the confirmed previous close');
     } else {
       assert.equal(item.kind,'close');
-      assert.equal(item.label,'收盘');
+      assert.match(item.label,/^(收盘(?: · 日历待核验)?|历史收盘)$/);
       assert.match(item.date,/^\d{4}-\d\d-\d\d$/);
-      assert.ok(item.previousDate<item.date && item.close===item.point,item.symbol+' dated closing point');
+      assert.ok((!item.previousDate||item.previousDate<item.date) && item.close===item.point,item.symbol+' dated closing point');
     }
     assert.ok(['web.ifzq.gtimg.cn','proxy.finance.qq.com'].includes(new URL(item.sourceURL).hostname));
   }
@@ -64,7 +74,11 @@ async function tape(page, scope, {motion}) {
   });
   const initial=await sample();
   assert.ok(initial.visibleNumbers.length>0,'no uncovered, on-screen numeric index quote: '+JSON.stringify(initial));
-  if (motion) {
+  const manualDevice=await body.evaluate(()=>matchMedia('(max-width: 760px), (pointer: coarse)').matches);
+  if (motion && !manualDevice) {
+    await toggle.waitFor();
+    assert.equal(await toggle.getAttribute('aria-pressed'),'false');
+    await page.mouse.move(0,page.viewportSize().height-2);
     let next;
     for(let attempt=0;attempt<8;attempt++) {
       await page.waitForTimeout(180);
@@ -73,9 +87,26 @@ async function tape(page, scope, {motion}) {
     }
     assert.ok(Math.abs(next.firstX-initial.firstX)>2,'the index tape did not move: '+JSON.stringify(initial));
     assert.ok(next.visibleNumbers.length>0,'the moving tape briefly blanked');
+    await toggle.click();
+    assert.equal(await toggle.getAttribute('aria-pressed'),'true');
+    assert.equal(await track.evaluate(node=>getComputedStyle(node).animationName),'none');
+    assert.equal(await scroller.evaluate(node=>getComputedStyle(node).overflowX),'auto');
+    await toggle.click();
+    assert.equal(await toggle.getAttribute('aria-pressed'),'false');
+    assert.equal(await track.evaluate(node=>getComputedStyle(node).animationName),'market-tape-scroll');
     return {inputs,visible:initial.visibleNumbers.slice(0,8),initialX:initial.firstX,subsequentX:next.firstX};
   }
-  assert.equal(await scope.locator('.tape-track').evaluate(track=>getComputedStyle(track).animationName),'none','reduced motion preference');
+  assert.equal(await toggle.isVisible(),false,'manual strip does not need a pause control');
+  assert.equal(await track.evaluate(node=>getComputedStyle(node).animationName),'none','small screen, touch, or reduced-motion preference');
+  const manual=await scroller.evaluate(node=>{
+    const available=node.scrollWidth>node.clientWidth;
+    node.scrollLeft=node.scrollWidth;
+    const moved=node.scrollLeft>0;
+    node.scrollLeft=0;
+    return {available,moved,overflow:getComputedStyle(node).overflowX};
+  });
+  assert.equal(manual.overflow,'auto');
+  if(manual.available)assert.equal(manual.moved,true,'clipped index quotes are reachable by horizontal scroll');
   return {inputs,visible:initial.visibleNumbers.slice(0,8)};
 }
 

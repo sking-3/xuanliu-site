@@ -35,7 +35,7 @@ test('mainland lunch, weekends, preclose and long holidays retain previous close
 });
 test('unknown calendar, invalid date and year boundary never infer an open session',()=>{
   for(const day of ['2028-01-04','2026-02-31','garbage'])assert.equal(cal.session('CN',day).verified,false);
-  for(const market of ['HK','US'])assert.equal(cal.session(market,'2027-01-04').verified,false);
+  for(const market of ['HK','US'])assert.equal(cal.session(market,'2028-01-04').verified,false);
   assert.equal(cal.latestClosed('CN','2028-01-04T09:00:00Z'),null);
   assert.equal(cal.latestClosed('CN','2026-01-05T01:00:00Z'),null);
   assert.equal(cal.inSession('CN',{date:'2026-11-16',time:'106099'}),false);
@@ -52,6 +52,24 @@ test('mainland 2027 scheduled holidays follow the published notice while make-up
   assert.equal(cal.latestClosed('CN','2027-01-04T06:59:59Z').date,'2026-12-31');
   assert.equal(cal.latestClosed('CN','2027-01-04T07:00:00Z').date,'2027-01-04');
   assert.equal(cal.session('CN','2027-02-15').open,true);
+});
+test('Nasdaq and HKEX 2027 official dates include year rollover, closures and half days',()=>{
+  for(const [market, closed, halfDays, closeTime] of [
+    ['US',['2027-01-01','2027-03-26','2027-06-18','2027-07-05','2027-11-25','2027-12-24'],['2027-11-26'],'130000'],
+    ['HK',['2027-01-01','2027-02-08','2027-02-09','2027-03-29','2027-09-16','2027-12-27'],['2027-02-05','2027-12-24','2027-12-31'],'121000']
+  ]){
+    assert.equal(cal.previousTradingDate(market,'2027-01-04'),'2026-12-31');
+    assert.equal(cal.session(market,'2027-01-04').open,true);
+    for(const day of closed)assert.equal(cal.session(market,day).open,false,day);
+    for(const day of halfDays)assert.equal(cal.session(market,day).close,closeTime,day);
+  }
+  assert.equal(cal.latestClosed('US','2027-11-26T17:59:59Z').date,'2027-11-24');
+  assert.equal(cal.latestClosed('US','2027-11-26T18:00:00Z').date,'2027-11-26');
+  assert.equal(cal.latestClosed('HK','2027-02-05T04:09:59Z').date,'2027-02-04');
+  assert.equal(cal.latestClosed('HK','2027-02-05T04:10:00Z').date,'2027-02-05');
+  assert.equal(cal.previousTradingDate('CN','2026-11-27'),'2026-11-26');
+  assert.equal(cal.previousTradingDate('US','2027-11-26'),'2027-11-24');
+  assert.equal(cal.previousTradingDate('HK','2028-01-04'),null);
 });
 test('batch assessment detects missing latest close and never asserts per-stock freshness',()=>{
   const batch='2026-11-13T08:15:00Z';
@@ -82,6 +100,21 @@ test('early close accepts a verified close, rejects afternoon delayed cache',()=
   const closing={date:'2026-11-25',close:100};
   const row={price:101,previousClose:100,previousDate:closing.date,date:'2026-11-27',instant:'2026-11-27T18:01:00Z'};
   assert.equal(tape.fresh(symbol,row,closing,new Date('2026-11-27T18:02:00Z')),false);
+});
+test('completed closing prices remain usable without a verified adjacent previous close',()=>{
+  const symbol='SSE:000001',stamp='20261127150000';
+  const gap=payload(symbol,'2026-11-27',stamp,['2026-11-24','2026-11-27']);
+  for(const time of ['2026-11-27T07:00:00Z','2026-11-28T08:00:00Z']){
+    const result=tape.quote(symbol,gap,new Date(time));
+    assert.deepEqual(result.closing,{date:'2026-11-27',close:101,previousDate:null,previousClose:null});
+  }
+  const conflict=payload(symbol,'2026-11-27',stamp,['2026-11-26','2026-11-27']);
+  conflict.data.sh000001.qt.sh000001[4]='95';
+  assert.deepEqual(tape.quote(symbol,conflict,new Date('2026-11-27T08:00:00Z')).closing,
+    {date:'2026-11-27',close:101,previousDate:null,previousClose:null});
+  const only=payload(symbol,'2026-11-27',stamp,['2026-11-27']);
+  assert.deepEqual(tape.quote(symbol,only,new Date('2026-11-27T08:00:00Z')).closing,
+    {date:'2026-11-27',close:101,previousDate:null,previousClose:null});
 });
 test('cached live data must have the last closed session as its comparison base',()=>{
   const closing={date:'2026-11-12',close:100};

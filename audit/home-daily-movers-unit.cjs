@@ -26,6 +26,8 @@ test('positive and negative top three use independent sorting, code tie-breaks a
   assert.deepEqual(result.gainers[0], {code:'000002',name:'样本2'});
   assert.equal(result.priced,5000);
   assert.equal(result.asOf,asOf);
+  assert.equal(result.collectedAt,asOf);
+  assert.equal(result.tradingDate,null);
   assert.deepEqual(summarize(dataset(),now).gainers,[]);
 });
 
@@ -67,6 +69,15 @@ test('equivalent explicit timezone offsets and timestamps without fractional sec
     sample.updatedAt = stamp;
     assert.equal(summarize(sample,now).asOf,asOf);
   }
+});
+
+test('explicit trading date is separate from the file collection timestamp', () => {
+  const sample = dataset();
+  sample.tradingDate = '2026-11-12';
+  assert.equal(summarize(sample,now).tradingDate,'2026-11-12');
+  assert.equal(summarize(sample,now).collectedAt,asOf);
+  sample.tradingDate = sample.updatedAt;
+  assert.equal(summarize(sample,now).tradingDate,null);
 });
 
 test('browser exports the same summary API and the bundled list contains names and codes only', () => {

@@ -3,7 +3,8 @@
 const PERIODS=['30D','90D','365D'];
 const LABELS={'30D':'月度','90D':'季度','365D':'年度'};
 const FILES={bitgetPeriods:{url:'trader/bitget/period-returns.json',limit:2097152,validate:'validateBitgetPeriods'},okxPeriods:{url:'trader/okx/period-returns.json',limit:1048576,validate:'validateOKXPeriods'},periodReturns:{url:'trader/binance/period-returns.json',limit:524288,validate:'validatePeriodReturns'},feed:{url:'trader/feed.json',limit:2097152,validate:'validateFeed'},portfolios:{url:'trader/portfolios.json',limit:4194304,validate:'validatePortfolios'},analytics:{url:'trader/analytics.json',limit:2097152,validate:'validateAnalytics'},binance:{url:'trader/binance/portfolios.json',limit:2097152,validate:'validateBinance'},reference:{url:'trader/aoying-history.js',limit:2097152,validate:'validateReference',wrapped:true}};
-function dataAPI(){return typeof module!=='undefined'&&module.exports?require('./home-trader-data.js'):global.HomeTraderData;}
+const SUMMARY={url:'api/home/ranking',limit:524288};
+const STATIC_SUMMARY={url:'trader/home-ranking-summary.json',limit:SUMMARY.limit};
 function fail(){throw Error('Invalid ranking snapshot');}
 const numbers=new Intl.NumberFormat('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});
 const dateOptions={timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false};
@@ -30,7 +31,7 @@ function roiDescription(row,period){
 function renderRow(doc,row,index,period,Data){
   const el=node(doc,'article',undefined,'home-rank-row');el.setAttribute('role','listitem');el.setAttribute('data-stale',String(!!row.stale));
   const top=node(doc,'div',undefined,'home-rank-top'),identity=node(doc,'a',undefined,'home-rank-identity');
-  identity.href=Data.accountHref(row.accountId,period,row.exchange,row.periodOnly);identity.setAttribute('aria-label',`查看 ${row.name} 的${LABELS[period]}详情`);
+  identity.href=row.href||Data.accountHref(row.accountId,period,row.exchange,row.periodOnly);identity.setAttribute('aria-label',`查看 ${row.name} 的${LABELS[period]}详情`);
   identity.append(node(doc,'span',String(index+1),'home-rank-number'),title(node(doc,'span',row.name,'home-rank-name'),row.name));
   const headline=title(node(doc,'strong',percent(row.roi,true),row.roi<0?'home-rank-negative':'home-rank-positive'),roiDescription(row,period));
   const value=node(doc,'div',undefined,'home-rank-profit');value.append(headline);
@@ -64,7 +65,7 @@ function render(doc,view,period,Data,pending=false){
   root.setAttribute('aria-busy',String(pending));list.setAttribute('aria-busy',String(pending));root.setAttribute('data-stale',String(!!view?.stale));
   for(const button of root.querySelectorAll('[data-ranking-period]'))button.setAttribute('aria-pressed',String(button.getAttribute('data-ranking-period')===period));
   more.href=moreHref(period);more.textContent='查看'+LABELS[period]+'榜单 ↗';
-  status.hidden=!!view&&!view.rows.length;note.hidden=!view?.rows.length;
+  status.hidden=false;note.hidden=!view?.rows.length;
   list.replaceChildren();
   const short=doc.getElementById('home-ranking-short');
   if(short){
@@ -76,7 +77,7 @@ function render(doc,view,period,Data,pending=false){
       summary.textContent='未满 '+parseInt(period,10)+' 天 · '+view.short.length+' 个账户';
       for(const row of view.short){
         const entry=node(doc,'p',undefined,'home-rank-short-row'),link=node(doc,'a',row.name);
-        link.href=Data.accountHref(row.accountId,period,row.exchange,row.periodOnly);
+        link.href=row.href||Data.accountHref(row.accountId,period,row.exchange,row.periodOnly);
         entry.append(link,node(doc,'span',' · 已带单 '+row.accountAgeDays+' 天 · 官方窗口 '+percent(row.roi,true)));
         if(row.evidencePath){
           const proof=node(doc,'a','收益凭证','home-rank-evidence');proof.href='trader/'+row.evidencePath;proof.target='_blank';proof.rel='noopener';
@@ -137,14 +138,24 @@ function rejectOlder(kind,next,before){
     for(const [address,row]of Object.entries(next.accounts||{})){const old=before.accounts?.[address];if(old?.fetchedAt)compare(row.fetchedAt,old.fetchedAt);}
   }
 }
+function decodeSnapshot(body,spec){
+  if(spec.wrapped){
+    // The existing collector publishes a single JS assignment. Read its JSON as data only.
+    const match=/^\s*(?:\/\*[\s\S]*?\*\/\s*)?globalThis\.BooksAoyingHistory\s*=\s*(\{[\s\S]*\})\s*;?\s*$/.exec(body);
+    if(!match)fail();
+    body=match[1];
+  }
+  return JSON.parse(body);
+}
 async function readJSON(fetcher,spec){
-  if(!Object.values(FILES).includes(spec))fail();
+  if(spec!==SUMMARY&&spec!==STATIC_SUMMARY&&!Object.values(FILES).includes(spec))fail();
   const expected=global.location?new URL(spec.url,global.location.href):null;
   if(expected&&expected.origin!==global.location.origin)fail();
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),10000);
   try{
     const response=await fetcher(spec.url,{cache:'no-cache',credentials:'omit',redirect:'error',signal:controller.signal});
     if(response.redirected||expected&&response.url&&response.url!==expected.href)fail();
+    if(response.status===404&&(spec===SUMMARY||spec===STATIC_SUMMARY))return null;
     const contentType=response.headers.get('content-type')||'';
     // The VPS serves these fixed JSON snapshots as octet-stream. Their UTF-8,
     // size, JSON schema and rollback checks still apply; JS is never executed.
@@ -154,24 +165,38 @@ async function readJSON(fetcher,spec){
     for(;;){const {done,value}=await reader.read();if(done)break;bytes+=value.byteLength;if(bytes>spec.limit){await reader.cancel();fail();}chunks.push(value);}
     const payload=new Uint8Array(bytes);let offset=0;
     for(const chunk of chunks){payload.set(chunk,offset);offset+=chunk.byteLength;}
-    const decoded=new TextDecoder('utf-8',{fatal:true}).decode(payload);
-    let body=decoded;
-    if(spec.wrapped){
-      // The existing collector publishes a single JS assignment. Read its JSON as data only.
-      const match=/^\s*(?:\/\*[\s\S]*?\*\/\s*)?globalThis\.BooksAoyingHistory\s*=\s*(\{[\s\S]*\})\s*;?\s*$/.exec(body);
-      if(!match)fail();
-      body=match[1];
-    }
-    return JSON.parse(body);
+    return decodeSnapshot(new TextDecoder('utf-8',{fatal:true}).decode(payload),spec);
   }finally{clearTimeout(timer);}
+}
+function validateSummary(summary){
+  if(summary?.schema!=='books.home.ranking.v1'||stamp(summary.checkedAt)===null)fail();
+  for(const period of PERIODS){
+    const view=summary.periods?.[period];
+    if(view?.period!==period||!Array.isArray(view.rows)||!Array.isArray(view.short)||view.eligibleCount!==view.rows.length)fail();
+    for(const row of [...view.rows,...view.short]){
+      if(typeof row.name!=='string'||!Number.isFinite(row.roi)||typeof row.href!=='string'||!/^trader\/index\.html\?[a-zA-Z0-9%&=+._-]+$/.test(row.href))fail();
+      if(row.evidencePath&&!/^(?:binance|okx|bitget)\/evidence\/[a-zA-Z0-9_/.-]+\.json$/.test(row.evidencePath))fail();
+      if(row.evidencePath?.split('/').some(part=>part==='..'||part==='.'))fail();
+    }
+  }
+  return summary;
+}
+function readSummary(fetcher){
+  return readJSON(fetcher,SUMMARY).then(async summary=>{
+    if(summary)return validateSummary(summary);
+    const saved=validateSummary(await readJSON(fetcher,STATIC_SUMMARY));
+    return {...saved,staticSnapshot:true};
+  });
+}
+function selectedPeriod(location){
+  const value=new URLSearchParams(location?.search).get('rankingPeriod');
+  return PERIODS.includes(value)?value:'30D';
 }
 function mount(doc,options={}){
   const root=doc.getElementById('home-trader-ranking');if(!root)return null;
   for(const id of ['home-ranking-list','home-ranking-status','home-ranking-note','home-ranking-more'])if(!doc.getElementById(id))return null;
-  const Data=options.data||dataAPI();if(!Data)return null;
-  const now=options.now||Date.now,fetcher=options.fetch||global.fetch.bind(global);
-  const snapshots={},raw={},failures={};
-  const desktop=doc.defaultView?.matchMedia('(min-width:1141px)');
+  const fetcher=options.fetch||global.fetch.bind(global),browser=doc.defaultView||global;
+  const desktop=doc.defaultView?.matchMedia?.('(min-width:1141px)');
   const radar=doc.getElementById('market-radar');
   function measureRadar(){
     if(desktop?.matches && radar)root.style.setProperty('--ranking-radar-height',radar.getBoundingClientRect().height+'px');
@@ -179,28 +204,44 @@ function mount(doc,options={}){
   const observer=radar && doc.defaultView?.ResizeObserver ? new doc.defaultView.ResizeObserver(measureRadar) : null;
   observer?.observe(radar);
   measureRadar();
-  let period='30D',inflight=null,destroyed=false,pending=false;
-  const view=()=>snapshots.feed||snapshots.binance||snapshots.reference||snapshots.periodReturns||snapshots.okxPeriods||snapshots.bitgetPeriods?Data.rank({...snapshots,failures:{...failures}},period,now(),desktop?.matches?Infinity:3):null;
-  function draw(){if(!destroyed)render(doc,view(),period,Data,pending);}
+  let period=selectedPeriod(browser.location),inflight=null,destroyed=false,pending=false,summary,fetchFailed=false;
+  function view(){
+    const value=summary?.periods[period];if(!value)return null;
+    const visible=desktop?.matches?value.rows:value.rows.slice(0,3);
+    const rows=fetchFailed||summary.staticSnapshot?visible.map(row=>({...row,stale:true,performanceStale:true})):visible;
+    return {...value,rows,stale:rows.some(row=>row.stale)};
+  }
+  function draw(){if(!destroyed)render(doc,view(),period,null,pending);}
   function onLayout(){measureRadar();draw();}
   desktop?.addEventListener('change',onLayout);
   async function revalidate(){
-    pending=true;draw();
-    await Promise.all(Object.entries(FILES).map(async([kind,spec])=>{
-      try{const payload=await readJSON(fetcher,spec),validated=Data[spec.validate](payload,now());rejectOlder(kind,payload,raw[kind]);if(destroyed)return;raw[kind]=payload;snapshots[kind]=validated;failures[kind]=false;}
-      catch(_){if(!destroyed)failures[kind]=true;}
-      draw();
-    }));pending=false;draw();
+    pending=true;if(!summary)draw();
+    try{
+      const next=await readSummary(fetcher);
+      if(summary&&stamp(next.checkedAt)<stamp(summary.checkedAt))fail();
+      if(destroyed)return;
+      summary=next;fetchFailed=false;
+    }catch{fetchFailed=true;}
+    finally{pending=false;draw();}
   }
   function refresh(){if(destroyed)return Promise.resolve();if(inflight)return inflight;inflight=revalidate().finally(()=>{inflight=null;});return inflight;}
   const buttons=[...root.querySelectorAll('[data-ranking-period]')],listeners=[];
-  for(const button of buttons){const select=()=>{const next=button.getAttribute('data-ranking-period');if(!PERIODS.includes(next))return;period=next;draw();};button.addEventListener('click',select);listeners.push([button,select]);}
+  for(const button of buttons){const select=()=>{
+    const next=button.getAttribute('data-ranking-period');if(!PERIODS.includes(next)||next===period)return;
+    period=next;
+    if(browser.location?.href&&browser.history?.replaceState){
+      const url=new URL(browser.location.href);url.searchParams.set('rankingPeriod',next);browser.history.replaceState(browser.history.state,'',url);
+    }
+    draw();
+  };button.addEventListener('click',select);listeners.push([button,select]);}
+  const onHistory=()=>{period=selectedPeriod(browser.location);draw();};
+  browser.addEventListener?.('popstate',onHistory);
   const onVisibility=()=>{if(doc.visibilityState==='visible'){draw();refresh();}};
   doc.addEventListener('visibilitychange',onVisibility);
   const timer=setInterval(()=>{if(doc.visibilityState==='visible')refresh();},60000);
-  refresh();return {refresh,render:draw,getPeriod:()=>period,getView:view,destroy(){destroyed=true;clearInterval(timer);observer?.disconnect();desktop?.removeEventListener('change',onLayout);doc.removeEventListener?.('visibilitychange',onVisibility);for(const[button,listener]of listeners)button.removeEventListener?.('click',listener);}};
+  refresh();return {refresh,render:draw,getPeriod:()=>period,getView:view,destroy(){destroyed=true;clearInterval(timer);observer?.disconnect();desktop?.removeEventListener('change',onLayout);doc.removeEventListener?.('visibilitychange',onVisibility);browser.removeEventListener?.('popstate',onHistory);for(const[button,listener]of listeners)button.removeEventListener?.('click',listener);}};
 }
-const api={PERIODS,FILES,amount,percent,time,moreHref,renderRow,render,rejectOlder,readJSON,mount};
+const api={PERIODS,FILES,SUMMARY,STATIC_SUMMARY,amount,percent,time,moreHref,renderRow,render,rejectOlder,decodeSnapshot,readJSON,validateSummary,mount};
 if(typeof module!=='undefined'&&module.exports)module.exports=api;
 if(global.document){
   const panel=global.document.getElementById('home-trader-ranking');

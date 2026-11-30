@@ -20,13 +20,28 @@
     US:['01-01','01-19','02-16','04-03','05-25','06-19','07-03','09-07','11-26','12-25'],
     HK:['01-01','02-17','02-18','02-19','04-03','04-06','04-07','05-01','05-25','06-19','07-01','10-01','10-19','12-25']
   };
-  const mainland2027={
-    version:'cash-sessions-cn-2027-v1',
-    // Scheduled closures from the State Council notice and the SSE/SZSE weekday trading rules.
-    source:'https://www.gov.cn/zhengce/content/202611/content_7085101.htm',
-    holidays:['01-01','02-05','02-08','02-09','02-10','02-11','02-12','04-05','05-03','05-04','05-05','06-09','09-15','10-01','10-04','10-05','10-06','10-07']
-  };
   const early={US:['11-27','12-24'],HK:['02-16','12-24','12-31']};
+  const calendars2027={
+    CN:{
+      version:'cash-sessions-cn-2027-v1',
+      // Scheduled closures from the State Council notice and the SSE/SZSE weekday trading rules.
+      source:'https://www.gov.cn/zhengce/content/202611/content_7085101.htm',
+      holidays:['01-01','02-05','02-08','02-09','02-10','02-11','02-12','04-05','05-03','05-04','05-05','06-09','09-15','10-01','10-04','10-05','10-06','10-07'],
+      early:[]
+    },
+    US:{
+      version:'cash-sessions-us-2027-v1',
+      source:'https://www.nasdaq.com/docs/2027-trading-calendar',
+      holidays:['01-01','01-18','02-15','03-26','05-31','06-18','07-05','09-06','11-25','12-24'],
+      early:['11-26']
+    },
+    HK:{
+      version:'cash-sessions-hk-2027-v1',
+      source:'https://www.hkex.com.hk/-/media/HKEX-Market/Services/Circulars-and-Notices/Participant-and-Members-Circulars/SEHK/2026/cc_SEHK_CT_077_2026.pdf',
+      holidays:['01-01','02-08','02-09','03-26','03-29','04-05','05-13','06-09','07-01','09-16','10-01','10-08','12-27'],
+      early:['02-05','12-24','12-31']
+    }
+  };
   const formatters=new Map();
   const key=market=>aliases[market]||market;
   function validDay(day){
@@ -41,12 +56,12 @@
   }
   function session(market,day){
     const k=key(market);
-    const profile=k==='CN'&&typeof day==='string'&&day.startsWith('2027-')?mainland2027:null;
+    const profile=typeof day==='string'&&day.startsWith('2027-')?calendars2027[k]:null;
     const base={date:day,market:k,calendarVersion:profile?.version||version,source:profile?.source||sources[k]||null};
     if(!zones[k]||!validDay(day)||(!profile&&!day.startsWith('2026-')))return {...base,verified:false,open:false,intervals:[],close:null};
     const weekday=new Date(day+'T00:00:00Z').getUTCDay(),md=day.slice(5);
     if(weekday===0||weekday===6||(profile?.holidays||holidays[k]).includes(md))return {...base,verified:true,open:false,intervals:[],close:null};
-    const half=early[k]?.includes(md)||false;
+    const half=(profile?.early||early[k])?.includes(md)||false;
     const close=k==='US'?(half?'130000':'160000'):k==='HK'?(half?'121000':'161000'):'150000';
     const intervals=k==='US'?[['093000',close]]:k==='HK'&&half?[['093000',close]]:[['093000',k==='HK'?'120000':'113000'],['130000',close]];
     return {...base,verified:true,open:true,earlyClose:half,intervals,close};
@@ -76,6 +91,10 @@
     }
     return null;
   }
+  function previousTradingDate(market,day){
+    if(!session(market,day).verified)return null;
+    return latestClosed(market,instant(market,day,'000000'))?.date??null;
+  }
   // A collection timestamp cannot establish per-security coverage. Never return "live"/"ready".
   function batchFreshness(market,updatedAt,now=Date.now()){
     const received=typeof updatedAt==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.test(updatedAt)&&validDay(updatedAt.slice(0,10))?Date.parse(updatedAt):NaN;
@@ -87,5 +106,5 @@
     return {state:stale?'historical':'dated',latestClosedDate:latest.date,latestCloseTime:latest.closeTime,batchDate:clock(market,received).date,
       message:stale?'历史快照 · 缺少最近已收盘交易日 '+latest.date+' 的收盘后批次':'批次时间已覆盖 '+latest.date+' 收盘 · 逐股行情日期仍待核验'};
   }
-  return {version,sources,clock,session,inSession,latestClosed,batchFreshness};
+  return {version,sources,clock,session,inSession,latestClosed,previousTradingDate,batchFreshness};
 });

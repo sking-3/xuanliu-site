@@ -156,7 +156,10 @@
     showNavigation();
     scheduleHide();
   });
-  sidebar.addEventListener('focusout', () => window.setTimeout(scheduleHide, 0));
+  sidebar.addEventListener('focusout', () => window.setTimeout(() => {
+    if (mobile.matches && menuIsOpen() && !sidebar.contains(document.activeElement)) setOpen(false);
+    else scheduleHide();
+  }, 0));
   window.addEventListener('resize', () => {
     navigationState.pointer = false;
     updateRevealBoundary();

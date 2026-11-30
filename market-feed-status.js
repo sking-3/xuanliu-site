@@ -23,11 +23,17 @@
   }
   function release(s) { if (s.loading) { s.loading = false; active--; } }
   function armQueueTimeout(s) {
-    clearTimeout(s.queueTimer); s.queueTimer = null;
-    if (s.phase !== 'queued' || suspended || document.hidden) return;
-    s.queueTimer = setTimeout(() => {
-      if (s.phase === 'queued' && !suspended && !document.hidden) fail(s, '来源队列等待超时，已显示观察名单。可打开图表或重试。');
+    if (s.phase !== 'queued' || suspended || document.hidden || !eligible(s)) {
+      clearTimeout(s.queueTimer); s.queueTimer = null;
+      return;
+    }
+    if (s.queueTimer !== null) return;
+    const timer = setTimeout(() => {
+      if (s.queueTimer !== timer) return;
+      s.queueTimer = null;
+      if (s.phase === 'queued' && !suspended && !document.hidden && eligible(s)) fail(s, '来源队列等待超时，已显示观察名单。可打开图表或重试。');
     }, queueTimeoutMs);
+    s.queueTimer = timer;
   }
   function embedded(s, message) {
     stopWatching(s); release(s); phase(s, 'embedded');
@@ -139,8 +145,12 @@
       else if (name === 'tv-widget-no-data') fail(s, '来源暂无可用数据。没有以零值或示例行情替代，可重试或查看来源。');
     }
   });
-  document.addEventListener?.('visibilitychange', () => { if (!document.hidden) { for (const s of states.values()) armQueueTimeout(s); pump(); } });
-  document.addEventListener?.('toggle', event => { if (event.target?.open) pump(); }, true);
+  function updateQueue() {
+    for (const s of queue) armQueueTimeout(s);
+    pump();
+  }
+  document.addEventListener?.('visibilitychange', updateQueue);
+  document.addEventListener?.('toggle', event => { if (event.target?.tagName === 'DETAILS') updateQueue(); }, true);
   window.addEventListener('pagehide', () => {
     suspended = true; viewport?.disconnect(); viewport = null;
     for (const s of states.values()) {

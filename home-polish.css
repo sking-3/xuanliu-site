@@ -1,14 +1,38 @@
 /* Homepage widgets use stable viewports; content scrolls inside each card. */
-.books-shell .books-page-heading {
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 8px 20px;
-  margin-bottom: 12px;
+#home > .books-page-heading {
+  display: flex;
+  align-items: center;
+  text-align: start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
 }
-.books-shell .books-page-heading h1 { font-size: 25px; line-height: 1.25; }
-.books-page-heading .index-labels { align-items: center; flex-wrap: wrap; padding: 0; gap: 4px 14px; }
-.books-page-heading .index-labels a { display: inline-flex; align-items: center; justify-content: center; min-height: 32px; padding: 6px 10px; border: 1px solid #d8e1e5; border-radius: 7px; background: #fff; color: #365c82; text-decoration: none; font-size: 11px; font-weight: 650; box-shadow: 0 1px 2px #1823350a; }
-.books-page-heading .index-labels span { font-size: 11px; color: #667388; }
+#home > .books-page-heading h1 { margin: 0; font-size: 25px; line-height: 1.25; }
+.home-market-entries {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0 0 14px;
+}
+.home-market-entries a {
+  display: grid;
+  align-content: center;
+  gap: 2px;
+  min-height: 58px;
+  min-width: 0;
+  padding: 7px 12px;
+  border: 1px solid #ccd6e0;
+  border-radius: 8px;
+  background: #fff;
+  color: #233b52;
+  text-decoration: none;
+}
+.home-market-entries a:hover { border-color: #839bad; background: #f8fafb; }
+.home-market-entries strong { font-size: 14px; line-height: 1.3; }
+.home-market-entries small { color: #4e6072; font-size: 11px; font-variant-numeric: tabular-nums; }
+.home-research-fold { margin: 0; }
+.home-research-fold > summary { display: none; }
+.home-research-fold:not([open]) > .market-insights { display: none; }
 
 .books-shell .market-insights {
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -216,9 +240,10 @@
 }
 .research-actions h2 { margin: 0; font-size: 15px; }
 .research-actions a { display: inline-flex; align-items: center; justify-content: center; min-height: 34px; padding: 6px 10px; border: 1px solid #d8e1e5; border-radius: 7px; background: #fff; color: #365c82; font-size: 11px; font-weight: 650; text-decoration: none; box-shadow: 0 1px 2px #1823350a; }
-.research-actions a:hover, .index-labels a:hover { border-color: #b9cbe4; background: #f5f8ff; color: #254f87; text-decoration: none; }
+.research-actions a:hover { border-color: #b9cbe4; background: #f5f8ff; color: #254f87; text-decoration: none; }
 .research-actions a:focus-visible,
-.index-labels a:focus-visible { outline: 2px solid #486a95; outline-offset: 2px; }
+.home-market-entries a:focus-visible,
+.home-research-fold > summary:focus-visible { outline: 2px solid #486a95; outline-offset: 2px; }
 
 @media (min-width: 1051px) and (max-width: 1200px) {
   .insight-secondary dd { font-size: 16px; white-space: nowrap; }
@@ -227,20 +252,41 @@
   .books-shell .market-insights { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 760px) {
-  .books-shell .market-insights { grid-template-columns: minmax(0, 1fr); --signal-card-height: 420px; }
-  .books-shell #market-sentiment > .sentiment-panel { grid-template-rows: 52px minmax(0, 1fr); }
+  .home-market-entries { gap: 6px; margin-bottom: 10px; }
+  .home-market-entries a { padding-inline: 7px; }
+  .home-market-entries strong { font-size: 13px; }
+  .home-market-entries small { font-size: 10px; }
+  .home-research-fold > summary {
+    display: list-item;
+    min-height: 44px;
+    padding: 10px 12px;
+    border: 1px solid #ccd6e0;
+    border-radius: 8px;
+    background: #fff;
+    color: #24394c;
+    cursor: pointer;
+    font-size: 14px;
+    font-weight: 650;
+    line-height: 22px;
+  }
+  .home-research-fold > summary small { margin-inline-start: 5px; color: #4e6072; font-size: 11px; font-weight: 500; }
+  .home-research-fold[open] > summary { margin-bottom: 8px; }
+  .books-shell .market-insights { grid-template-columns: minmax(0, 1fr); }
+  .books-shell .market-insights > .market-insight { height: auto; overflow: visible; }
+  .books-shell #market-sentiment > .sentiment-panel { height: auto; grid-template-rows: 52px auto; }
   .books-shell .market-insights > .market-insight > :is(.insight-heading, .insight-macro-heading) { min-height: 52px; }
-  .books-shell .market-insights :is(.insight-footer, .sentiment-meta, .pulse-source) { min-height: 88px; }
+  .books-shell .market-insights :is(.insight-content, .sentiment-content) { overflow: visible; }
+  .books-shell .market-insights :is(.insight-footer, .sentiment-meta, .pulse-source) { min-height: 0; }
   .books-shell .market-insights :is(.insight-footer, .pulse-source) > a { display: inline-flex; align-items: center; min-height: 44px; }
   .books-shell > main { padding: 14px 12px 20px; }
-  .books-shell .books-page-heading { align-items: flex-start; gap: 2px; }
-  .books-page-heading .index-labels { gap: 0 12px; }
+  #home > .books-page-heading { gap: 8px; }
+  .books-shell .books-page-heading .books-account-link { display: inline-flex; align-items: center; min-height: 44px; }
   .books-shell .market-insights > .market-insight { padding: 10px; }
   .books-shell .market-card-grid > .feed-card { --quote-card-height: 370px; }
   .books-shell .home-grid { grid-template-columns: minmax(0, 1fr); }
   .research-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 8px; }
   .research-actions h2 { grid-column: 1 / -1; padding: 5px 0; }
-  .research-actions a, .books-page-heading .index-labels a { display: inline-flex; align-items: center; min-height: 44px; }
+  .research-actions a { display: inline-flex; align-items: center; min-height: 44px; }
 }
 @media (max-width: 359px) {
   .books-shell .market-insights { grid-template-columns: minmax(0, 1fr); }

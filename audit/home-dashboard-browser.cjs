@@ -3,6 +3,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const {loopbackSite, localLink} = require('./offline-home-policy.cjs');
+const {tape} = require('./home-layout-browser.cjs');
+const rankingSources = new Set(Object.values(require('../home-ranking.js').FILES).map(spec=>'/'+spec.url));
+const dailyArchive = require('../research-data/a-daily-movers.json');
 
 const engine = process.env.HOME_BROWSER_ENGINE || 'chromium';
 const site = loopbackSite(process.env.HOME_BROWSER_URL || 'http://127.0.0.1:8784/');
@@ -20,8 +23,11 @@ const intradaySources = {
 };
 
 async function checkLinks(page) {
-  const urls = await page.locator('.index-labels a, .research-actions a, [data-home-radar] a').evaluateAll(links => links.map(a => a.href));
-  assert.ok(urls.length >= 10, 'index, research and radar action links rendered');
+  const urls = await page.locator('.home-market-entries a, .research-actions a, [data-home-radar] a').evaluateAll(links => links.map(a => a.href));
+  assert.ok(urls.length >= 10, 'market entries, research and radar action links rendered');
+  assert.deepEqual(urls.slice(0,3).map(href=>href.slice(site.origin.length)),[
+    '/screening/index.html#stock-desk','/us-live.html#public-watch-form','/crypto.html',
+  ]);
   for (const href of urls) {
     const url = new URL(href);
     if(url.origin!==site.origin){
@@ -50,6 +56,8 @@ async function inspect(browser, viewport) {
   const prefix = path.join(output,engine+'-'+viewport.width);
   page.on('pageerror', err => errors.push(err.message));
   let firstTime, tickerSocket;
+  let rankingReads = 0;
+  const rawRankingReads = [];
   let failUs = false, failWatch = false, failTags = false;
   await context.addInitScript(() => {
     if (window !== top) return;
@@ -63,12 +71,20 @@ async function inspect(browser, viewport) {
   });
   // Deterministic read-only Bitget input goes through the site's normal REST and socket adapters.
   await context.routeWebSocket('**/*', socket => {
-    if(socket.url()==='wss://ws.bitget.com/v2/ws/public') tickerSocket=socket;
-    else socket.close();
+    if(socket.url()==='wss://ws.bitget.com/v2/ws/public'){
+      tickerSocket=socket;
+      socket.onMessage(message=>{if(message==='ping')socket.send('pong');});
+    }else socket.close();
     // No connectToServer(): even the known Bitget socket is entirely synthetic.
   });
   await context.route('**/*', async route => {
     const url = new URL(route.request().url());
+    if(url.origin===site.origin&&url.pathname==='/api/home/ranking'){
+      const {createHomeRanking}=await import('../server/home-ranking.mjs');
+      rankingReads++;
+      return route.fulfill({json:await createHomeRanking({siteDir:path.resolve(__dirname,'..')})()});
+    }
+    if(url.origin===site.origin&&rankingSources.has(url.pathname))rawRankingReads.push(url.pathname);
     if(url.origin===site.origin && url.pathname==='/home-widget-test.html'){
       return route.fulfill({contentType:'text/html',body:'<!doctype html><title>Test chart</title><p>Controlled chart frame</p>'});
     }
@@ -155,7 +171,14 @@ async function inspect(browser, viewport) {
     const asOf = panel.locator('[data-daily-asof]');
     await asOf.waitFor();
     const date = await asOf.innerText();
-    assert.match(date,/20\d{2}[-/.年]\d{1,2}[-/.月]\d{1,2}/,'daily snapshot date is visible');
+    const collectedAt = await asOf.getAttribute('datetime');
+    assert.equal(Date.parse(collectedAt),Date.parse(dailyArchive.collectedAt??dailyArchive.asOf));
+    const caption = await panel.locator('[data-daily-origin="bundled"]').innerText();
+    assert.match(caption,/采集 20\d{2}[-/.年]\d{1,2}[-/.月]\d{1,2}.*北京/,'snapshot collection time is labeled');
+    if(!dailyArchive.tradingDate){
+      assert.match(caption,/行情交易日待核验/);
+      assert.doesNotMatch(caption,/\d{4}-\d\d-\d\d 收盘/,'collection date does not stand in for a trading date');
+    }
     const evidence = {date};
     for (const side of ['gainers','losers']) {
       const rows = panel.locator('[data-daily-side="'+side+'"] li');
@@ -221,6 +244,18 @@ async function inspect(browser, viewport) {
   }
   try {
     await page.goto(new URL('index.html', site).href, {waitUntil:'domcontentloaded'});
+    await tape(page,page.frameLocator('#index-ticker iframe'),{motion:!mobile});
+    const fold = page.locator('.home-research-fold');
+    if(mobile){
+      await page.locator('.home-research-fold:not([open])').waitFor();
+      assert.equal(await page.locator('#market-insights').isVisible(),false);
+      assert.equal(await page.locator('#market-dashboard-title').isVisible(),true);
+      await fold.locator('summary').click();
+    }else{
+      assert.equal(await fold.locator('summary').isVisible(),false);
+    }
+    assert.equal(await fold.evaluate(node=>node.open),true);
+    assert.equal(rankingReads,0,'the ranking summary waits until its section is nearly visible');
     const initial = {};
     initial.daily = await inspectDaily();
     const initialCompact = await compactWatch();
@@ -249,12 +284,13 @@ async function inspect(browser, viewport) {
       const box = el => {const {x,y,width,height} = el.getBoundingClientRect(); return {x,y,width,height};};
       return {width:innerWidth,scrollWidth:document.documentElement.scrollWidth,cards:[...document.querySelectorAll('.market-card-grid > .feed-card')].map(box),
         footers:[...document.querySelectorAll('#market-insights > article')].map(card=>{
-          const footer=card.querySelector('.insight-footer');
-          return {rowTop:box(card).y,bottom:footer.getBoundingClientRect().bottom,sourceY:box(footer.querySelector('.insight-source')).y};
+          const footer=card.querySelector('.insight-footer, .sentiment-meta');
+          const frame=box(card);
+          return {rowTop:frame.y,height:frame.height,cardBottom:frame.y+frame.height,bottom:footer.getBoundingClientRect().bottom,sourceY:box(footer.querySelector('a')).y};
         }),
         radar:['[data-mover-market=a]','.radar-crypto','[data-mover-market=us]','[data-equity-watch]'].map(selector=>box(document.querySelector('.radar-stocks > '+selector))),
         quoteStages:['[data-mover-market=us]','[data-equity-watch]'].map(selector=>box(document.querySelector('.radar-stocks > '+selector+' .radar-mover-stage'))),
-        overview:box(document.querySelector('#market-insights')),index:box(document.querySelector('.index-labels')),macro:document.querySelector('#insight-macro').innerText};
+        overview:box(document.querySelector('#market-insights')),entries:box(document.querySelector('.home-market-entries')),macro:document.querySelector('#insight-macro').innerText};
     });
     console.log(engine,JSON.stringify(geometry));
     fs.writeFileSync(prefix+'-layout.json',JSON.stringify(geometry,null,2));
@@ -273,8 +309,12 @@ async function inspect(browser, viewport) {
     }
     if(mobile) assert.ok(geometry.cards[1].y>geometry.cards[0].y,'mobile stacked cards');
     else assert.ok(geometry.cards.every(card=>Math.abs(card.y-geometry.cards[0].y)<=1),'desktop same row');
-    assert.ok(geometry.index.y < geometry.cards[0].y,'index navigation above quotes');
+    assert.ok(geometry.entries.y < geometry.overview.y && geometry.overview.y < geometry.cards[0].y,'market entries are above research and quotes');
     assert.equal(geometry.footers.length,4);
+    if(!mobile){
+      assert.ok(geometry.footers.every(item=>Math.abs(item.height-400)<=2),'desktop research cards use the equal 400px design');
+      assert.ok(geometry.footers.every(item=>Math.abs(item.cardBottom-geometry.footers[0].cardBottom)<=2),'desktop research cards align at the bottom');
+    }
     for(const a of geometry.footers)for(const b of geometry.footers){
       if(Math.abs(a.rowTop-b.rowTop)>1)continue;
       assert.ok(Math.abs(a.bottom-b.bottom)<=2,'source footers align across the row');
@@ -340,6 +380,7 @@ async function inspect(browser, viewport) {
       await page.waitForFunction(() => document.querySelector('#home-ranking-list[aria-busy="false"] .home-rank-row'));
       const list = ranking.locator('#home-ranking-list');
       if(period!=='30D'){
+        assert.equal(new URL(page.url()).searchParams.get('rankingPeriod'),period);
         const row = list.locator('.home-rank-row').first();
         detailName = await row.locator('.home-rank-name').innerText();
         assert.match(await row.innerText(),/USDT/);
@@ -352,6 +393,8 @@ async function inspect(browser, viewport) {
       assert.equal(more.searchParams.get('exchange'),'all');
       console.log(engine,viewport.width,period,await ranking.locator('#home-ranking-status').innerText(),await list.locator('.home-rank-profit').allInnerTexts());
     }
+    assert.ok(rankingReads>0,'ranking uses the local summary response');
+    assert.deepEqual(rawRankingReads,[],'homepage does not fetch the full trader source snapshots');
     await ranking.screenshot({path:prefix+'-ranking.png'});
     await page.goto(detailURL.href,{waitUntil:'domcontentloaded'});
     await page.locator('#detail[open]').waitFor({timeout:30000});

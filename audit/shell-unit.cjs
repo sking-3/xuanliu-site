@@ -109,7 +109,15 @@ function test(mobileInitially, currentType = 'page', headStartup = false, withSh
   else assert.equal(panel.children.length,1);
   assert.equal(button.attrs['aria-controls'],'books-menu-panel');
   button.events.click();assert.equal(panel.hidden,false);assert.equal(panel.inert,false);assert.equal(nav.hidden,false);assert.equal(button.attrs['aria-expanded'],'true');
-  if(mobileInitially){let prevented=false;sidebar.events.keydown({key:'Escape',preventDefault(){prevented=true}});assert.equal(prevented,true);assert.equal(panel.hidden,true);assert.equal(panel.inert,true);assert.equal(document.activeElement,button);}
+  if(mobileInitially){
+    link.focus();sidebar.events.focusout();fire(0);
+    assert.equal(panel.hidden,false,'focus moving inside the navigation keeps the disclosure open');
+    target.focus();sidebar.events.focusout();fire(0);
+    assert.equal(panel.hidden,true);assert.equal(panel.inert,true);assert.equal(document.activeElement,target,'Tab can leave the disclosure without focus being pulled back');
+    button.events.click();let prevented=false;
+    sidebar.events.keydown({key:'Escape',preventDefault(){prevented=true}});
+    assert.equal(prevented,true);assert.equal(panel.hidden,true);assert.equal(panel.inert,true);assert.equal(document.activeElement,button);
+  }
   media.matches=false;media.events.change();assert.equal(panel.hidden,false);assert.equal(panel.inert,false);assert.equal(nav.hidden,false);
   link.focus();media.matches=true;media.events.change();assert.equal(panel.hidden,true);assert.equal(panel.inert,true);assert.equal(document.activeElement,button);
   media.matches=false;media.events.change();assert.equal(document.activeElement,link);

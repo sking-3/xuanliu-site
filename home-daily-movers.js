@@ -17,6 +17,8 @@
       throw new Error('快照日期无效');
     }
     const asOf = new Date(time).toISOString();
+    const tradingDate = typeof snapshot.tradingDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(snapshot.tradingDate)
+      ? snapshot.tradingDate : null;
 
     const codes = new Set();
     const exchanges = new Set();
@@ -42,7 +44,8 @@
         .slice(0, 3)
         .map(({code, name}) => ({code, name}));
     }
-    return {asOf, priced:priced.length, gainers:leaders(1), losers:leaders(-1)};
+    // Older callers use asOf for file ordering. It is the snapshot collection time.
+    return {asOf, collectedAt:asOf, tradingDate, priced:priced.length, gainers:leaders(1), losers:leaders(-1)};
   }
 
   if (typeof module === 'object' && module.exports) module.exports = {summarize};

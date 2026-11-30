@@ -23,6 +23,7 @@
     const spec=settings[card.dataset.pulse],live=card.querySelector('.pulse-live'),saved=card.querySelector('.pulse-saved');
     const marketName=card.querySelector('.pulse-market-name'),pause=card.querySelector('.pulse-pause');
     const host=card.querySelector('.pulse-host'),state=card.querySelector('.pulse-state'),buttons=card.querySelectorAll('[data-view]');
+    const liveButton=[...buttons].find(button=>button.dataset.view==='live'),liveLabel=liveButton.textContent;
     const markets=Object.keys(spec.symbols||{});
     const drawer=card.closest?.('details');
     const inactive=()=>document.hidden || (drawer && !drawer.open);
@@ -40,14 +41,14 @@
       progress();rotationTimer=setTimeout(()=>{if(inactive()||selected!=='live'){stopRotation();return;}marketIndex=(marketIndex+1)%markets.length;nextRotationAt=Date.now()+rotationMs;remaining=rotationMs;clear();show();},Math.max(0,nextRotationAt-Date.now()));
     }
     function clear() {
-      generation++;clearTimeout(timer);stopRotation();observer?.disconnect();host.replaceChildren();frameLoaded=false;
+      generation++;clearTimeout(timer);timer=null;stopRotation();observer?.disconnect();host.replaceChildren();frameLoaded=false;
     }
     function show() {
       if(failed)selected='saved';
       live.hidden=selected!=='live';saved.hidden=selected==='live';
       for(const b of buttons)b.setAttribute('aria-pressed',String(b.dataset.view===selected));
       // Keep pending provider scripts attached; removing their host does not cancel async initialization.
-      if(inactive()){clearTimeout(timer);timer=null;stopRotation();return;}if(live.hidden){stopRotation();return;}
+      if(inactive()||live.hidden){clearTimeout(timer);timer=null;stopRotation();return;}
       if(markets.length>1&&!paused&&nextRotationAt!==null&&Date.now()>=nextRotationAt){const steps=1+Math.floor((Date.now()-nextRotationAt)/rotationMs);marketIndex=(marketIndex+steps)%markets.length;nextRotationAt+=steps*rotationMs;clear();}
       if(marketName)marketName.textContent=spec.names[currentMarket()];
       if(host.firstChild){if(host.querySelector('iframe')){if(!frameLoaded&&timer===null)timer=setTimeout(onUnavailable,loadTimeoutMs);rotateLater();}else if(timer===null)timer=setTimeout(onUnavailable,loadTimeoutMs);return;}
@@ -60,8 +61,8 @@
         if(stamp!==generation)return;
         generation++;clearTimeout(timer);stopRotation();observer?.disconnect();
         failed=true;host.setAttribute('data-pulse-state','error');selected='saved';show();
-        const notice=card.querySelector('.pulse-failure');notice.hidden=false;
-        buttons[0].disabled=true;if(pause)pause.disabled=true;
+        notice.hidden=false;liveButton.textContent='重试'+liveLabel;
+        if(pause)pause.disabled=true;
       }
       onUnavailable=unavailable;
       observer=new MutationObserver(()=>{
@@ -84,10 +85,16 @@
       script.textContent=JSON.stringify({...spec.config,...(spec.symbols?{symbol:spec.symbols[currentMarket()]}:{})});script.onerror=unavailable;
       timer=setTimeout(unavailable,loadTimeoutMs);container.append(script);
     }
-    const notice=document.createElement('p');notice.className='pulse-state pulse-failure';
-    notice.hidden=true;notice.textContent='动态来源未加载，显示保存的快照。';
+    const notice=document.createElement('p');notice.className='pulse-state pulse-failure';notice.setAttribute('role','status');
+    notice.hidden=true;notice.textContent='动态来源未加载，显示保存的快照。可重试连接。';
     if(card.insertBefore)card.insertBefore(notice,saved);else card.append(notice);
-    for(const b of buttons)b.addEventListener('click',()=>{selected=b.dataset.view;show();});
+    for(const b of buttons)b.addEventListener('click',()=>{
+      if(b===liveButton&&failed){
+        clear();failed=false;notice.hidden=true;liveButton.textContent=liveLabel;
+        nextRotationAt=null;remaining=rotationMs;if(pause)pause.disabled=false;
+      }
+      selected=b.dataset.view;show();
+    });
     pause?.addEventListener('click',()=>{
       if(!paused)remaining=nextRotationAt===null?rotationMs:Math.max(0,nextRotationAt-Date.now());else nextRotationAt=Date.now()+remaining;
       paused=!paused;pause.setAttribute('aria-pressed',String(paused));pause.textContent=paused?'继续轮播':'暂停轮播';progress();

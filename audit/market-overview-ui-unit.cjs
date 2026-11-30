@@ -71,6 +71,30 @@ await test('both same-origin snapshots share one timeout and coalesce overlappin
   assert.doesNotMatch(ids['insight-macro'].textContent,/BLS|美国|日历更新/);
  }finally{app.destroy();}
 });
+await test('each response paints its available cards without waiting for the other response',async()=>{
+ for(const blocked of ['macro-cn.json','market-overview.json']){
+  const {doc,ids}=dom();let release;
+  const gate=new Promise(resolve=>release=resolve);
+  const app=API.mount(doc,{now:()=>T,fetch:async url=>{
+   if(url===blocked)await gate;
+   return response(url==='macro-cn.json'?chineseFixture():fixture());
+  }});
+  const finished=app.refresh();
+  try{
+   await new Promise(setImmediate);
+   if(blocked==='macro-cn.json'){
+    assert.equal(ids['insight-valuation'].dataset.state,'ready');
+    assert.match(ids['insight-macro'].textContent,/美国宏观.*BLS/);
+   }else{
+    assert.match(ids['insight-macro'].textContent,/国家统计局最新发布/);
+    assert.equal(ids['insight-valuation'].dataset.state,undefined);
+   }
+   release();await finished;
+   assert.equal(ids['insight-valuation'].dataset.state,'ready');
+   assert.match(ids['insight-macro'].textContent,/国家统计局最新发布/);
+  }finally{release();await finished;app.destroy();}
+ }
+});
 await test('removing the active quote widget leaves the four visible cards loading independently and retains focus',async()=>{
  const {doc,ids}=dom(),calls=[];delete ids['insight-active'];
  const app=API.mount(doc,{now:()=>T,fetch:async url=>{calls.push(url);return response(url==='macro-cn.json'?chineseFixture():fixture());}});
@@ -171,6 +195,23 @@ await test('the fallback identifies its actual source when no Chinese snapshot c
  const {doc,ids}=dom();const invalid=chineseFixture();invalid.card.data.latest.url='https://www.bls.gov/';
  const app=API.mount(doc,{now:()=>T,fetch:async url=>response(url==='macro-cn.json'?invalid:fixture())});
  try{await app.refresh();assert.match(ids['insight-macro'].textContent,/美国宏观.*BLS/);assert.doesNotMatch(ids['insight-macro'].textContent,/国家统计局/);assert.equal(ids['insight-macro'].attrs['data-state'],'stale');}finally{app.destroy();}
+});
+await test('a schema-valid unavailable Chinese snapshot keeps the dated aggregate fallback',async()=>{
+ const {doc,ids}=dom(),overview=fixture(),available=chineseFixture();let release={...available,card:{...available.card,
+  status:'unavailable',sourceUpdatedAt:null,fetchedAt:null,asOf:null,errorCode:'http_429',data:null}};
+ const app=API.mount(doc,{now:()=>T,fetch:async url=>response(url==='macro-cn.json'?release:overview)});
+ try{
+  await app.refresh();
+  assert.equal(app.getSnapshot().cards.macro.asOf,overview.cards.macro.asOf);
+  assert.equal(API.macroSnapshot(release,overview,T).cards.macro.asOf,overview.cards.macro.asOf);
+  assert.match(ids['insight-macro'].textContent,/美国宏观.*BLS/);
+  assert.equal(ids['insight-macro'].querySelector('.insight-asof').dateTime,overview.cards.macro.asOf);
+  const unavailable=release;release=available;await app.refresh();
+  assert.match(ids['insight-macro'].textContent,/国家统计局最新发布/);
+  release=unavailable;await app.refresh();
+  assert.equal(app.getSnapshot().cards.macro.asOf,available.card.asOf);
+  assert.equal(ids['insight-macro'].dataset.state,'stale');
+ }finally{app.destroy();}
 });
 await test('a missed daily collection is distinct from a quiet publication day',()=>{
  const old=chineseFixture(T,T-5*86400000).card;

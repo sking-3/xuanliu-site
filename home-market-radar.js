@@ -43,6 +43,38 @@
     return {last, count:new Set(recent.map(row => row.symbol)).size, alerts};
   }
 
+  function dailyDates(data, calendar, now) {
+    const collectedAt = data.collectedAt ?? data.asOf;
+    const collected = Date.parse(collectedAt);
+    const latest = calendar?.latestClosed('CN', now);
+    const sourceDay = data.tradingDate;
+    const tradingDate = calendar?.session('CN', sourceDay).open &&
+      sourceDay <= calendar.latestClosed('CN', collected)?.date ? sourceDay : null;
+    const historical = !!latest && (tradingDate ? tradingDate < latest.date : collected < Date.parse(latest.closeTime));
+    return {collectedAt, tradingDate, historical};
+  }
+
+  function minuteState(snapshot, market, now, calendar, readError) {
+    const empty = {alerts:[]};
+    if (!snapshot) return {...empty, status:readError?'source_failure':'loading', text:readError?'公开分钟文件暂时无法读取':'正在读取分钟记录…'};
+    const info = stockView(snapshot,market,now);
+    const sourceStatus = snapshot.markets?.[market]?.status;
+    const last = info.last ? ' · 最近样本 '+stamp(info.last) : '';
+    if (!info.last && sourceStatus === 'not_configured') return {...empty, status:'not_configured', text:'还没有接入公开分钟样本'};
+    if (!info.count && sourceStatus === 'unavailable') return {...empty, status:'source_failure', text:'分钟数据来源读取失败'+last};
+    if (!info.count && sourceStatus === 'restricted') return {...empty, status:'restricted', text:'分钟数据展示权限待核验'+last};
+    const marketClock = calendar?.clock(market,now);
+    const day = marketClock && calendar.session(market,marketClock.date);
+    if (day?.verified && !calendar.inSession(market,marketClock)) {
+      const label = !day.open?'休市':marketClock.time>=day.close?'已收盘':marketClock.time<day.intervals[0][0]?'盘前':'午间休市';
+      return {...empty, status:'closed', text:label+last};
+    }
+    if (!info.last) return {...empty, status:'no_samples', text:'本批暂无公开分钟样本'};
+    if (!info.count) return {...empty, status:'stale', text:'分钟样本已过期'+last};
+    const result = info.alerts.length ? info.alerts.length+' 条异动' : '本批未触发异动';
+    return {status:info.alerts.length?'alerts':'no_alerts', text:info.count+' 只证券有分钟样本 · '+result+' · '+localTime(info.last), alerts:info.alerts};
+  }
+
   function moverConfig(market, direction = 'gainers') {
     const common = {width:'100%', height:'100%', locale:'zh_CN', colorTheme:'light'};
     const china = 'https://www.tradingview.com/markets/stocks-china/';
@@ -66,6 +98,7 @@
 
   function mount(host, env) {
     const doc = host.ownerDocument;
+    const calendar = env.BooksMarketCalendar;
     const el = (tag, text, cls) => {
       const node = doc.createElement(tag);
       if (text != null) node.textContent = text;
@@ -252,30 +285,43 @@
       const source = link('数据来源 ↗', 'https://github.com/' + path.replace('/main/', '/blob/main/'));
       source.target = '_blank'; source.rel = 'noopener';
       const footer = el('div', null, 'radar-mover-sources');
-      const info = el('p', '正在读取最近收盘榜…', 'radar-cadence');
+      const info = el('p', '正在读取最近涨跌榜…', 'radar-cadence');
       const distribution = el('div', null, 'radar-day-lists');
       const refreshStatus = el('span', '', 'radar-cadence');
       footer.append(source, refreshStatus);
       panel.append(info, distribution, footer);
       const cacheKey = 'books-home-daily-ranks-v1';
       let current, origin, polling = false, lastCheck = 0;
+      function describe() {
+        if (!current) return;
+        const {collectedAt,tradingDate,historical} = dailyDates(current,calendar,Date.now());
+        const when = el('time', new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',dateStyle:'short',timeStyle:'short'}).format(new Date(collectedAt)));
+        when.dateTime = collectedAt;
+        when.dataset.dailyAsof = '';
+        info.dataset.dailyOrigin = origin;
+        info.dataset.dailyState = historical?'historical':tradingDate?'close':'unverified';
+        const period = (historical?'历史快照 · ':'') + (tradingDate?tradingDate+' 收盘 · ':'');
+        const coverage = ' 北京 · ' + current.priced.toLocaleString('zh-CN') + ' 只有效报价' + (tradingDate?'':' · 行情交易日待核验');
+        info.replaceChildren(period+'采集 ',when,coverage);
+      }
       function show(data, nextOrigin) {
-        if (!data || !Number.isFinite(Date.parse(data.asOf)) || Date.parse(data.asOf) > Date.now() + 300000 || !Number.isInteger(data.priced) || data.priced < 1) return;
+        const collected = Date.parse(data?.collectedAt ?? data?.asOf);
+        if (!Number.isFinite(collected) || collected > Date.now() || !Number.isInteger(data.priced) || data.priced < 1) return;
         if (!['gainers','losers'].every(key => Array.isArray(data[key]) && data[key].length <= 3 &&
           data[key].every(row => row && /^\d{6}$/.test(row.code) && typeof row.name === 'string'))) return;
-        if (current && (Date.parse(current.asOf) > Date.parse(data.asOf) ||
-          (Date.parse(current.asOf) === Date.parse(data.asOf) && origin === 'upstream'))) return;
+        if (current) {
+          const before = dailyDates(current,calendar,Date.now()), next = dailyDates(data,calendar,Date.now());
+          if (Date.parse(before.collectedAt) > collected ||
+              (Date.parse(before.collectedAt) === collected && origin === 'upstream') ||
+              (before.tradingDate && (!next.tradingDate || next.tradingDate < before.tradingDate))) return;
+        }
         current = data;
         origin = nextOrigin;
         if (origin === 'upstream') {
           refreshStatus.textContent = '';
           try { env.localStorage.setItem(cacheKey, JSON.stringify(data)); } catch {}
         }
-        info.dataset.dailyOrigin = origin;
-        const when = el('time', new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'}).format(new Date(data.asOf)));
-        when.dateTime = data.asOf;
-        when.dataset.dailyAsof = '';
-        info.replaceChildren(when, ' 收盘 · ' + data.priced.toLocaleString('zh-CN') + ' 只有效报价');
+        describe();
         distribution.replaceChildren();
         for (const [key,title] of [['gainers','涨幅前三'],['losers','跌幅前三']]) {
           const group = el('section');
@@ -299,6 +345,7 @@
         return response.json();
       }
       async function refresh() {
+        describe();
         if (doc.hidden || polling || Date.now() - lastCheck < 15 * minute) return;
         polling = true;
         lastCheck = Date.now();
@@ -307,6 +354,7 @@
         try {
           const snapshot = await json('https://raw.githubusercontent.com/' + path,controller.signal);
           show(env.BooksDailyMovers.summarize(snapshot), 'upstream');
+          refreshStatus.textContent = '';
         } catch {
           refreshStatus.textContent = '上游本次未能刷新';
         } finally {
@@ -331,7 +379,7 @@
     const daily = el('section',null,'radar-stock-board radar-daily');
     daily.dataset.moverMarket = 'a';
     const dailyBody = el('div',null,'radar-main-body');
-    daily.append(marketHeading('A 股收盘涨跌榜','A 股筛选 →','screening/index.html#public-market-title'),dailyBody);
+    daily.append(marketHeading('A 股涨跌榜','A 股筛选 →','screening/index.html#stock-desk'),dailyBody);
     const us = el('section',null,'radar-stock-board radar-quotes');
     us.dataset.moverMarket = 'us';
     const watch = el('section',null,'radar-equity-watch radar-quotes');
@@ -401,15 +449,9 @@
     function renderStocks() {
       for (const [market, nodes] of Object.entries(stockNodes)) {
         nodes.list.replaceChildren();
-        if (!snapshot) {
-          nodes.status.textContent = stockError ? '公开分钟文件暂时无法读取' : '正在读取分钟记录…';
-          continue;
-        }
-        const info = stockView(snapshot,market,Date.now());
-        nodes.status.textContent = !info.last ? '暂无公开分钟样本' :
-          !info.count ? '最近分钟样本 ' + stamp(info.last) + ' · 已过期' :
-          info.count + ' 只证券有分钟样本 · ' + (info.alerts.length ? info.alerts.length + ' 条异动' : '本批无已发布异动') + ' · ' + localTime(info.last);
-        if (stockError) nodes.status.textContent += ' · 本次刷新失败';
+        const info = minuteState(snapshot,market,Date.now(),calendar,stockError);
+        nodes.status.dataset.state = info.status;
+        nodes.status.textContent = info.text + (snapshot && stockError?' · 本次刷新失败':'');
         for (const row of info.alerts.slice(0,3)) {
           const item = el('li');
           item.append(el('strong',row.name ? row.name + ' ' + row.symbol : row.symbol),el('span',row.level==='confirmed'?'量价异动':'放量观察'),el('b',percent(row.priceChange1m*100)));
@@ -442,5 +484,5 @@
     doc.addEventListener('visibilitychange',resume);
     resume();
   }
-  return {track,cryptoRows,stockView,moverConfig,mount};
+  return {track,cryptoRows,stockView,dailyDates,minuteState,moverConfig,mount};
 });

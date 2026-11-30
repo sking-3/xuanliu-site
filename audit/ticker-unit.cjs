@@ -81,9 +81,9 @@ check('stale, future, mismatched previous close and lunch-break ticks fall back 
   }
   assert.equal(quote(s,data(s,'20261116112900'),new Date('2026-11-16T03:31:00Z')).delayed,null);
 });
-check('short, malformed and duplicate series fail independently',()=>{
+check('malformed and duplicate series fail independently',()=>{
   const s='SSE:000001',stamp=examples[0][1],now=new Date(examples[0][2]);
-  for(const mutate of [bars=>bars.splice(1),bars=>bars.push(bars[1]),bars=>bars[1][2]='',bars=>bars[1][0]='2026-02-31']) {
+  for(const mutate of [bars=>bars.splice(0),bars=>bars.push(bars[1]),bars=>bars[1][2]='',bars=>bars[1][0]='2026-02-31']) {
     const d=data(s,stamp);mutate(d.data.sh000001.day);assert.equal(quote(s,d,now),null);
   }
   assert.equal(quote(s,{code:403},now),null);

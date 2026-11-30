@@ -8,7 +8,7 @@
   "verifiedSource": "Published UI snapshots and HTTPS assets recovered 2026-11-24. A-share feature HTML is independently rebased against the published source.",
   "files": {
     "a-shares.html": {
-      "sha256": "94bbbd822975b17169a1b4fdc137f04214f234618463a6cdbe7ad21884ef2082",
+      "sha256": "e2f87a6b9a07db2d38c4b358a82c5f58484253e0dc33943196754a0996aeca06",
       "bytes": 15118,
       "versions": [],
       "linkMigration": {
@@ -165,10 +165,11 @@
       "versions": []
     },
     "books-shell.js": {
-      "sha256": "9529c41a1518c9aefce24ad97f09fbd27233283d934321539476ed32f0dfc3e8",
-      "bytes": 9664,
+      "sha256": "ca0febd53e4ef8673edd083fe32485b93463bedea5561d0b7eecc029d3536a8d",
+      "bytes": 9789,
       "versions": [
-        "shell-motion-20261124-2"
+        "shell-motion-20261124-2",
+        "ca0febd5"
       ]
     },
     "books-ui.css": {
@@ -207,7 +208,7 @@
       "change": "Preserve current published layout and data; unify shared component styling and add explicit indicator research entry."
     },
     "crypto.html": {
-      "sha256": "c95702b37ca175d44554974fe0a3f9be67467620fac3458caf2b544683892012",
+      "sha256": "6eb83e438e25971b7a35fd4034141e16f04f0b87eda294498939688baa5dfbaf",
       "bytes": 5120,
       "versions": []
     },
@@ -219,10 +220,10 @@
       ]
     },
     "home-polish.css": {
-      "sha256": "d35597e2424d6b7e0d3f2928a387ee9fb4c2b704236786c86f972b1e2675f535",
-      "bytes": 11995,
+      "sha256": "e8bb18744917e7b9ca1356d174f1506cf58850ff5f2fc4a62f28ac6144a91ac5",
+      "bytes": 13190,
       "versions": [
-        "d35597e2"
+        "e8bb1874"
       ]
     },
     "home-watch-quotes.html": {
@@ -245,8 +246,8 @@
       ]
     },
     "index.html": {
-      "sha256": "9438d4c1245f2627a0ba33dc5adc75523f5052f34c25bb2adee6232d77727c64",
-      "bytes": 25189,
+      "sha256": "6cdfba8a05813162438cf1b40ef4141671bcf678ecec71ee1dc89efcafca1196",
+      "bytes": 24945,
       "versions": [],
       "sourceSha256": "49736af6f530bd4b5b46719e756302a8f0d7972d31e2414af8ed6d5415cabd7c",
       "change": "Add shared data-bound chart CSS/script references; existing published UI markup and business logic retained.",
@@ -258,10 +259,10 @@
       }
     },
     "market-overview.js": {
-      "sha256": "88a5bbceb09cd00dac352b54bc8de34a9f361e35ef9662692ea5c8fb85d401c5",
-      "bytes": 26149,
+      "sha256": "57faf78ee2481dadf9de6addd21cccbad6e2b5a76e9792161c684b14782264f1",
+      "bytes": 26875,
       "versions": [
-        "88a5bbce"
+        "57faf78e"
       ]
     },
     "market-sentiment.js": {
@@ -272,17 +273,18 @@
       ]
     },
     "market-strip.css": {
-      "sha256": "99f1abbd470fb6ed974d35e53604c94273126ffc2901a8f789003a5c25757e9a",
-      "bytes": 2182,
+      "sha256": "d6eb12dc725056a5e4eb2faa56f0648ff7ff594e26d863dba01db6430a812aa7",
+      "bytes": 2831,
       "versions": [
-        "tape-hover-20261124-1"
+        "d6eb12dc"
       ]
     },
     "market-strip.html": {
-      "sha256": "15b19392bd627375f6dee81e4443a81179512a5434a111efbddffdd3dc5eea6d",
-      "bytes": 5470,
+      "sha256": "2d4bc58b50be2190fdda8e7f1cdb5ead9319b8db2718cd8b5eb3570003254f94",
+      "bytes": 5559,
       "versions": [
-        "compact-20261123-1"
+        "compact-20261123-1",
+        "home-20261130-1"
       ]
     },
     "research.html": {

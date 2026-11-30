@@ -21,7 +21,8 @@ test('US latest completed session obeys DST, Thanksgiving and early close, unkno
  assert.equal(latestSession(calendar,Date.parse('2026-11-27T17:59Z')).date,day);
  assert.equal(latestSession(calendar,Date.parse('2026-11-27T18:01Z')).date,'2026-11-27');
  assert.equal(latestSession(calendar,Date.parse('2026-07-06T20:01Z')).closeTime,'2026-07-06T20:00:00.000Z');
- assert.throws(()=>latestSession(calendar,Date.parse('2027-01-04T22:00Z')),/calendar/);
+ assert.equal(latestSession(calendar,Date.parse('2027-01-04T22:00Z')).date,'2027-01-04');
+ assert.throws(()=>latestSession(calendar,Date.parse('2028-01-04T22:00Z')),/calendar/);
 });
 test('TickFlow US daily midnight is America/New_York rather than UTC or China time',()=>{
  assert.equal(usDate(1795582800000),day);

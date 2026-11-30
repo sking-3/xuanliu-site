@@ -38,7 +38,34 @@ class El{
 }
 function dom(){const ids={},doc={visibilityState:'visible',activeElement:null,events:{},createElement:t=>new El(doc,t),getElementById:id=>ids[id],addEventListener(k,f){(this.events[k]??=[]).push(f);},removeEventListener(k,f){this.events[k]=(this.events[k]||[]).filter(x=>x!==f);}};const root=ids['home-trader-ranking']=new El(doc,'section');for(const id of ['home-ranking-list','home-ranking-status','home-ranking-note','home-ranking-more']){ids[id]=new El(doc,id==='home-ranking-more'?'a':'div');root.append(ids[id]);}const buttons=UI.PERIODS.map(p=>{const b=new El(doc,'button');b.setAttribute('data-ranking-period',p);root.append(b);return b;});return {doc,ids,buttons};}
 const kind=url=>Object.keys(UI.FILES).find(k=>UI.FILES[k].url===url),response=p=>new Response(JSON.stringify(p),{headers:{'content-type':'application/json; charset=utf-8'}});
-function mounted(custom){const d=dom(),f=fixture(),calls=[];const app=UI.mount(d.doc,{data:Data,now:()=>T,fetch:async(url,options)=>{calls.push({url,options});return custom?custom(url,options,f):response(f[kind(url)]);}});return {...d,f,calls,app};}
+function summary(model,input,now){
+ const addHref=(row,period)=>({...row,roi:row.roi??40.1,href:model.accountHref(row.accountId,period,row.exchange,row.periodOnly)});
+ return {schema:'books.home.ranking.v1',checkedAt:iso(now),periods:Object.fromEntries(UI.PERIODS.map(period=>{
+  const view=model.rank(input,period,now,Infinity);
+  return [period,{...view,rows:view.rows.map(row=>addHref(row,period)),short:(view.short||[]).map(row=>addHref(row,period))}];
+ }))};
+}
+function fixtureGateway(model,inputs,now=T){
+ const raw={},accepted={};
+ return async (_url,options)=>{
+  const failures={};
+  await Promise.all(Object.entries(UI.FILES).map(async ([k,spec])=>{
+   try{
+    const sample=await UI.readJSON(inputs,spec);
+    const parsed=model[spec.validate](sample,now);
+    UI.rejectOlder(k,sample,raw[k]);
+    raw[k]=sample;accepted[k]=parsed;
+   }catch{failures[k]=true;}
+  }));
+  if(!Object.keys(accepted).length)return new Response('{}',{status:503});
+  return response(summary(model,{...accepted,failures},now));
+ };
+}
+function mounted(custom){
+ const d=dom(),f=fixture(),calls=[],gateway=fixtureGateway(Data,(url,options)=>custom?custom(url,options,f):response(f[kind(url)]));
+ const app=UI.mount(d.doc,{fetch(url,options){calls.push({url,options});return gateway(url,options);}});
+ return {...d,f,calls,app};
+}
 let count=0;async function test(name,fn){await fn();count++;console.log('PASS '+name);}
 (async()=>{
 await test('formats signed USD without inventing missing percentages',()=>{assert.equal(UI.amount(12000000),'+1,200.00万');assert.equal(UI.amount(100000000),'+1.00亿');assert.equal(UI.amount(-30),'−30.00');assert.equal(UI.percent(null),'—');assert.equal(UI.percent(0),'0.00%');assert.match(UI.time('2026-11-10T10:00:00Z'),/18:00/);});
@@ -65,8 +92,30 @@ await test('untrusted names stay text, zero return is retained and stale snapsho
  assert.match(d.ids['home-ranking-status'].textContent,/历史快照/);
 });
 await test('empty period is not labelled as a zero-place ranking',()=>{const d=dom(),f=fixture(),view=Data.rank({feed:f.feed,failures:{}},'90D');UI.render(d.doc,view,'90D',Data);assert.match(d.ids['home-ranking-status'].textContent,/当前周期暂无符合条件排名/);assert.doesNotMatch(d.ids['home-ranking-status'].textContent,/前0名/);});
-await test('mount makes only the bounded same-origin snapshot requests',async()=>{const m=mounted();try{assert.equal(m.ids['home-ranking-list'].getAttribute('aria-busy'),'true');await m.app.refresh();assert.deepEqual(m.calls.map(c=>c.url).sort(),Object.values(UI.FILES).map(f=>f.url).sort());for(const c of m.calls){assert.equal(c.options.credentials,'omit');assert.equal(c.options.redirect,'error');assert.equal(c.options.cache,'no-cache');}assert.match(m.ids['home-ranking-list'].textContent,/Trader A/);assert.equal(m.ids['home-trader-ranking'].getAttribute('aria-busy'),'false');assert.equal(m.ids['home-ranking-list'].getAttribute('aria-busy'),'false');}finally{m.app.destroy();}});
-await test('overlapping refreshes share work and period switching never refetches',async()=>{const releases=[],m=mounted(async(url,options,f)=>{await new Promise(resolve=>releases.push(resolve));return response(f[kind(url)]);});try{const a=m.app.refresh(),b=m.app.refresh();assert.equal(a,b);assert.equal(m.calls.length,Object.keys(UI.FILES).length);releases.forEach(r=>r());await a;m.buttons[1].click();assert.equal(m.app.getPeriod(),'90D');assert.equal(m.calls.length,Object.keys(UI.FILES).length);assert.equal(m.buttons[1].getAttribute('aria-pressed'),'true');assert.equal(m.buttons[0].getAttribute('aria-pressed'),'false');assert.equal(m.doc.activeElement,m.buttons[1]);}finally{m.app.destroy();}});
+await test('mount makes only the bounded same-origin snapshot requests',async()=>{const m=mounted();try{assert.equal(m.ids['home-ranking-list'].getAttribute('aria-busy'),'true');await m.app.refresh();assert.deepEqual(m.calls.map(c=>c.url),[UI.SUMMARY.url]);for(const c of m.calls){assert.equal(c.options.credentials,'omit');assert.equal(c.options.redirect,'error');assert.equal(c.options.cache,'no-cache');}assert.match(m.ids['home-ranking-list'].textContent,/Trader A/);assert.equal(m.ids['home-trader-ranking'].getAttribute('aria-busy'),'false');assert.equal(m.ids['home-ranking-list'].getAttribute('aria-busy'),'false');}finally{m.app.destroy();}});
+await test('overlapping refreshes share work and period switching never refetches',async()=>{const releases=[],m=mounted(async(url,options,f)=>{await new Promise(resolve=>releases.push(resolve));return response(f[kind(url)]);});try{const a=m.app.refresh(),b=m.app.refresh();assert.equal(a,b);assert.equal(m.calls.length,1);releases.forEach(r=>r());await a;m.buttons[1].click();assert.equal(m.app.getPeriod(),'90D');assert.equal(m.calls.length,1);assert.equal(m.buttons[1].getAttribute('aria-pressed'),'true');assert.equal(m.buttons[0].getAttribute('aria-pressed'),'false');assert.equal(m.doc.activeElement,m.buttons[1]);}finally{m.app.destroy();}});
+await test('bookmarked period loads directly and updates only its own query parameter',async()=>{
+ const d=dom(),replacements=[],start='https://books.invalid/?test=1&rankingPeriod=365D#rank';
+ const browser={location:new URL(start),history:{state:{keep:true},replaceState(state,_title,url){replacements.push({state,url});browser.location=url;}}};
+ d.doc.defaultView=browser;
+ const app=UI.mount(d.doc,{fetch:async()=>response(summary(Data,{...fixture(),failures:{}},T))});
+ try{
+  await app.refresh();assert.equal(app.getPeriod(),'365D');
+  d.buttons[1].click();
+  assert.equal(String(replacements[0].url),start.replace('365D','90D'));
+  assert.deepEqual(replacements[0].state,{keep:true});
+  assert.match(d.ids['home-ranking-more'].href,/period=90D/);
+ }finally{app.destroy();}
+});
+await test('static distribution fetches only the staged summary when its API route is absent',async()=>{
+ const d=dom(),calls=[];
+ const app=UI.mount(d.doc,{fetch:async url=>{calls.push(url);return url===UI.SUMMARY.url?new Response('{}',{status:404}):response(summary(Data,{...fixture(),failures:{}},T));}});
+ try{
+  await app.refresh();assert.deepEqual(calls,[UI.SUMMARY.url,UI.STATIC_SUMMARY.url]);
+  assert.equal(app.getView().rows[0].stale,true);
+  assert.match(d.ids['home-ranking-status'].textContent,/历史快照/);
+ }finally{app.destroy();}
+});
 await test('optional history failures do not block the monthly feed or fabricate values',async()=>{const m=mounted(async(url,options,f)=>{if(kind(url)!=='feed')throw Error('offline');return response(f.feed);});try{await m.app.refresh();assert.match(m.ids['home-ranking-list'].textContent,/Trader A/);assert.equal(m.app.getView().rows[0].winRate,null);m.buttons[1].click();assert.equal(m.app.getView().rows.length,0);assert.match(m.ids['home-ranking-list'].textContent,/缺少可核验的收益率/);}finally{m.app.destroy();}});
 await test('a failed refresh retains last good per-file values with failure metadata',async()=>{let failed=false;const m=mounted(async(url,options,f)=>{if(failed)throw Error('offline');return response(f[kind(url)]);});try{await m.app.refresh();failed=true;await m.app.refresh();assert.equal(m.app.getView().rows[0].pnl,12000000);assert.equal(m.app.getView().rows[0].winRate,75);assert.match(m.ids['home-ranking-list'].textContent,/收益截至.*历史快照/);assert.equal(m.app.getView().stale,true);}finally{m.app.destroy();}});
 await test('first-read failure shows no rankings and no invented zero values',async()=>{const m=mounted(async()=>{throw Error('offline');});try{await m.app.refresh();assert.equal(m.app.getView(),null);assert.match(m.ids['home-ranking-list'].textContent,/暂未取得可用榜单/);assert.doesNotMatch(m.ids['home-ranking-list'].textContent,/Trader|0.00%/);}finally{m.app.destroy();}});
@@ -120,10 +169,10 @@ await test('octet-stream snapshots pass through validation and invalid updates r
 await test('a Bitget-only successful source can render independently of every other snapshot',async()=>{
  const d=dom(),marker={generatedAt:iso(T),accounts:[]};
  const bitgetData={...Data,validateBitgetPeriods(p){assert.deepEqual(p,marker);return p;},rank(input,period){assert.deepEqual(input.bitgetPeriods,marker);assert.equal(input.feed,undefined);return Data.rank({...fixture(),failures:{}},period);}};
- const app=UI.mount(d.doc,{data:bitgetData,now:()=>T,fetch:async url=>{
+ const app=UI.mount(d.doc,{fetch:fixtureGateway(bitgetData,async url=>{
   if(url===UI.FILES.bitgetPeriods.url)return new Response(JSON.stringify(marker),{headers:{'content-type':'application/octet-stream'}});
   throw Error('source unavailable');
- }});
+ })});
  try{await app.refresh();assert.equal(app.getView().eligibleCount,1);assert.match(d.ids['home-ranking-list'].textContent,/Trader A/);}
  finally{app.destroy();}
 });
@@ -133,10 +182,10 @@ await test('published Binance reference alone enables the three periods with the
  const body=fs.readFileSync(path.join(__dirname,'../trader/aoying-history.js'),'utf8');
  const scriptResponse=()=>new Response(body,{headers:{'content-type':'application/javascript; charset=utf-8'}});
  const raw=await UI.readJSON(scriptResponse,UI.FILES.reference),now=Date.parse(raw.latestPublicFetchAt||raw.fetchedAt)+1_000;
- const d=dom(),app=UI.mount(d.doc,{data:real,now:()=>now,fetch:async url=>{
+ const d=dom(),app=UI.mount(d.doc,{fetch:fixtureGateway(real,async url=>{
   if(url===UI.FILES.reference.url)return scriptResponse();
   throw Error('other source unavailable');
- }});
+ },now)});
  try{
   await app.refresh();
   for(const [index,period] of UI.PERIODS.entries()){

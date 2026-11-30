@@ -100,6 +100,12 @@ async function shell(page,route) {
   await title.waitFor();
   const heading=(await title.innerText()).trim();
   assert.ok(heading);
+  if(route==='index.html'){
+    assert.equal(await page.locator('body > :first-child').getAttribute('href'),'#content','keyboard skip link precedes the quotation iframe');
+    await page.locator('.skip-link').focus();
+    await page.keyboard.press('Enter');
+    assert.equal(await page.locator('main#content:focus').count(),1,'skip link focuses the main content');
+  }
   const nav=page.locator('.books-nav');
   if(await nav.count()){
     await page.locator('.books-menu-toggle').waitFor({state:'attached'});
@@ -139,7 +145,15 @@ async function shell(page,route) {
 
 async function offlineContext(browser) {
   const context=await browser.newContext({...profile,locale:'zh-CN',timezoneId:'Asia/Shanghai',serviceWorkers:'block',reducedMotion:'reduce'});
-  await context.route('**/*',route=>new URL(route.request().url()).origin===base.origin?route.continue():route.abort('internetdisconnected'));
+  await context.route('**/*',async route=>{
+    const url=new URL(route.request().url());
+    if(url.origin!==base.origin)return route.abort('internetdisconnected');
+    if(url.pathname==='/api/home/ranking'){
+      const {createHomeRanking}=await import('../server/home-ranking.mjs');
+      return route.fulfill({json:await createHomeRanking({siteDir:root})()});
+    }
+    return route.continue();
+  });
   await context.routeWebSocket(/wss?:\/\//,socket=>socket.close());
   return context;
 }
@@ -161,14 +175,22 @@ async function dailyFallback(page) {
   const raw=fileJSON('research-data/a-daily-movers.json');
   await open(page,'index.html');
   const daily=page.locator('[data-mover-market="a"] .radar-main-body');
-  await daily.locator('[data-daily-origin="bundled"]').waitFor();
-  assert.equal(Date.parse(await daily.locator('[data-daily-asof]').getAttribute('datetime')),Date.parse(raw.asOf));
+  const caption=daily.locator('[data-daily-origin="bundled"]');
+  await caption.waitFor();
+  const collectedAt=raw.collectedAt??raw.asOf;
+  assert.equal(Date.parse(await daily.locator('[data-daily-asof]').getAttribute('datetime')),Date.parse(collectedAt));
+  const text=await caption.innerText();
+  assert.match(text,/采集.*北京/);
+  if(!raw.tradingDate){
+    assert.match(text,/行情交易日待核验/);
+    assert.doesNotMatch(text,/\d{4}-\d\d-\d\d 收盘/);
+  }
   for(const side of ['gainers','losers']){
     const rows=daily.locator('[data-daily-side="'+side+'"] li[data-code]');
     assert.deepEqual(await rows.evaluateAll(nodes=>nodes.map(n=>n.dataset.code)),raw[side].map(s=>s.code));
     for(const [index,stock] of raw[side].entries()) assert.ok((await rows.nth(index).innerText()).includes(stock.name));
   }
-  return {scope:'public closing archive, upstream disconnected',asOf:raw.asOf,priced:raw.priced,gainers:raw.gainers,losers:raw.losers,
+  return {scope:'public archive, upstream disconnected',collectedAt,tradingDate:raw.tradingDate??null,priced:raw.priced,gainers:raw.gainers,losers:raw.losers,
     cardGeometry:await marketCardGeometry(page,'offline')};
 }
 
@@ -567,11 +589,11 @@ async function main() {
       ['annual trader performance and detail',annualReturn],['public execution archive and filter',publicExecutions],
       ['research pages and source filter',researchFiles],['five-agent rules without AI',fiveAgents],['public watchlist add restore remove',publicWatchlist],['Bitget unavailable and retry',cryptoFailure]
     ])await check(offline,name,fn);
-    await check(offline,'visible moving index quotes when external widgets are offline',async page=>{
+    await check(offline,'index quotes are reachable when external widgets are offline',async page=>{
       await page.emulateMedia({reducedMotion:'no-preference'});
       await open(page,'index.html');
-      const result=await layout.tape(page,page.frameLocator('#index-ticker iframe'),{motion:true});
-      await page.locator('#index-ticker').screenshot({path:path.join(out,'offline-moving-tape.png')});
+      const result=await layout.tape(page,page.frameLocator('#index-ticker iframe'),{motion:!mobile});
+      await page.locator('#index-ticker').screenshot({path:path.join(out,'offline-index-tape.png')});
       return result;
     });
     await check(offline,'trader ranking tracks the expanded market radar',async page=>{

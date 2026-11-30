@@ -42,10 +42,28 @@ body { margin: 0; }
   .tape-item:hover { background: #eef1f8; }
   .tape-item:hover .tape-name { text-decoration: underline; text-underline-offset: .17em; }
 }
-.tape:not([data-loop]) .tape-window, .tape-window:has(a:focus-visible) { overflow-x: auto; }
+.tape-toggle:not([hidden]) {
+  flex: none;
+  padding: 0 9px;
+  border: 0;
+  border-inline-start: 1px solid #d7dde6;
+  background: #f9f9fc;
+  color: #37465b;
+  cursor: pointer;
+  font: inherit;
+  font-size: 11px;
+}
+.tape-toggle:hover, .tape-toggle[aria-pressed=true] { background: #e9eff8; }
+.tape-toggle:focus-visible { outline: 2px solid #1455b4; outline-offset: -2px; }
+.tape:not([data-loop]) .tape-window,
+.tape[data-paused] .tape-window,
+.tape-window:has(a:focus-visible) { overflow-x: auto; }
+.tape[data-paused] .tape-track,
 .tape-window:has(a:focus-visible) .tape-track { animation: none; }
-@media (prefers-reduced-motion: reduce) {
+.tape[data-paused] [data-tape-group][aria-hidden=true],
+.tape-window:has(a:focus-visible) [data-tape-group][aria-hidden=true] { display: none; }
+@media (max-width: 760px), (pointer: coarse), (prefers-reduced-motion: reduce) {
   [data-loop] .tape-track { animation: none; }
-  [data-tape-group][aria-hidden=true] { display: none; }
+  [data-tape-group][aria-hidden=true], .tape-toggle:not([hidden]) { display: none; }
   .tape-window { overflow-x: auto; }
 }

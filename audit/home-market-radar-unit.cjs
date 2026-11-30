@@ -1,7 +1,8 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {track,cryptoRows,stockView} = require('../home-market-radar.js');
+const {track,cryptoRows,stockView,dailyDates,minuteState} = require('../home-market-radar.js');
+const calendar = require('../market-calendar.js');
 const now = Date.parse('2026-11-16T05:30:00Z');
 const q = (ts, price) => ({id:'TEST-USDT', ts, price, change:4});
 const row = (ts,symbol,extra={}) => ({market:'a', symbol, sourceTime:new Date(ts).toISOString(), ...extra});
@@ -34,6 +35,30 @@ test('future and historical alerts do not count as active signals', () => {
   const data = {observations:[],alerts:[row(now,'000001',{level:'watch'}),row(now+60000,'000002',{level:'confirmed'}),row(now-180000,'000003',{level:'confirmed'})]};
   const a = stockView(data,'a',now);
   assert.deepEqual(a.alerts.map(item=>item.symbol),['000001']);assert.equal(a.last,now);
+});
+test('daily ranks distinguish validated trading dates from collection times and old archives', () => {
+  const now = Date.parse('2026-11-29T08:00:00Z');
+  const old = {asOf:'2026-11-13T08:15:00.000Z'};
+  assert.deepEqual(dailyDates(old,calendar,now),{collectedAt:old.asOf,tradingDate:null,historical:true});
+  const weekend = {collectedAt:'2026-11-29T07:00:00Z'};
+  assert.deepEqual(dailyDates(weekend,calendar,now),{collectedAt:weekend.collectedAt,tradingDate:null,historical:false});
+  assert.equal(dailyDates({...weekend,tradingDate:'2026-11-29'},calendar,now).tradingDate,null);
+  assert.equal(dailyDates({...weekend,tradingDate:'2026-11-27'},calendar,now).tradingDate,'2026-11-27');
+  assert.equal(dailyDates({...weekend,tradingDate:'2026-11-26'},calendar,now).historical,true);
+  assert.equal(dailyDates({collectedAt:'2026-11-27T06:59:59Z',tradingDate:'2026-11-27'},calendar,now).tradingDate,null);
+});
+test('minute panel separates missing sources, read failure, true zero, stale rows and closed sessions', () => {
+  const data = (status, observations = [], alerts = []) => ({markets:{a:{status}},observations,alerts});
+  const state = (snapshot,t=now,error=false) => minuteState(snapshot,'a',t,calendar,error).status;
+  assert.equal(state(null,now,true),'source_failure');
+  assert.equal(state(data('not_configured')),'not_configured');
+  assert.equal(state(data('unavailable')),'source_failure');
+  assert.equal(state(data('ready')),'no_samples');
+  assert.equal(state(data('ready',[row(now-60000,'000001')])),'no_alerts');
+  assert.equal(state(data('ready',[row(now-180000,'000001')])),'stale');
+  assert.equal(state(data('ready',[],[row(now-60000,'000001')])),'alerts');
+  assert.equal(state(data('ready'),Date.parse('2026-11-16T04:00:00Z')),'closed');
+  assert.equal(state(data('ready'),Date.parse('2026-11-29T08:00:00Z')),'closed');
 });
 test('A-share quote widget has four Shanghai and four Shenzhen stocks', () => {
   const {moverConfig} = require('../home-market-radar.js');

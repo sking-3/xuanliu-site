@@ -15,11 +15,21 @@ function stage(target,expected){
     fs.rmSync(path.join(target,p),{force:true});
   }
   for(const file of fs.readdirSync(path.join(target,'trader')))if(/^paper-.*\.js$/.test(file)||file==='paper-copy.css')fs.rmSync(path.join(target,'trader',file));
+  const rankingModule=path.join(target,'server/home-ranking.mjs');
+  if(fs.existsSync(rankingModule)){
+    const ranking=execFileSync(process.execPath,['--input-type=module','-e',
+      `import {pathToFileURL} from 'node:url';
+       const {createHomeRanking}=await import(pathToFileURL(process.argv[1]));
+       const summary=await createHomeRanking({siteDir:process.argv[2]})();
+       if(!summary)throw Error('Missing public ranking snapshot');
+       process.stdout.write(JSON.stringify(summary));`,rankingModule,target]);
+    fs.writeFileSync(path.join(target,'trader/home-ranking-summary.json'),ranking);
+  }
   const assets={};
   function walk(dir){for(const entry of fs.readdirSync(dir,{withFileTypes:true})){
     const file=path.join(dir,entry.name),rel=path.relative(target,file).split(path.sep).join('/');
     if(entry.isDirectory())walk(file);
-    else if(/\.(html|js|mjs|css)$/.test(rel)||rel==='research-data/a-active-stocks.json')assets[rel]=crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+    else if(/\.(html|js|mjs|css)$/.test(rel)||['research-data/a-active-stocks.json','trader/home-ranking-summary.json'].includes(rel))assets[rel]=crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
   }}
   walk(target);
   for(const file of ['index.html','research.html','quant-research/index.html','screening/index.html','market-calendar.js'])if(!assets[file])throw Error('Missing public asset '+file);

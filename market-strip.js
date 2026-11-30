@@ -43,6 +43,10 @@
   }
 
   const seconds = time => Number(time.slice(0,2))*3600 + Number(time.slice(2,4))*60 + Number(time.slice(4,6));
+  function precedingClose(zone,date,previousDate,previousClose) {
+    return positive(previousClose) && validDay(previousDate) && previousDate===calendar?.previousTradingDate?.(zone,date)
+      ? {previousDate,previousClose:Number(previousClose)} : {previousDate:null,previousClose:null};
+  }
   function quote(symbol, payload, now = new Date()) {
     const feed = feeds[symbol];
     if (!feed || ![0,'0'].includes(payload?.code)) return null;
@@ -72,11 +76,12 @@
       closes.push({date:row[0],close:Number(row[2])});
     }
     closes.sort((a,b) => a.date.localeCompare(b.date));
-    if (closes.length < 2 || closes.some((bar,i)=>i>0 && bar.date===closes[i-1].date)) return null;
-    if (closes.at(-1).date === today && (!positive(qt[3]) || !positive(qt[4])
-        || Math.abs(closes.at(-1).close-Number(qt[3]))>0.015 || Math.abs(closes.at(-2).close-Number(qt[4]))>0.015)) closes.pop();
-    if (closes.length < 2) return null;
-    const closing = {...closes.at(-1),previousClose:closes.at(-2).close,previousDate:closes.at(-2).date};
+    if (closes.some((bar,i)=>i>0 && bar.date===closes[i-1].date)) return null;
+    if (closes.at(-1)?.date === today && (!positive(qt[3]) || Math.abs(closes.at(-1).close-Number(qt[3]))>0.015)) closes.pop();
+    const latest = closes.at(-1), previous = closes.at(-2);
+    if (!latest) return null;
+    const consistent = latest.date !== today || (positive(qt[4]) && Math.abs(previous?.close-Number(qt[4]))<=0.015);
+    const closing = {...latest,...precedingClose(zone,latest.date,previous?.date,consistent?previous?.close:null)};
     let delayed = null;
     const age = seconds(clock.time) - seconds(quoteTime);
     const expectedClose = calendar?.latestClosed(zone,now);
@@ -104,6 +109,14 @@
   const tape = document.querySelector('.tape');
   const track = tape.querySelector('.tape-track');
   const group = track.querySelector('[data-tape-group]');
+  const pause = tape.querySelector('.tape-toggle');
+  if (pause) {
+    pause.hidden = false;
+    pause.addEventListener('click', () => {
+      const paused = tape.toggleAttribute('data-paused',pause.getAttribute('aria-pressed')!=='true');
+      pause.setAttribute('aria-pressed',String(paused));
+    });
+  }
   const copy = group.cloneNode(true);
   copy.setAttribute('aria-hidden','true');
   for (const a of copy.querySelectorAll('a')) a.tabIndex = -1;
@@ -125,17 +138,18 @@
   for (const a of group.querySelectorAll('[data-symbol]')) {
     const symbol = a.dataset.symbol;
     links.set(symbol,[a,copy.querySelector('[data-symbol="'+symbol+'"]')]);
-    closing[symbol] = {date:a.querySelector('time').dateTime,close:Number(a.dataset.close),
-      previousClose:Number(a.dataset.previousClose),previousDate:a.dataset.previousDate,url:a.dataset.sourceUrl};
+    const date = a.querySelector('time').dateTime;
+    closing[symbol] = {date,close:Number(a.dataset.close),url:a.dataset.sourceUrl,
+      ...precedingClose(feeds[symbol][2],date,a.dataset.previousDate,a.dataset.previousClose)};
   }
   function acceptClose(symbol,data) {
-    if (!data || !validDay(data.date) || !validDay(data.previousDate) || data.previousDate>=data.date
-        || data.date>marketTime(feeds[symbol][2],new Date()).date || data.date<closing[symbol].date
-        || !positive(data.close) || !positive(data.previousClose)) return false;
-    if (!hosts.some(host=>endpoint(host,feeds[symbol])===data.url)) return false;
-    const session=calendar?.session(feeds[symbol][2],data.date);
+    const feed = feeds[symbol], zone = feed[2];
+    if (!data || !validDay(data.date) || data.date>marketTime(zone,new Date()).date || data.date<closing[symbol].date
+        || !positive(data.close)) return false;
+    if (!hosts.some(host=>endpoint(host,feed)===data.url)) return false;
+    const session=calendar?.session(zone,data.date);
     if(session?.verified && !session.open)return false;
-    closing[symbol]=data;
+    closing[symbol]={...data,close:Number(data.close),...precedingClose(zone,data.date,data.previousDate,data.previousClose)};
     return true;
   }
   try {
@@ -152,7 +166,7 @@
     const base = closing[symbol];
     const live = fresh(symbol,delayed[symbol],base) ? delayed[symbol] : null;
     const data = live || base, value = live ? live.price : base.close;
-    const pct = change(value, data.previousClose);
+    const pct = positive(data.previousClose) ? change(value, data.previousClose) : null;
     const latest=calendar?.latestClosed(feeds[symbol][2]);
     const state=live?'delayed':!latest?'calendar-unverified':base.date<latest.date?'stale-close':'close';
     const label=live?'延时报价':!latest?'收盘 · 日历待核验':state==='stale-close'?'历史收盘':'收盘';
@@ -164,8 +178,8 @@
     for (const item of links.get(symbol)) {
       item.querySelector('.tape-price').textContent = number.format(value);
       const delta = item.querySelector('.tape-change');
-      delta.textContent = (pct>0?'+':'') + number.format(pct) + '%';
-      delta.dataset.direction = pct>0?'up':pct<0?'down':'flat';
+      delta.textContent = pct===null?'—':(pct>0?'+':'') + number.format(pct) + '%';
+      delta.dataset.direction = pct===null?'unavailable':pct>0?'up':pct<0?'down':'flat';
       const time = item.querySelector('time');
       time.dateTime = live ? live.instant : base.date;
       time.textContent = asOf;
@@ -174,10 +188,10 @@
       item.dataset.quoteFreshness = state;
       item.dataset.price = String(value);
       item.dataset.close = String(base.close);
-      item.dataset.previousClose = String(data.previousClose);
-      item.dataset.previousDate = data.previousDate;
+      item.dataset.previousClose = data.previousClose===null?'':String(data.previousClose);
+      item.dataset.previousDate = data.previousDate??'';
       item.dataset.sourceUrl = base.url;
-      item.title = '腾讯行情 · 市场当地 '+asOf+' '+label+' · 前收 '+number.format(data.previousClose)+(state==='stale-close'?' · 最近已收盘交易日 '+latest.date:'');
+      item.title = '腾讯行情 · 市场当地 '+asOf+' '+label+(pct===null?' · 前收待核验':' · 前收 '+number.format(data.previousClose))+(state==='stale-close'?' · 最近已收盘交易日 '+latest.date:'');
     }
   }
 
