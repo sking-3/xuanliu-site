@@ -54,6 +54,9 @@ test('lists real eligible dates, reads cold evidence, and projects names and pri
   const requested=await f.read('2026-11-27');
   assert.equal(requested.status,'ready');
   assert.deepEqual(requested.availableDays,['2026-11-30','2026-11-27']);
+  assert.deepEqual(requested.dateInfo,{'2026-11-30':'candidate','2026-11-27':'estimate','2026-12-01':'waiting'});
+  assert.equal(requested.expectedDay,'2026-12-01');
+  assert.equal(requested.expectedClosed,true);
   assert.equal(requested.exact,null);
   assert.equal(requested.proxy.proxyCount,2);
   assert.equal(requested.proxy.fetchedAt,cold.evidence.ladder.fetchedAt);
@@ -100,7 +103,7 @@ test('distinguishes a covered zero-stock day from an absent archive and validate
   assert.equal((await get('','POST')).status,405);
 });
 
-test('admits an independently verified exact archive, with no proxy and without exposing observation ids or prices',async t=>{
+test('admits exact archives, exposing only validated optional close fields and no observation ids',async t=>{
   const f=await fixture(t),{batch}=records('2026-11-30');
   await f.save({batch});
   const exact={schema:'books.a-share.exact-limit-recap.v1',day:batch.day,asOf:batch.asOf,generation:batch.generation,
@@ -109,15 +112,23 @@ test('admits an independently verified exact archive, with no proxy and without 
     coverage:{total:4,requested:4,comparable:2,missing:1,stale:0,untraded:0,noLimit:1,invalid:0,rawAmount:37.5},
     prior:{status:'unavailable',sealed:null,comparable:null,continued:null,touchedUnsealed:null},
     stocks:[{code:'603001.SH',name:'收盘封住',result:'sealed',sourceAt:'2026-11-30T07:00:02.000Z',onePrice:true,boards:null,observedBoards:1,close:12.34},
-      {code:'000001.SZ',name:'触及未封',result:'touched_unsealed',sourceAt:'2026-11-30T07:00:05.000Z',onePrice:false,boards:null,observedBoards:null}],
+      {code:'000001.SZ',name:'触及未封',result:'touched_unsealed',sourceAt:'2026-11-30T07:00:05.000Z',onePrice:false,boards:null,observedBoards:null,
+        closePrice:10.95,limitPrice:11,amountWan:1213}],
     observedCodes:['603001.SH','000001.SZ']};
   await f.saveExact(exact);
   const response=await f.read();
   assert.equal(response.status,'ready');assert.equal(response.proxy,null);
   assert.deepEqual(response.availableDays,['2026-11-30']);
   assert.equal(response.exact.stocks[0].sourceAt,'2026-11-30T07:00:02.000Z');
+  assert.equal(response.exact.stocks[0].closePrice,undefined);
+  assert.deepEqual([response.exact.stocks[1].closePrice,response.exact.stocks[1].limitPrice,response.exact.stocks[1].amountWan],[10.95,11,1213]);
+  assert.equal(response.dateInfo['2026-11-30'],'partial');
+  assert.deepEqual(response.recent,[{day:'2026-11-30',status:'partial',sealed:1,touchedUnsealed:1,
+    highestKnownBoards:null,highestObservedBoards:1,boardCountIncomplete:true}]);
   assert.deepEqual(response.exact.progression,{status:'missing_previous',previousDay:'2026-11-27',previousStatus:null,groups:[]});
   assert.doesNotMatch(JSON.stringify(response),/observedCodes|rawAmount|12\.34/);
+  await f.saveExact({...exact,stocks:[{...exact.stocks[0],closePrice:10.99,limitPrice:11,amountWan:123},exact.stocks[1]]});
+  assert.equal((await f.read()).exact.stocks[0].amountWan,undefined);
   for(const broken of [{...exact,generation:'2026-11-30-99'},{...exact,basisSourceId:'other'},{...exact,status:'ready'},
     {...exact,observedCodes:['603001.SH','603001.SH']},{...exact,coverage:{...exact.coverage,requested:1}},
     {...exact,stocks:exact.stocks.map(row=>({...row,sourceAt:'2026-11-30T06:59:59.000Z'}))}]){
@@ -151,6 +162,8 @@ test('groups prior sealed stocks by verified board count and uses present-day qu
   await f.saveExact(today);
   const result=await f.read();
   const {progression}=result.exact;
+  assert.deepEqual(result.recent.map(row=>[row.day,row.highestKnownBoards,row.highestObservedBoards]),[[monday.day,3,4],[friday.day,2,3]]);
+  assert.deepEqual((await f.read(friday.day)).recent.map(row=>row.day),[friday.day]);
   assert.deepEqual([progression.status,progression.previousDay,progression.previousStatus],['ready',friday.day,'partial']);
   assert.deepEqual(progression.groups[0],{boards:1,total:4,comparable:3,advanced:1,touchedUnsealed:1,notTouched:1,unavailable:1,
     stocks:['advanced','touched_unsealed','not_touched','unavailable'].map((outcome,index)=>({code:codes[index],name:`样本 ${index+1}`,result:outcome}))});

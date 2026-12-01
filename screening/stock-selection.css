@@ -271,6 +271,7 @@ body.books-shell .stock-desk .stock-desk-candidate-table button[data-desk-code] 
   border-block:1px solid var(--content-divider);
   background:var(--content-paper);
   scroll-margin-top:6rem;
+  font-variant-numeric:tabular-nums;
 }
 .stock-desk-limit-review > summary {
   width:max-content;
@@ -304,6 +305,43 @@ body.books-shell .stock-desk .stock-desk-candidate-table button[data-desk-code] 
   margin:0;
   font-weight:600;
 }
+.stock-desk-limit-overview {
+  display:grid;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  gap:8px;
+  margin:12px 0;
+}
+.stock-desk-limit-review .stock-desk-limit-overview button {
+  display:grid;
+  align-content:center;
+  gap:2px;
+  min-width:0;
+  min-height:60px;
+  padding:7px 10px;
+  border:1px solid var(--content-divider);
+  border-radius:4px;
+  background:var(--content-paper);
+  color:var(--content-ink);
+  text-align:left;
+}
+.stock-desk-limit-overview span { color:var(--content-muted); font-size:12px; }
+.stock-desk-limit-overview strong { font-size:19px; font-variant-numeric:tabular-nums; }
+.stock-desk-limit-review :is(.stock-desk-limit-overview,.stock-desk-limit-ladder-counts) button[aria-pressed="true"] {
+  border-color:var(--content-accent);
+  color:var(--content-accent);
+  background:color-mix(in srgb,var(--content-accent) 8%,var(--content-paper));
+}
+.stock-desk-limit-filterbar { margin-top:12px; }
+.stock-desk-limit-filterbar label:has(input) { flex:1 1 10rem; max-width:22rem; }
+.stock-desk-limit-filterbar :is(input,select) { width:100%; }
+.stock-desk-limit-recent {
+  display:grid;
+  gap:4px;
+  margin:8px 0 0;
+  padding:0;
+  list-style:none;
+  font-size:13px;
+}
 .stock-desk-limit-table {
   width:100%;
   margin-top:10px;
@@ -320,7 +358,7 @@ body.books-shell .stock-desk .stock-desk-candidate-table button[data-desk-code] 
   color:var(--content-muted);
   font-weight:550;
 }
-.stock-desk-limit-table :is(th,td):last-child { width:22%; }
+.stock-desk-limit-table :is(th,td):last-child { text-align:right; white-space:nowrap; }
 .stock-desk-limit-table a { color:var(--content-accent); }
 .stock-desk-limit-table small { color:var(--content-muted); }
 .stock-desk-limit-pages { margin-top:9px; }
@@ -359,6 +397,13 @@ body.books-shell .stock-desk .stock-desk-candidate-table button[data-desk-code] 
   font-weight:650;
   font-variant-numeric:tabular-nums;
 }
+.stock-desk-limit-review .stock-desk-limit-ladder-counts button {
+  min-height:34px;
+  padding:3px 7px;
+  border:1px solid var(--content-divider);
+  background:var(--content-paper);
+  color:var(--content-accent);
+}
 .stock-desk-limit-progression-table { overflow-x:auto; }
 .stock-desk-limit-progression-table table { width:100%; min-width:42rem; }
 .stock-desk-limit-progression-table :is(th,td):last-child { width:auto; }
@@ -369,7 +414,28 @@ body.books-shell .stock-desk .stock-desk-candidate-table button[data-desk-code] 
   font-size:12px;
 }
 @media (max-width:520px) {
-  .stock-desk-limit-ladder-counts { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  :is(.stock-desk-limit-overview,.stock-desk-limit-ladder-counts) { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .stock-desk-limit-filterbar label { flex:1 1 8rem; min-width:0; }
+  .stock-desk-limit-filterbar label:has(input) { flex-basis:100%; max-width:none; order:-1; }
+  .stock-desk-limit-review .stock-desk-limit-ladder-counts button { min-height:44px; }
+  .stock-desk-limit-progression-table table { display:block; min-width:0; }
+  .stock-desk-limit-progression-table thead { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden; }
+  .stock-desk-limit-progression-table tbody { display:block; }
+  .stock-desk-limit-progression-table tr {
+    display:grid;
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    gap:2px 8px;
+    padding:8px 0;
+    border-bottom:1px solid var(--content-divider);
+  }
+  .stock-desk-limit-progression-table td { border:0; text-align:left; }
+  .stock-desk-limit-progression-table td:first-child { grid-column:1/-1; }
+  .stock-desk-limit-progression-table td[data-label]::before {
+    content:attr(data-label);
+    display:block;
+    color:var(--content-muted);
+    font-size:12px;
+  }
 }
 
 .stock-desk-limit-card {
@@ -409,7 +475,7 @@ body.books-shell .stock-desk .stock-desk-candidate-table button[data-desk-code] 
 }
 .stock-desk-limit-card-metrics dt { color:var(--content-muted); font-size:12px; }
 .stock-desk-limit-card-metrics dd { margin:3px 0 0; font-size:16px; font-weight:650; }
-#stock-desk-limit-card-chart { display:block; width:100%; height:112px; }
+#stock-desk-limit-card-chart { display:block; width:100%; height:132px; }
 .stock-desk-limit-card-actions {
   display:flex;
   flex-wrap:wrap;
@@ -418,7 +484,7 @@ body.books-shell .stock-desk .stock-desk-candidate-table button[data-desk-code] 
   padding-top:5px;
   border-top:1px solid var(--content-divider);
 }
-.stock-desk-limit-card-actions a {
+.stock-desk-limit-card-actions :is(a,button) {
   display:inline-flex;
   align-items:center;
   min-height:40px;
@@ -435,6 +501,6 @@ body.books-shell .stock-desk .stock-desk-candidate-table button[data-desk-code] 
     padding:14px 14px max(12px, env(safe-area-inset-bottom));
     border-radius:10px 10px 0 0;
   }
-  #stock-desk-limit-card-close,.stock-desk-limit-card-actions a { min-height:44px; }
+  #stock-desk-limit-card-close,.stock-desk-limit-card-actions :is(a,button) { min-height:44px; }
   .stock-desk-limit-table a[data-limit-card] { padding-block:6px; }
 }

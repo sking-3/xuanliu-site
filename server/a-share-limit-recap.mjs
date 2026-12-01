@@ -1,9 +1,10 @@
 import {readdir,stat} from 'node:fs/promises';
 import {createRequire} from 'node:module';
-import {join} from 'node:path';
+import {dirname,join} from 'node:path';
 import {readStoredJson} from './a-share-retention.mjs';
 import {filename as positionName,version as positionVersion} from './a-share-market-position.mjs';
 import {sourceId} from './a-share-tickflow.mjs';
+import {readObservedLimitTouches} from './a-share-replay.mjs';
 
 export const schema='books.a-share.limit-recap.v1';
 const binding=['generation','day','sourceId','asOf'];
@@ -14,11 +15,13 @@ const cardFile='card-evidence-v1.json',positionFile=positionName+'.json';
 const exactSchema='books.a-share.exact-limit-recap.v1',exactSource='tencent-public-stock-quotes-v1';
 const exactDirectory='limit-recap-exact-v1';
 const require=createRequire(import.meta.url);
-const {previousTradingDate}=require(process.env.BOOKS_SITE_DIR?join(process.env.BOOKS_SITE_DIR,'market-calendar.js'):'../market-calendar.js');
+const calendarPath=require.resolve(process.env.BOOKS_SITE_DIR?join(process.env.BOOKS_SITE_DIR,'market-calendar.js'):'../market-calendar.js');
+const {clock,session,latestClosed,previousTradingDate}=require(calendarPath);
 const coverageKeys=['total','requested','comparable','missing','stale','untraded','noLimit','invalid'];
 const priorKeys=['sealed','comparable','continued','touchedUnsealed'];
 const dayMs=86400000;
 const finite=Number.isFinite,count=value=>Number.isSafeInteger(value)&&value>=0;
+const price=value=>finite(value)&&value>0&&value<1e7&&Math.round(value*100)/100===value;
 const object=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 const time=value=>typeof value==='string'?Date.parse(value):NaN;
 const same=(report,batch)=>binding.every(key=>report?.[key]===batch[key]);
@@ -135,8 +138,15 @@ function publicExact(value,batch,now){
       !(sourceAt>=close&&sourceAt<=captured)||new Date(sourceAt).toISOString()!==row.sourceAt||
       (sealed?(!count(row.observedBoards)||row.observedBoards<1||row.boards!==null&&row.boards!==row.observedBoards):
         (row.onePrice||row.boards!==null||row.observedBoards!==null)))return null;
-    stocks.push({code:row.code,name:row.name,result:row.result,sourceAt:row.sourceAt,
-      onePrice:row.onePrice,boards:row.boards,observedBoards:row.observedBoards});
+    const {closePrice,limitPrice,amountWan}=row;
+    const stock={code:row.code,name:row.name,result:row.result,sourceAt:row.sourceAt,
+      onePrice:row.onePrice,boards:row.boards,observedBoards:row.observedBoards};
+    if(price(closePrice)&&price(limitPrice)&&(sealed?closePrice===limitPrice:closePrice<limitPrice)){
+      stock.closePrice=closePrice;
+      stock.limitPrice=limitPrice;
+      if(count(amountWan)&&amountWan>0)stock.amountWan=amountWan;
+    }
+    stocks.push(stock);
   }
   return {schema:exactSchema,...Object.fromEntries(['generation','day','sourceId','basisSourceId','asOf','previousDay','capturedAt','status']
     .map(key=>[key,value[key]])),coverage:Object.fromEntries(coverageKeys.map(key=>[key,coverage[key]])),stocks,
@@ -192,6 +202,19 @@ async function directories(root){
   catch(error){if(error.code==='ENOENT')return [];throw error;}
 }
 
+function exactSummary(exact){
+  let sealed=0,highestKnownBoards=null,highestObservedBoards=null,boardCountIncomplete=exact.status==='partial';
+  for(const stock of exact.stocks){
+    if(stock.result!=='sealed')continue;
+    sealed++;
+    highestObservedBoards=Math.max(highestObservedBoards??0,stock.observedBoards);
+    if(stock.boards===null)boardCountIncomplete=true;
+    else highestKnownBoards=Math.max(highestKnownBoards??0,stock.boards);
+  }
+  return {day:exact.day,status:exact.status,sealed,touchedUnsealed:exact.stocks.length-sealed,
+    highestKnownBoards,highestObservedBoards,boardCountIncomplete};
+}
+
 /** Reads only closed, permission-checked archives and projects derived fields. */
 export async function readLimitRecap({dir,day=null,now=Date.now()}={}){
   const available=new Map(),batches=new Map(),root=join(dir,'generations');
@@ -205,7 +228,8 @@ export async function readLimitRecap({dir,day=null,now=Date.now()}={}){
     const versions=available.get(batch.day)||[];
     versions.push({target,batch,evidence:{computedAt:evidence.computedAt,ladder:evidence.ladder}});available.set(batch.day,versions);
   }
-  const dates=new Set(available.keys()),exactRoot=join(dir,exactDirectory,'days');
+  const dateInfo=Object.fromEntries([...available.keys()].map(date=>[date,'candidate']));
+  const summaries=new Map(),exactRoot=join(dir,exactDirectory,'days');
   let exact=null,observedCodes;
   for(const item of await directories(exactRoot)){
     const date=item.name.slice(0,-5);
@@ -214,13 +238,19 @@ export async function readLimitRecap({dir,day=null,now=Date.now()}={}){
     if(value?.day!==date)continue;
     const valid=publicExact(value,batches.get(value.generation),now);
     if(!valid)continue;
-    dates.add(date);
+    dateInfo[date]=valid.status;
+    summaries.set(date,exactSummary(valid));
     if(day===date||day===null&&(!exact||exact.day<date)){
       exact=valid;observedCodes=value.observedCodes;
     }
   }
-  const availableDays=[...dates].sort().reverse(),selected=day||availableDays[0]||null;
+  const availableDays=Object.keys(dateInfo).sort().reverse(),selected=day||availableDays[0]||null;
+  const local=clock('CN',now),closedDay=latestClosed('CN',now)?.date??null;
+  const expectedDay=local&&session('CN',local.date).open?local.date:closedDay;
+  const expectedClosed=expectedDay===null?null:expectedDay===closedDay;
+  if(expectedDay&&!dateInfo[expectedDay])dateInfo[expectedDay]='waiting';
   if(exact?.day!==selected)exact=null;
+  const recent=[];
   if(exact){
     let prior=null;
     if(exact.previousDay&&previousTradingDate('CN',exact.day)===exact.previousDay){
@@ -228,15 +258,22 @@ export async function readLimitRecap({dir,day=null,now=Date.now()}={}){
       if(priorValue?.day===exact.previousDay)prior=publicExact(priorValue,batches.get(priorValue.generation),now);
     }
     exact.progression=publicProgression(exact,prior,observedCodes);
+    exact.observations=await readObservedLimitTouches({dir,siteDir:dirname(calendarPath),day:selected,stocks:exact.stocks,now});
+    for(let date=selected;recent.length<5&&summaries.has(date);date=previousTradingDate('CN',date))recent.push(summaries.get(date));
   }
-  const response={schema,status:exact?'ready':'not_collected',day:selected,availableDays,exact,proxy:null};
+  const response={schema,status:exact?'ready':'not_collected',day:selected,availableDays,dateInfo,expectedDay,expectedClosed,recent,exact,proxy:null};
   const versions=available.get(selected);
   if(!versions)return response;
   versions.sort((a,b)=>time(b.batch.asOf)-time(a.batch.asOf)||time(b.batch.finishedAt)-time(a.batch.finishedAt)||
     b.batch.generation.localeCompare(a.batch.generation));
   for(const {target,batch,evidence} of versions){
     const proxy=publicProxy(batch,evidence,await optionalJson(join(target,positionFile)));
-    if(proxy)return {...response,status:'ready',proxy};
+    if(proxy){
+      if(!exact)dateInfo[selected]='estimate';
+      return {...response,status:'ready',proxy};
+    }
   }
-  return exact?response:{...response,status:'unavailable'};
+  if(exact)return response;
+  dateInfo[selected]='unavailable';
+  return {...response,status:'unavailable'};
 }

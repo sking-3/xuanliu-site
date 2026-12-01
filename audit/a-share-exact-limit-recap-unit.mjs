@@ -18,17 +18,18 @@ const calendar = {
 const roster = [519, 520, 521, 522, 523, 525].map(code => ({ code: 600000 + code + '.SH', name: 'Example ' + code }));
 const symbols = roster.map(({ code }) => 'sh' + code.slice(0, 6));
 
-function quote(symbol, { close = '11.00', high = '11.00', low = '10.05', upper = '11.000', lower = '9.00', volume = '100', clock = '20261201161500' } = {}) {
+function quote(symbol, { close = '11.00', high = '11.00', low = '10.05', upper = '11.000', lower = '9.00', volume = '100', clock = '20261201161500', amountWan = '1213' } = {}) {
   const fields = Array(49).fill('');
   fields[2] = symbol.slice(2);
   [fields[3], fields[6], fields[30], fields[33], fields[34], fields[47], fields[48]] = [close, volume, clock, high, low, upper, lower];
+  [fields[35], fields[36], fields[37]] = [`${close}/10000/12134000`, '10000', amountWan];
   return 'v_' + symbol + '="' + fields.join('~') + '";';
 }
 
 test('compares Tencent close and high against the same-day quote limit in whole cents', () => {
   const input = [
     quote(symbols[0], { low: '11.00' }),
-    quote(symbols[1], { close: '10.99' }),
+    quote(symbols[1], { close: '10.99', amountWan: '12' }),
     quote(symbols[2], { close: '10.99', high: '10.99' }),
     quote(symbols[3], { upper: '0.000', lower: '0.00' }),
     quote(symbols[4], { upper: '10.999' }),
@@ -41,6 +42,9 @@ test('compares Tencent close and high against the same-day quote limit in whole 
     ['invalid', undefined, undefined], ['untraded', undefined, undefined],
   ]);
   assert.equal(rows[0].sourceAt, '2026-12-01T08:15:00.000Z');
+  assert.deepEqual(rows.slice(0, 2).map(({ closePrice, limitPrice, amountWan }) => [closePrice, limitPrice, amountWan]), [
+    [11, 11, 1213], [10.99, 11, null],
+  ]);
 });
 
 test('rejects quote identity corruption and counts date/time freshness explicitly', () => {
@@ -108,6 +112,9 @@ test('can freeze verified same-day data while the daily worker runs and keeps it
   assert.equal(report.asOf, asOf);
   assert.equal(report.coverage.comparable, 2);
   assert.equal(report.coverage.missing, 4);
+  assert.deepEqual(report.stocks.map(({ closePrice, limitPrice, amountWan }) => [closePrice, limitPrice, amountWan]), [
+    [11, 11, 1213], [10.99, 11, 1213],
+  ]);
   assert.doesNotMatch(raw, /"(?:open|close|high|low|upper|lower)":/);
   await collectExactLimitRecap({ dir, now, calendar, fetch: () => { throw Error('never called'); } });
   assert.equal(requests, 1);

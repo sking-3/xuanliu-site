@@ -5,7 +5,7 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {gzipSync} from 'node:zlib';
 import {test} from 'node:test';
-import {readReplay,replaySchema} from '../server/a-share-replay.mjs';
+import {readObservedLimitTouches,readReplay,replaySchema} from '../server/a-share-replay.mjs';
 import {liveArchiveSchema,liveDirectory} from '../server/a-share-live.mjs';
 
 const siteDir=fileURLToPath(new URL('..',import.meta.url));
@@ -103,6 +103,23 @@ test('exactly touching the boundary is an observation and a subsequent move abov
   await f.save('09:40:00',10.01);
   const later=await f.read({day,code});
   assert.deepEqual(later.events.map(row=>row.state),['at_reference','break']);
+});
+
+test('limit recap uses its actual same-day cap and the first advancing sample at that price',async t=>{
+  const f=await fixture(t),limitPrice=10.5,stocks=[{code,limitPrice},{code:'600519.SH',limitPrice:1300}];
+  const read=options=>readObservedLimitTouches({dir:f.dir,siteDir,day,now,stocks,...options});
+  assert.equal((await read()).status,'not_collected');
+  assert.equal((await read({stocks:[{code}]})).status,'missing_limits');
+  await f.save('09:45:00',10.8,{source:'09:44:30'});
+  await f.save('09:30:30',10.2,{range:{...marketRange,high:limitPrice}});
+  await f.save('09:34:30',limitPrice,{source:'09:30:25'});
+  await f.save('09:40:15',limitPrice,{source:'09:40:09'});
+  await f.save('09:46:00',limitPrice);
+  await f.save('09:40:00',1300,{date:next,prior:day,symbol:'600519.SH',previous:1250});
+  const result=await read();
+  assert.equal(result.status,'partial');
+  assert.deepEqual(result.coverage,{snapshots:5,rejected:0,eligible:2,observed:1,from:iso(day,'09:30:30'),to:iso(day,'09:46:00')});
+  assert.deepEqual(result.byCode,{[code]:{sourceAt:iso(day,'09:40:09'),capturedAt:iso(day,'09:40:15')}});
 });
 
 test('long-only estimates require the next quote, cap chase, and compute fees only from next-day opening evidence',async t=>{

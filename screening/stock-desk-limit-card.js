@@ -5,7 +5,10 @@
   if (!dialog || typeof dialog.showModal !== 'function') return;
   const field = name => document.getElementById(`${dialog.id}-${name}`);
   const close = field('close');
+  const latest = field('latest');
+  const recap = field('recap');
   const status = field('status');
+  const touch = field('touch');
   const metrics = field('metrics');
   const chart = field('chart');
   const hosts = ['https://web.ifzq.gtimg.cn', 'https://proxy.finance.qq.com/ifzqgtimg'];
@@ -19,6 +22,8 @@
   const amountFormat = new Intl.NumberFormat('zh-CN', {maximumFractionDigits: 2});
   let request;
   let trigger;
+  let activeStock;
+  let latestMode = false;
   let series = [];
   let stopped = false;
   let storageChecked = false;
@@ -67,7 +72,7 @@
       const [o, c, h, l] = prices;
       if (prices.some(price => !Number.isFinite(price) || price <= 0) || h < Math.max(o, c) || l > Math.min(o, c)) throw Error('日线价格异常');
       days.add(day);
-      return {day, close: c};
+      return {day, open: o, close: c, high: h, low: l};
     });
     return bars.sort((a, b) => a.day.localeCompare(b.day));
   }
@@ -93,13 +98,13 @@
     return evidence;
   }
 
-  async function readTrend(code, signal) {
+  async function readTrend(code, endDay, signal) {
     const digits = code.slice(0, 6);
     const ticker = code.slice(-2).toLowerCase() + digits;
     for (const host of hosts) {
       if (signal.aborted || !sourceAllowed()) return null;
       const url = new URL(`${host}/appstock/app/fqkline/get`);
-      url.searchParams.set('param', `${ticker},day,,,30,`);
+      url.searchParams.set('param', `${ticker},day,,${endDay || ''},30,`);
       const control = new AbortController();
       const abort = () => control.abort();
       signal.addEventListener('abort', abort, {once: true});
@@ -117,7 +122,8 @@
         if (![0, '0'].includes(payload?.code) || !entry) continue;
         const readAt = Date.now();
         const today = dayFormat.format(readAt);
-        const bars = readBars(entry.day, today);
+        const bars = readBars(entry.day, today).filter(bar => !endDay || bar.day <= endDay);
+        if (!bars.length) continue;
         return {bars, readAt, today, quote: quoteEvidence(entry.qt?.[ticker], digits, bars.at(-1), readAt)};
       } catch { /* A transport or content error may use the other Tencent host. */ }
       finally {
@@ -137,7 +143,7 @@
     chart.width = Math.round(width * ratio);
     chart.height = Math.round(height * ratio);
     context.scale(ratio, ratio);
-    const closes = series.map(bar => bar.close), high = Math.max(...closes), low = Math.min(...closes);
+    const high = Math.max(...series.map(bar => bar.high)), low = Math.min(...series.map(bar => bar.low));
     const left = 62, right = width - 8, top = 12, bottom = height - 22;
     if (right <= left || bottom <= top) return;
     context.font = '11px sans-serif';
@@ -148,17 +154,17 @@
       context.beginPath(); context.moveTo(left, y); context.lineTo(right, y); context.stroke();
       context.fillText(priceFormat.format(price), 2, y, left - 6);
     }
-    context.beginPath();
-    context.strokeStyle = '#14675c';
-    context.lineWidth = 2;
-    closes.forEach((price, index) => {
-      const x = left + (right - left) * index / Math.max(1, closes.length - 1);
-      const y = high === low ? (top + bottom) / 2 : bottom - (bottom - top) * (price - low) / (high - low);
-      if (index === 0) context.moveTo(x, y);
-      else context.lineTo(x, y);
-      if (closes.length === 1) context.fillRect(x - 2, y - 2, 4, 4);
+    const position = price => high === low ? (top + bottom) / 2 : bottom - (bottom - top) * (price - low) / (high - low);
+    const step = (right - left) / series.length;
+    const bodyWidth = Math.min(7, step * .65);
+    series.forEach((bar, index) => {
+      const x = left + step * (index + .5);
+      const yOpen = position(bar.open), yClose = position(bar.close);
+      context.strokeStyle = context.fillStyle = bar.close < bar.open ? '#14675c' : '#ae4640';
+      context.beginPath(); context.moveTo(x, position(bar.high)); context.lineTo(x, position(bar.low)); context.stroke();
+      context.fillRect(x - bodyWidth / 2, Math.min(yOpen, yClose), bodyWidth, Math.max(1, Math.abs(yOpen - yClose)));
     });
-    context.stroke();
+    context.fillStyle = '#536673';
     context.fillText(series[0].day, left, height - 8);
     if (series.length > 1) {
       context.textAlign = 'right';
@@ -179,61 +185,142 @@
     metrics.hidden = false;
   }
 
-  async function load(code, current) {
-    const trend = await readTrend(code, current.signal);
-    if (current.signal.aborted || request !== current || !dialog.open) return;
-    if (!trend) {
-      status.textContent = sourceAllowed() ? '腾讯暂未返回可核验日线。仍可打开手机行情或个股档案。' : stoppedMessage;
-      return;
-    }
-    const {bars, today, quote, readAt} = trend;
-    const latest = bars.at(-1), amount = quote.amountWan;
-    const live = latest.day === today && !quote.closed;
-    showMetrics([
-      [live ? '最新日线价' : '最近收盘', `${priceFormat.format(latest.close)} 元`],
-      [live ? '行情日累计成交额' : '行情日成交额', amount === null ? '暂无可核验数据' :
-        amount >= 10000 ? `${amountFormat.format(amount / 10000)} 亿元` : `${amountFormat.format(amount)} 万元`]
-    ]);
-    const sourceTime = quote.sourceAt === null ? '报价时点未核验' : `行情 ${timeFormat.format(quote.sourceAt)}`;
-    status.textContent = `腾讯财经 · 不复权日线截至 ${latest.day}${live ? '（收盘未核验）' : ''} · ${sourceTime} · 本页读取 ${timeFormat.format(readAt)}（北京）`;
+  const positive = value => Number.isFinite(value) && value > 0;
+  const formatPrice = value => positive(value) ? `${priceFormat.format(value)} 元` : '暂无可核验数据';
+  const formatAmount = value => {
+    if (!positive(value)) return '暂无可核验数据';
+    return value >= 10000 ? `${amountFormat.format(value / 10000)} 亿元` : `${amountFormat.format(value)} 万元`;
+  };
+
+  function showChart(bars) {
     series = bars;
-    chart.setAttribute('aria-label', `腾讯财经 ${bars.length} 个交易日收盘走势，截至 ${latest.day}${live ? '，当日收盘未核验' : ''}`);
-    chart.hidden = false;
+    chart.hidden = !bars.length;
+    if (chart.hidden) return;
+    chart.setAttribute('aria-label', `腾讯财经 ${bars.length} 个交易日不复权日 K，截至 ${bars.at(-1).day}`);
     drawChart();
   }
 
-  function open(stock, opener) {
-    const {code, name, label, ladder, recapDay} = stock || {};
-    if (!/^(?:(?:60[0135]|68[89])\d{3}\.SH|(?:00[0123]|30[01])\d{3}\.SZ)$/.test(code || '')) return false;
+  function showRecap(stock, trend, message) {
+    const day = stock.recapDay;
+    const readAt = trend?.readAt ?? Date.now();
+    const archiveAt = Date.parse(stock.sourceAt);
+    const archived = archiveAt >= Date.parse(`${day}T15:00:00+08:00`) && archiveAt <= readAt && dayFormat.format(archiveAt) === day;
+    const closePrice = archived && positive(stock.closePrice) ? stock.closePrice : null;
+    const limitPrice = archived && positive(stock.limitPrice) ? stock.limitPrice : null;
+    const amount = archived && positive(stock.amountWan) ? stock.amountWan : null;
+    const bars = trend?.bars || [];
+    const bar = bars.at(-1);
+    const hasDay = bar?.day === day;
+    const finalBar = hasDay && (closePrice === null || bar.close === closePrice) &&
+      (day !== trend.today || trend.quote.closed || closePrice !== null);
+    const quote = finalBar && trend.quote.closed ? trend.quote : null;
+    const chartBars = hasDay && !finalBar ? bars.slice(0, -1) : bars;
+    showMetrics([
+      ['当日收盘价', formatPrice(closePrice ?? (finalBar ? bar.close : null))],
+      ['当日涨停价', formatPrice(limitPrice)],
+      ['当日成交额', formatAmount(amount ?? quote?.amountWan)]
+    ]);
+    const capturedAt = Date.parse(stock.capturedAt);
+    const captured = archived && capturedAt >= archiveAt && capturedAt <= readAt && dayFormat.format(capturedAt) === day;
+    status.textContent = [
+      archived ? `腾讯行情归档 ${timeFormat.format(archiveAt)}` : null,
+      captured ? `采集 ${timeFormat.format(capturedAt)}` : null,
+      chartBars.length ? `腾讯财经不复权日 K 截至 ${chartBars.at(-1).day}` : null,
+      quote && (!archived || amount === null && quote.amountWan !== null) ? `行情 ${timeFormat.format(quote.sourceAt)}` : null,
+      message || (finalBar ? null : hasDay ? '当日日线有出入或收盘未核验' : '暂缺所选日可核验日线'),
+      `本页读取 ${timeFormat.format(readAt)}（北京）`
+    ].filter(Boolean).join(' · ');
+    showChart(chartBars);
+  }
+
+  function showLatest(trend) {
+    const {bars, today, quote, readAt} = trend;
+    const last = bars.at(-1);
+    const live = last.day === today && !quote.closed;
+    showMetrics([
+      [live ? '最新日线价' : '最近收盘', formatPrice(last.close)],
+      [live ? '行情日累计成交额' : '行情日成交额', formatAmount(quote.amountWan)]
+    ]);
+    const sourceTime = quote.sourceAt === null ? '报价时点未核验' : `行情 ${timeFormat.format(quote.sourceAt)}`;
+    status.textContent = `腾讯财经 · 不复权日 K 截至 ${last.day}${live ? '（收盘未核验）' : ''} · ${sourceTime} · 本页读取 ${timeFormat.format(readAt)}（北京）`;
+    showChart(bars);
+  }
+
+  async function load(stock, current) {
+    const endDay = latestMode ? null : stock.recapDay;
+    const trend = await readTrend(stock.code, endDay, current.signal);
+    if (current.signal.aborted || request !== current || !dialog.open) return;
+    const message = trend ? '' : sourceAllowed() ? '腾讯暂未返回可核验日线。' : stoppedMessage;
+    if (endDay) showRecap(stock, trend, message);
+    else if (trend) showLatest(trend);
+    else status.textContent = message;
+  }
+
+  function selectMode() {
     request?.abort();
     const current = new AbortController();
     request = current;
-    trigger = opener;
+    const {recapDay, label, ladder} = activeStock;
+    recap.textContent = latestMode ? '最新行情' : [`${recapDay} 复盘`, label, ladder === '—' ? '' : ladder].filter(Boolean).join(' · ');
+    if (touch) {
+      const sourceAt = Date.parse(activeStock.observedTouch?.sourceAt);
+      const capturedAt = Date.parse(activeStock.observedTouch?.capturedAt);
+      const verified = !latestMode && Number.isFinite(sourceAt) && capturedAt >= sourceAt && capturedAt <= Date.now() &&
+        dayFormat.format(sourceAt) === recapDay && dayFormat.format(capturedAt) === recapDay;
+      touch.hidden = !verified;
+      touch.textContent = verified ? `首次快照观察到涨停价 · 报价 ${timeFormat.format(sourceAt)} · 采集 ${timeFormat.format(capturedAt)}（北京）` : '';
+    }
+    if (latest) {
+      latest.hidden = !recapDay;
+      latest.textContent = latestMode ? '返回所选日复盘' : '查看最新行情';
+    }
+    metrics.hidden = chart.hidden = true;
     series = [];
+    const loading = '正在读取腾讯日线…';
+    if (latestMode) status.textContent = loading;
+    else showRecap(activeStock, null, loading);
+    void load(activeStock, current);
+  }
+
+  function open(stock, opener) {
+    const {code, name, recapDay} = stock || {};
+    if (!/^(?:(?:60[0135]|68[89])\d{3}\.SH|(?:00[0123]|30[01])\d{3}\.SZ)$/.test(code || '')) return false;
+    trigger = opener;
+    const day = validDay(recapDay) && recapDay <= dayFormat.format(Date.now()) ? recapDay : null;
+    activeStock = {...stock, recapDay: day};
+    latestMode = !day;
     field('title').textContent = `${name || code} · ${code}`;
-    field('recap').textContent = [validDay(recapDay) ? `${recapDay} 复盘` : '涨停复盘', label, ladder === '—' ? '' : ladder].filter(Boolean).join(' · ');
     field('archive').href = `../company-dossier.html?symbol=${encodeURIComponent(code)}`;
     field('mobile').href = `https://m.10jqka.com.cn/stockpage/hs_${code.slice(0, 6)}/`;
-    metrics.hidden = chart.hidden = true;
-    status.textContent = '正在读取腾讯日线…';
     if (!dialog.open) dialog.showModal();
+    selectMode();
     close.focus();
-    void load(code, current);
     return true;
   }
 
   function onSourceStopped() {
     if (!dialog.open || sourceAllowed()) return;
     request?.abort();
-    status.textContent = stoppedMessage;
+    if (activeStock && !latestMode) showRecap(activeStock, null, stoppedMessage);
+    else {
+      metrics.hidden = true;
+      showChart([]);
+      status.textContent = stoppedMessage;
+    }
   }
 
   close.addEventListener('click', () => dialog.close());
+  latest?.addEventListener('click', () => {
+    if (!activeStock?.recapDay) return;
+    latestMode = !latestMode;
+    selectMode();
+  });
   dialog.addEventListener('close', () => {
     if (dialog.open) return;
     request?.abort();
     if (trigger?.isConnected) trigger.focus({preventScroll: true});
     trigger = null;
+    activeStock = null;
   });
   window.addEventListener('books:technical-source-state', onSourceStopped);
   window.addEventListener('storage', event => { if (event.key === stopKey && event.newValue) onSourceStopped(); });

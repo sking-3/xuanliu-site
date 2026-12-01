@@ -9,7 +9,7 @@
 
   <title>Books · A股研究与选股</title>
   
-<link rel="stylesheet" href="index-preview.css"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self' https://s3.tradingview.com/external-embedding/embed-widget-market-overview.js https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js; connect-src 'self' https://web.ifzq.gtimg.cn https://proxy.finance.qq.com https://raw.githubusercontent.com/wenyuanw/a-share-heatmap/main/src/lib/data/market-heatmap-fallback.json; img-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'self' https://www.tradingview-widget.com"><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex, nofollow"><link rel="stylesheet" href="../preview.css"><link rel="stylesheet" href="../books-ui.css?v=40832f3c"><link rel="stylesheet" href="../index-ticker.css?v=compact-20261123-1"><script defer src="../index-ticker.js?v=compact-20261123-1"></script><script src="../books-shell.js?v=shell-motion-20261124-2"></script><link rel="stylesheet" href="../desk-skin.css?v=ui-motion-20261124-1"><link rel="stylesheet" href="../content-materials.css?v=content-20261123-2"><link rel="stylesheet" href="stock-selection.css?v=limit-recap-20261201-3"></head>
+<link rel="stylesheet" href="index-preview.css"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self' https://s3.tradingview.com/external-embedding/embed-widget-market-overview.js https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js; connect-src 'self' https://web.ifzq.gtimg.cn https://proxy.finance.qq.com https://raw.githubusercontent.com/wenyuanw/a-share-heatmap/main/src/lib/data/market-heatmap-fallback.json; img-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'self' https://www.tradingview-widget.com"><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex, nofollow"><link rel="stylesheet" href="../preview.css"><link rel="stylesheet" href="../books-ui.css?v=40832f3c"><link rel="stylesheet" href="../index-ticker.css?v=compact-20261123-1"><script defer src="../index-ticker.js?v=compact-20261123-1"></script><script src="../books-shell.js?v=shell-motion-20261124-2"></script><link rel="stylesheet" href="../desk-skin.css?v=ui-motion-20261124-1"><link rel="stylesheet" href="../content-materials.css?v=content-20261123-2"><link rel="stylesheet" href="stock-selection.css?v=limit-recap-workbench-1"></head>
 <body class="books-shell research-page"><section class="index-ticker" id="index-ticker" aria-label="全球指数行情"><iframe src="../market-strip.html?v=compact-20261123-1" title="全球指数行情"></iframe></section><a class="skip-link" href="#content">跳到股票筛选</a>
   <aside class="books-sidebar" aria-label="研究导航"><a class="books-brand" href="../index.html">Books<span>RESEARCH STUDIO</span></a><nav class="books-nav" aria-label="工作区"><a href="../index.html">市场总览</a><a href="../screening/index.html" aria-current="page">A股选股</a><a href="../us.html">美股选股</a><a href="../trader/index.html">带单员广场</a><a href="../research.html">公司研究</a><a href="../academy/index.html">交易员研习</a><a href="../tools.html">研究工具</a></nav><nav class="books-shortcuts" aria-label="行情快捷入口"><a href="../a-shares.html">A 股行情</a><a href="../us-live.html">美股监控</a><a href="../crypto.html">加密行情</a></nav><p class="books-side-note">独立研究 · 证据优先</p></aside>
 
@@ -42,20 +42,47 @@
           <label for="stock-desk-limit-day">交易日
             <select id="stock-desk-limit-day" disabled><option>等待读取</option></select>
           </label>
-          <label for="stock-desk-limit-group" hidden>复盘分组
-            <select id="stock-desk-limit-group" disabled></select>
-          </label>
           <p id="stock-desk-limit-status" role="status">展开后读取收盘归档</p>
         </div>
         <p id="stock-desk-limit-source" class="stock-desk-source" hidden></p>
-        <p class="stock-desk-source">收盘归档覆盖封板、梯队和晋级。首封、回封与 9:25 竞价需另有盘中数据。</p>
+        <div id="stock-desk-limit-overview" class="stock-desk-limit-overview" aria-label="短线总览" hidden>
+          <button id="stock-desk-limit-sealed" type="button" aria-pressed="false" disabled><span>收盘封板</span><strong>—</strong></button>
+          <button id="stock-desk-limit-opened" type="button" aria-pressed="false" disabled><span>触板未封</span><strong>—</strong></button>
+          <button id="stock-desk-limit-highest" type="button" aria-pressed="false" disabled><span>最高连板</span><strong>—</strong></button>
+          <button id="stock-desk-limit-advanced" type="button" aria-pressed="false" disabled><span>前日封板后晋级</span><strong>—</strong></button>
+        </div>
+        <details id="stock-desk-limit-recent" class="stock-desk-limit-section" hidden>
+          <summary>近期收盘对比</summary>
+          <ul id="stock-desk-limit-recent-days" class="stock-desk-limit-recent"></ul>
+        </details>
+        <details id="stock-desk-limit-industries" class="stock-desk-limit-section" hidden>
+          <summary>行业封板排行</summary>
+          <p id="stock-desk-limit-industry-source" class="stock-desk-source" role="status"></p>
+          <ul id="stock-desk-limit-industry-rows" class="stock-desk-limit-recent"></ul>
+        </details>
+        <p id="stock-desk-limit-observations" class="stock-desk-source" hidden></p>
         <section id="stock-desk-limit-ladder" class="stock-desk-limit-section" aria-labelledby="stock-desk-limit-ladder-title" hidden>
           <h3 id="stock-desk-limit-ladder-title">收盘梯队</h3>
           <dl id="stock-desk-limit-ladder-counts" class="stock-desk-limit-ladder-counts"></dl>
         </section>
+        <div id="stock-desk-limit-filters" class="stock-desk-limit-controls stock-desk-limit-filterbar" hidden>
+          <label for="stock-desk-limit-group">复盘分组
+            <select id="stock-desk-limit-group" disabled></select>
+          </label>
+          <label for="stock-desk-limit-search">搜索股票
+            <input id="stock-desk-limit-search" type="search" placeholder="名称或代码" autocomplete="off" maxlength="40">
+          </label>
+          <label for="stock-desk-limit-sort">排序
+            <select id="stock-desk-limit-sort">
+              <option value="boards">连板数从高到低</option>
+              <option value="amount">复盘日成交额从高到低</option>
+            </select>
+          </label>
+        </div>
+        <p id="stock-desk-limit-empty" class="stock-desk-source" role="status" hidden></p>
         <table class="stock-desk-limit-table" hidden>
           <caption class="stock-desk-sr-only">涨停复盘个股</caption>
-          <thead><tr><th scope="col">股票</th><th scope="col">收盘状态</th><th scope="col">梯队</th></tr></thead>
+          <thead><tr><th scope="col">股票</th><th scope="col">收盘状态</th><th scope="col">梯队</th><th scope="col">成交额</th></tr></thead>
           <tbody id="stock-desk-limit-stocks"></tbody>
         </table>
         <div class="stock-desk-limit-pages stock-desk-result-actions" hidden>
@@ -80,10 +107,12 @@
             <button id="stock-desk-limit-card-close" type="button" autofocus>关闭</button>
           </header>
           <p id="stock-desk-limit-card-recap" class="stock-desk-limit-card-recap"></p>
+          <p id="stock-desk-limit-card-touch" class="stock-desk-source" hidden></p>
           <p id="stock-desk-limit-card-status" class="stock-desk-source" role="status"></p>
           <dl id="stock-desk-limit-card-metrics" class="stock-desk-limit-card-metrics" hidden></dl>
-          <canvas id="stock-desk-limit-card-chart" aria-label="最近交易日的日线走势" hidden></canvas>
+          <canvas id="stock-desk-limit-card-chart" aria-label="复盘日线走势" hidden></canvas>
           <nav class="stock-desk-limit-card-actions" aria-label="个股行情入口">
+            <button id="stock-desk-limit-card-latest" type="button" hidden>查看最新行情</button>
             <a id="stock-desk-limit-card-mobile" target="_blank" rel="noopener noreferrer">同花顺分时和盘口 ↗</a>
             <a id="stock-desk-limit-card-archive">完整个股研究</a>
           </nav>
@@ -366,8 +395,8 @@
 <script defer src="stock-desk-table.js?v=f1c47115"></script>
 <script defer src="stock-desk-filters.js?v=desk-filters-20261201-1"></script>
 <script defer src="stock-desk-insights.js?v=73020ac0"></script>
-<script defer src="stock-desk-limit-card.js?v=limit-card-20261201-1"></script>
-<script defer src="stock-desk-limit-review.js?v=limit-recap-20261201-3"></script>
+<script defer src="stock-desk-limit-card.js?v=limit-recap-workbench-1"></script>
+<script defer src="stock-desk-limit-review.js?v=limit-recap-workbench-1"></script>
 <script defer src="stock-desk-controller.js?v=9a3083ea"></script>
 <script defer src="stock-desk-research.js?v=aa71dfbe"></script>
 <script defer src="stock-desk-free-research.js?v=free-research-20261201-1"></script>

@@ -72,7 +72,7 @@ function captureReport({day,batch,generation,current,missing,parents,now,complet
  return {schema:'books.a-share.opportunity-workbench.v1',version:'books.a-share.opportunity-tracking.2026-11-25.v1',phase:'a14',completed,datasetBound:true,generation,sourceId,historyGeneration:batch.generation,historySourceId:batch.sourceId,day,asOf:current.length?current.reduce((min,row)=>row.asOf<min?row.asOf:min,current[0].asOf):computedAt,computedAt,current,tracks:current.map(row=>({id:row.id,firstSeenAt:row.firstSeenAt,original:structuredClone(row),observations:structuredClone(row.observations)})),summary:{candidateCount:current.length,shortlistCount:parents.length,missingCount:missing.length,qualifiedCount:0},missing,marketContext:{status:'not_recomputed_intraday',historyDay:batch.day},method};
 }
 
-function quoteAmount(fields,price){
+export function quoteAmount(fields,price){
  const parts=fields[35]?.split('/');
  if(parts?.length!==3||!/^\d+(?:\.\d+)?$/.test(parts[0])||Number(parts[0])!==price||
     ![parts[1],parts[2],fields[36],fields[37]].every(value=>/^\d+$/.test(value||'')))return null;

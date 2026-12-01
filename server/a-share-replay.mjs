@@ -135,6 +135,44 @@ async function readDay(root,day,files,cutoff,calendar,visit){
   return summary;
 }
 
+/** Find the first captured quote equal to each stock's verified same-day closing limit. */
+export async function readObservedLimitTouches({dir,siteDir,day,stocks,now=Date.now()}){
+  const byCode={},seen=new Map(),limits=new Map();
+  for(const row of stocks){
+    if(codePattern.test(row.code)&&positive(row.limitPrice))limits.set(row.code,row.limitPrice);
+  }
+  const coverage={snapshots:0,rejected:0,eligible:limits.size,observed:0,from:null,to:null};
+  if(!limits.size)return {status:'missing_limits',coverage,byCode};
+  if(!validDay(day))return {status:'unavailable',coverage,byCode};
+  try{
+    const calendar=require(join(siteDir||process.env.BOOKS_SITE_DIR||'/opt/books/site','market-calendar.js'));
+    if(day>calendar.clock('CN',now)?.date||!calendar.session('CN',day).open)return {status:'not_collected',coverage,byCode};
+    const root=join(dir,liveDirectory,'days'),files=await captureFiles(root,day,calendar,now);
+    let from=Infinity,to=-Infinity;
+    const stats=await readDay(root,day,files,Math.min(now,beijing(day,'15:00:00')),calendar,({s})=>{
+      for(const quote of s.quotes){
+        const limit=limits.get(quote.code);
+        if(limit===undefined)continue;
+        const time=Date.parse(quote.sourceAt);
+        if(seen.get(quote.code)>=time)continue;
+        from=Math.min(from,time);to=Math.max(to,time);
+        seen.set(quote.code,time);
+        if(quote.price===limit&&!Object.hasOwn(byCode,quote.code)){
+          byCode[quote.code]={sourceAt:quote.sourceAt,capturedAt:s.capturedAt};
+        }
+      }
+    });
+    coverage.snapshots=stats.snapshots;
+    coverage.rejected=stats.rejected;
+    coverage.observed=seen.size;
+    if(seen.size){coverage.from=stamp(from);coverage.to=stamp(to);}
+    const status=stats.snapshots?
+      (stats.rejected||stats.partial||seen.size!==stocks.length?'partial':'ready'):
+      (stats.rejected?'unavailable':'not_collected');
+    return {status,coverage,byCode};
+  }catch{return {status:'unavailable',coverage,byCode:{}};}
+}
+
 function levels(view,quote){
   const records=view.conditions?.[quote.code];
   if(!Array.isArray(records)||records.length>8)return [];

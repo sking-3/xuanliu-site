@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { createGuard, openStore } from './a-share-daily.mjs';
-import { sourceId } from './a-share-intraday-preselection.mjs';
+import { quoteAmount, sourceId } from './a-share-intraday-preselection.mjs';
 import { readStoredJson, withWorkerLock } from './a-share-retention.mjs';
 
 export const exactLimitDirectory = 'limit-recap-exact-v1';
@@ -67,7 +67,11 @@ export function parseClosingQuotes(body, symbols, day, receivedAt) {
       continue;
     }
     const result = close === upper ? 'sealed' : high === upper ? 'touched_unsealed' : null;
-    rows.set(symbol, { status: 'comparable', result, onePrice: result === 'sealed' && high === low, sourceAt: stamp(quoteAt) });
+    const closePrice = close / 100;
+    rows.set(symbol, {
+      status: 'comparable', result, onePrice: result === 'sealed' && high === low, sourceAt: stamp(quoteAt),
+      closePrice, limitPrice: upper / 100, amountWan: result ? quoteAmount(fields, closePrice) : null,
+    });
   }
   return rows;
 }
@@ -97,7 +101,10 @@ export function summarizeClosingLimits(roster, quotes, previous) {
       boards = Number.isSafeInteger(priorRow?.boards) ? priorRow.boards + 1 : before.has(code) && !priorRow ? 1 : null;
       observedBoards = (priorRow?.observedBoards || 0) + 1;
     }
-    stocks.push({ code, name, result: row.result, sourceAt: row.sourceAt, onePrice: row.onePrice, boards, observedBoards });
+    stocks.push({
+      code, name, result: row.result, sourceAt: row.sourceAt, onePrice: row.onePrice, boards, observedBoards,
+      closePrice: row.closePrice, limitPrice: row.limitPrice, amountWan: row.amountWan,
+    });
   }
   return { coverage, observedCodes, stocks, prior };
 }
