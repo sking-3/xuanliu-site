@@ -23,6 +23,13 @@
     </header>
 
     <section id="stock-desk" class="stock-desk" aria-label="选股工作台" data-state="waiting">
+      <section id="stock-desk-today" class="stock-desk-a14-report" aria-labelledby="stock-desk-today-title">
+        <p id="stock-desk-today-title">今日筛选进度 <span id="stock-desk-today-date"></span></p>
+        <ul>
+          <li><strong id="stock-desk-today-close" role="status">收盘筛选 · 等待读取</strong> <span id="stock-desk-today-close-detail"></span></li>
+          <li><strong id="stock-desk-today-a14" role="status">14:00 复核 · 等待读取</strong> <span id="stock-desk-today-a14-detail"></span></li>
+        </ul>
+      </section>
       <div id="stock-desk-tabs" class="stock-desk-tabs" role="tablist" aria-label="选股视图">
         <button id="stock-desk-candidates-tab" type="button" role="tab" aria-selected="true" aria-controls="stock-desk-candidates" disabled>候选</button>
         <button id="stock-desk-tracking-tab" type="button" role="tab" aria-selected="false" aria-controls="stock-desk-tracking" tabindex="-1" disabled>3日跟踪</button>
@@ -69,6 +76,7 @@
         </div>
         <div class="stock-desk-result-bar">
           <p id="stock-desk-count">候选结果待载入</p>
+          <button id="stock-desk-past" type="button" aria-pressed="false" aria-controls="stock-desk-results" hidden>查看已过期候选</button>
         </div>
         <nav id="stock-desk-candidates-pages" class="stock-desk-result-bar" aria-label="候选分页" hidden>
           <button id="stock-desk-candidates-prev" type="button" aria-controls="stock-desk-results" disabled>上一页</button>
@@ -134,6 +142,8 @@
       </article>
     </template>
   </main>
-<script defer src="stock-desk-controller.js?v=desk-search-20261201-1"></script>
+<script defer src="../market-calendar.js?v=ac2718b2"></script>
+<script defer src="stock-desk-progress.js?v=desk-batch-20261201-1"></script>
+<script defer src="stock-desk-controller.js?v=desk-batch-20261201-1"></script>
 </body>
 </html>

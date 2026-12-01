@@ -43,7 +43,7 @@ function template(){
 }
 function fixture(options={}){
  const env=new Target(),doc=new Target(),ids=new Map(),calls=[],intervals=new Map(),timeouts=new Map();let sequence=0,data=envelope(),response=null,clock=Date.parse('2026-11-25T09:00:00Z');
- for(const id of ['','date','status','source','market-position','error','tabs','candidates-tab','tracking-tab','filter-form','filters','phase','strategy','shape','query','reset-filters','symbol-lookup','candidates','tracking','count','refresh','a14-report','a14-counts','a14-reasons','results','empty','tracking-count','tracking-rows','tracking-empty',...['candidates','tracking'].flatMap(tab=>['pages','page','prev','next'].map(name=>tab+'-'+name))])ids.set('stock-desk'+(id?'-'+id:''),new Element());
+ for(const id of ['','date','status','source','market-position','error','tabs','candidates-tab','tracking-tab','filter-form','filters','phase','strategy','shape','query','reset-filters','symbol-lookup','candidates','tracking','count','refresh','a14-report','a14-counts','a14-reasons','results','empty','tracking-count','tracking-rows','tracking-empty','past','today-date','today-close','today-close-detail','today-a14','today-a14-detail',...['candidates','tracking'].flatMap(tab=>['pages','page','prev','next'].map(name=>tab+'-'+name))])ids.set('stock-desk'+(id?'-'+id:''),new Element());
  const table=new Element('table'),head=new Element('thead');table.append(head,ids.get('stock-desk-tracking-rows'));
  for(const value of ['close','a14']){const option=new Element('option');option.value=value;ids.get('stock-desk-phase').append(option);}
  ids.set('stock-desk-card-template',template());
@@ -57,6 +57,7 @@ function fixture(options={}){
 const cards=f=>all(f.el('results'),node=>node.tagName==='article');
 const part=(card,name)=>card.querySelector('[data-stock-desk-'+name+']');
 const lookupCalls=f=>f.calls.filter(({path})=>path.startsWith('/api/a-share-daily/symbol-search?'));
+const evidenceCalls=f=>f.calls.filter(({path})=>path.startsWith('/api/a-share-daily/selection-evidence?'));
 const lookupPayload=rows=>({schema:'books.a-share.symbol-search.v1',status:'ready',collectedAt:'2026-11-25T07:12:00Z',rows});
 async function runSymbolLookup(f){
  const timer=[...f.timeouts.values()].find(({ms})=>ms===250);
@@ -275,6 +276,67 @@ test('an unavailable public roster stays distinct from a verified lookup with no
  assert.equal(f.el('error').hidden,true);
  assert.equal(cards(f).length,0);
 });
+test('a frozen 14:00 shortage and an unselected stock receive different search explanations',async t=>{
+ const f=fixture();t.after(()=>f.component.destroy());
+ const data=envelope(),a14=report('a14');
+ a14.summary.shortlistCount=3;
+ a14.missing=[{code:'000792.SZ',retryable:true,reason:'腾讯响应未返回该证券报价'}];
+ data.a14={status:'ready',data:a14};
+ f.setPayload(data);await f.component.refresh();f.change('phase','a14');
+ f.setResponse(async path=>{
+  const q=new URL(path,'https://books.invalid').searchParams.get('q');
+  return {ok:true,json:async()=>lookupPayload([q==='000792'?{code:'000792.SZ',name:'盐湖股份'}:{code:'600519.SH',name:'贵州茅台'}])};
+ });
+ f.change('query','000792');await runSymbolLookup(f);
+ assert.match(f.el('symbol-lookup').textContent,/盐湖股份.*2026-11-25 14:00批次.*缺少可核验报价.*腾讯响应未返回该证券报价/s);
+ assert.doesNotMatch(f.el('symbol-lookup').textContent,/未进入冻结复核名单/);
+ f.change('query','600519');await runSymbolLookup(f);
+ assert.match(f.el('symbol-lookup').textContent,/贵州茅台.*2026-11-25 14:00批次未进入冻结复核名单/s);
+ assert.equal(evidenceCalls(f).length,0);
+ assert.equal(cards(f).length,0);
+});
+test('matching a filtered stock uses the known batch and persists the query when the filter changes',async t=>{
+ const f=fixture();t.after(()=>f.component.destroy());await f.component.refresh();
+ f.change('strategy','short-term');f.change('query','600000');
+ assert.equal(cards(f).length,0);
+ assert.match(f.el('symbol-lookup').textContent,/本批股票.*研究甲.*被策略筛选隐藏/s);
+ assert.equal(f.calls.length,1);
+ f.change('strategy','all');
+ assert.equal(f.el('query').value,'600000');
+ assert.deepEqual(cards(f).map(card=>card.dataset.code),['600000.SH']);
+ assert.equal(f.el('symbol-lookup').hidden,true);
+ assert.equal(f.calls.length,1);
+});
+test('a new close generation cancels outstanding evidence for the same search',async t=>{
+ const f=fixture();t.after(()=>f.component.destroy());
+ let payload=envelope(),previous=payload.close.data,answerPrevious;
+ const code='000792.SZ';
+ const response=(report,status,reason)=>({ok:true,json:async()=>({schema:'books.a-share.selection-evidence.v1',code,generation:report.generation,day:report.day,sourceId:report.sourceId,asOf:report.asOf,status,reason})});
+ f.setResponse(async path=>{
+  const {pathname,searchParams}=new URL(path,'https://books.invalid');
+  if(pathname.endsWith('/workbench'))return {ok:true,json:async()=>clone(payload)};
+  if(pathname.endsWith('/symbol-search'))return {ok:true,json:async()=>lookupPayload([{code,name:'盐湖股份'}])};
+  assert.equal(pathname,'/api/a-share-daily/selection-evidence');
+  assert.equal(searchParams.get('code'),code);
+  if(searchParams.get('generation')===previous.generation)return new Promise(resolve=>{answerPrevious=resolve;});
+  assert.equal(searchParams.get('generation'),payload.close.data.generation);
+  return response(payload.close.data,'missing_data','新批次未取得当日日线。');
+ });
+ await f.component.refresh();
+ f.change('query','000792');await runSymbolLookup(f);
+ assert.equal(evidenceCalls(f).length,1);
+ assert.equal(typeof answerPrevious,'function');
+ assert.match(f.el('symbol-lookup').textContent,/正在核对.*逐股证据/);
+ payload=JSON.parse(JSON.stringify(payload).replaceAll(previous.generation,'2026-11-25-456'));
+ await f.component.refresh();await settle();
+ assert.equal(evidenceCalls(f).length,2);
+ assert.equal(evidenceCalls(f)[0].init.signal.aborted,true);
+ assert.equal(lookupCalls(f).length,1);
+ assert.match(f.el('symbol-lookup').textContent,/资料不足.*新批次未取得当日日线/);
+ answerPrevious(response(previous,'checked','旧批次完成规则核验。'));await settle();
+ assert.match(f.el('symbol-lookup').textContent,/新批次未取得当日日线/);
+ assert.doesNotMatch(f.el('symbol-lookup').textContent,/旧批次完成/);
+});
 test('institution filter recognizes explicit institution classes but preserves ordinary shareholder and repurchase notices only as public evidence',async t=>{
  const f=fixture();t.after(()=>f.component.destroy());const data=envelope(),event={id:'fact',code:'600000.SH',title:'真实公开披露',url:'https://static.cninfo.com.cn/finalpage/2026-11-25/123.PDF',sourceDate:'2026-11-25',publishedAt:null,precision:'day',firstSeenAt:'2026-11-25T08:00:00Z',summary:'仅说明公告事实，不推断机构买入。'};data.institutions={status:'ready',checkedAt:event.firstSeenAt,byCode:{'600000.SH':[]}};
  for(const kind of ['other','shareholder_increase','shareholder_holding','shareholder_decrease','repurchase','employee_share_plan']){data.institutions.byCode['600000.SH']=[{...event,kind}];f.setPayload(data);await f.component.refresh();f.change('strategy','institution');assert.equal(cards(f).length,0,kind);f.change('strategy','all');const card=cards(f).find(card=>part(card,'code').textContent==='600000.SH');assert.match(part(card,'institution-body').textContent,/真实公开披露/);assert.equal(part(card,'institution').querySelector('summary').textContent,'公开披露');}
@@ -461,6 +523,44 @@ test('unavailable response retains a successful phase without copying it into th
 });
 test('expired conditions leave the current pool but retain dated ledger and available 3-day tracking',async t=>{
  const f=fixture();t.after(()=>f.component.destroy());await f.component.refresh();f.setNow('2026-11-26T01:30:00Z');f.change('query','');assert.equal(cards(f).length,0);assert.match(f.el('empty').textContent,/已过期/);assert.equal(f.component.getState().reports.close.current.length,2);f.click('tracking-tab');assert.equal(f.el('tracking-rows').children.length,2);
+});
+test('expired candidate toggle preserves the morning zero and returns to the current view',async t=>{
+ const f=fixture();t.after(()=>f.component.destroy());f.setNow('2026-11-26T01:35:00Z');await f.component.refresh();
+ assert.equal(cards(f).length,0);
+ assert.match(f.el('count').textContent,/0 只/);
+ assert.equal(f.el('past').hidden,false);
+ assert.equal(f.el('past').getAttribute('aria-pressed'),'false');
+ assert.equal(f.el('past').textContent,'查看已过期候选');
+ f.click('past');
+ assert.equal(f.el('past').getAttribute('aria-pressed'),'true');
+ assert.match(f.el('count').textContent,/已过期.*2 只/);
+ assert.equal(cards(f).length,2);
+ assert.ok(cards(f).every(card=>part(card,'stage').textContent.startsWith('已过期')));
+ assert.equal(f.el('empty').hidden,true);
+ f.click('past');
+ assert.equal(f.el('past').getAttribute('aria-pressed'),'false');
+ assert.equal(cards(f).length,0);
+ assert.match(f.el('empty').textContent,/已过期/);
+ assert.equal(f.calls.length,1);
+});
+test('same-day worker progress is separate from the last published dated batch',async t=>{
+ const f=fixture();t.after(()=>f.component.destroy());f.setNow('2026-11-26T08:00:00Z');
+ const data=envelope();data.a14={status:'ready',data:report('a14')};
+ data.progress={daily:{day:'2026-11-26',status:'running',stage:'collecting',startedAt:'2026-11-26T07:10:00Z',total:3460,checked:300},
+  a14:{day:'2026-11-26',status:'failed',startedAt:'2026-11-26T06:07:00Z',finishedAt:'2026-11-26T06:07:45Z'},
+  closeCoverage:{...batch(),total:3460,ready:3455,missing:5}};
+ f.setPayload(data);await f.component.refresh();
+ assert.equal(f.el('today-date').textContent,'2026-11-26');
+ assert.equal(f.el('today-close').dataset.status,'running');
+ assert.match(f.el('today-close').textContent,/读取收盘日线.*300\/3,460/);
+ assert.match(f.el('today-close-detail').textContent,/上次发布 2026-11-25.*有效日线 3,455\/3,460.*条件已过期/);
+ assert.equal(f.el('today-a14').dataset.status,'failed');
+ assert.match(f.el('today-a14-detail').textContent,/上次发布 2026-11-25.*条件已过期/);
+ f.change('phase','a14');
+ assert.match(f.el('date').textContent,/2026-11-25/);
+ assert.equal(f.el('today-close').dataset.status,'running');
+ assert.equal(f.el('today-a14').dataset.status,'failed');
+ assert.equal(f.calls.length,1);
 });
 test('expiry timer removes B at the exact deadline even while the next report request is still pending',async t=>{
  const f=fixture();t.after(()=>f.component.destroy());await f.component.refresh();let release;f.setResponse(()=>new Promise(resolve=>release=resolve));const pending=f.component.refresh();const timer=[...f.timeouts.values()].find(timer=>timer.ms>10000);assert.ok(timer);assert.equal(f.component.getState().loading,true);f.setNow('2026-11-26T01:30:00Z');timer.fn();assert.equal(cards(f).length,0);assert.match(f.el('empty').textContent,/已过期/);assert.equal(f.calls.length,2);release({ok:false,status:503});await pending;assert.equal(cards(f).length,0);assert.equal(f.component.getState().reports.close.current.length,2);

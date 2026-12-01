@@ -170,6 +170,54 @@ test('newer intraday wait and final failure retain the old marked snapshot and e
   await save(status,{status:'failed',day:'2026-11-20',error:'旧失败'});
   assert.equal((await readStockDesk({dir:f.dir,now:checked})).a14.status,'ready');
 });
+test('workbench progress separates collection counts, calculation stages and intraday requests from published coverage',async t=>{
+  const f=await fixture(t);await f.publish();
+  const today='2026-11-23',checkAt=Date.parse(today+'T08:30:00Z');
+  const dailyPath=join(f.dir,'status.json'),deskPath=join(f.dir,directoryName,'status.json'),a14Path=join(f.dir,'intraday-preselection-v1','status.json');
+  const daily={day:today,status:'running',stage:'collecting',startedAt:today+'T07:10:00Z',finishedAt:null,checked:55,total:1000,ready:49,missing:6,requests:2,currentCode:'600050.SH',errorDetails:{body:'private'}};
+  const desk={day:today,status:'running',stage:'market-position',startedAt:today+'T07:40:00Z',finishedAt:null,checked:100,total:1000,ready:100,missing:0,extra:'private'};
+  const a14={day:today,status:'waiting_source',startedAt:today+'T06:00:30Z',finishedAt:today+'T06:02:00Z',requests:2,total:10,checked:5,ready:3,missing:2,error:'等待报价'};
+  await Promise.all([save(dailyPath,{attempt:daily}),save(deskPath,desk),save(a14Path,a14)]);
+  const checked=await readStockDesk({dir:f.dir,now:checkAt});
+  assert.deepEqual(checked.progress,{
+    daily:{day:today,status:'running',stage:'collecting',startedAt:daily.startedAt,finishedAt:null,checked:55,total:1000,ready:49,missing:6},
+    desk:{day:today,status:'running',stage:'market-position',startedAt:desk.startedAt,finishedAt:null,checked:100,total:1000,ready:null,missing:null},
+    a14:{day:today,status:'waiting_source',stage:null,startedAt:a14.startedAt,finishedAt:a14.finishedAt,checked:null,total:null,ready:null,missing:null},
+    closeCoverage:{day,generation:batch.generation,total:1000,ready:900,missing:100}
+  });
+  assert.equal(checked.close.data.generation,batch.generation);
+  assert.deepEqual(checked.attempt,desk);
+  assert.deepEqual(checked.a14.attempt,a14);
+
+  await save(dailyPath,{attempt:{...daily,status:'no_new_day',stage:'waiting',finishedAt:today+'T08:20:00Z',checked:0,ready:0,missing:0}});
+  const repeated=(await readStockDesk({dir:f.dir,now:checkAt})).progress.daily;
+  assert.equal(repeated.status,'no_new_day');
+  assert.deepEqual([repeated.checked,repeated.total,repeated.ready,repeated.missing],[null,null,null,null]);
+});
+test('unverified dates, progress tallies and cross-batch completion cannot establish workbench coverage',async t=>{
+  const f=await fixture(t);await f.publish();
+  const today='2026-11-23',checkAt=Date.parse(today+'T08:30:00Z');
+  await Promise.all([
+    save(join(f.dir,'status.json'),{attempt:{day:today,status:'running',stage:'collecting',startedAt:today+'T07:10:00Z',checked:50,total:1000,ready:55,missing:6}}),
+    save(join(f.dir,directoryName,'status.json'),{day:today,status:'running',stage:'decision-context',startedAt:today+'T08:40:00Z',checked:100,total:1000}),
+    save(join(f.dir,'intraday-preselection-v1','status.json'),{day:'2026-11-31',status:'waiting_source',startedAt:today+'T06:00:30Z',finishedAt:today+'T06:02:00Z'})
+  ]);
+  const computed=await readStockDesk({dir:f.dir,now:checkAt});
+  assert.equal(computed.progress.daily.checked,50);
+  assert.equal(computed.progress.daily.ready,null);
+  assert.equal(computed.progress.daily.missing,null);
+  assert.equal(computed.progress.desk,null);
+  assert.equal(computed.progress.a14,null);
+  assert.equal(computed.progress.closeCoverage.day,day);
+  await save(join(f.target,'complete.json'),{...batch,completed:true,ready:901,missing:100});
+  const unmatched=await readStockDesk({dir:f.dir,now:checkAt});
+  assert.equal(unmatched.close.status,'ready');
+  assert.equal(unmatched.progress.closeCoverage,null);
+  await save(join(f.target,'complete.json'),{...batch,completed:true,generation:today+'-123',day:today});
+  const mismatched=await readStockDesk({dir:f.dir,now:checkAt});
+  assert.equal(mismatched.close.data,null);
+  assert.equal(mismatched.progress.closeCoverage,null);
+});
 test('unreadable desk progress never blocks independent published reports',async t=>{
   const f=await fixture(t);await f.publish();await publishA14(f.dir);
   const status=join(f.dir,directoryName,'status.json'),when=Date.parse('2026-11-23T08:00:00Z');

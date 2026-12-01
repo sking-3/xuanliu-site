@@ -313,7 +313,7 @@ export function createApp({ dbFile = ':memory:', siteDir = DEFAULT_SITE_DIR, aSh
     if (!schemeApi) schemeApi = createSchemeApi({store: createSchemeStore({db, model: requireModule(join(siteDir, 'control/model.js')), patterns: requireModule(join(siteDir, 'screening/trend-patterns.js'))}), directory: aShareDir, schedule: scheduleScheme});
     return schemeApi;
   }
-  const aShareCache = createAShareCache({directory:aShareDir});
+  const aShareCache = createAShareCache({directory:aShareDir,siteDir:resolve(siteDir)});
   const usSelectionCache = createUSSelectionCache({directory:process.env.BOOKS_US_SELECTION_DIR || '/var/lib/books/us-selection'});
   const homeRanking = createHomeRanking({siteDir:resolve(siteDir)});
   const homeMovers = createHomeMovers({siteDir:resolve(siteDir)});

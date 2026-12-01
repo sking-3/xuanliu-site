@@ -114,10 +114,49 @@ function projectA14(value,close,now){
   return {...value,data:{...value.data,current,tracks:value.data.tracks.map(track=>({...track,observations:observation(track)})),observationDay:close?.day||null,observationGeneration:close?.generation||null,observationAsOf:close?.asOf||null,servedAt:new Date(now).toISOString(),liveCandidateCount:current.filter(row=>row.active).length,liveQualifiedCount:0}};
 }
 
+const progressStatuses={
+  daily:['running','complete','no_new_day','waiting_source','failed'],
+  desk:['running','complete','failed'],
+  a14:['running','closed','complete','no_new_snapshot','waiting_source','held','failed']
+};
+const progressStages={
+  daily:['calendar','market','indices','collecting','precomputing','pattern-statistics','entry-current','viprasol-study','viprasol-recompute','published','waiting','capacity'],
+  desk:['institutions','desk-watches','tracking','opportunity-tracking','market-preference','market-position','decision-analogues','decision-context','card-evidence','published'],
+  a14:[]
+};
+const boundedCount=(value,total)=>Number.isSafeInteger(value)&&value>=0&&value<=total;
+function progressTime(value,now){
+  const time=typeof value==='string'&&/(?:Z|[+-]\d{2}:\d{2})$/.test(value)?Date.parse(value):NaN;
+  return Number.isFinite(time)&&time<=now?value:null;
+}
+function attemptProgress(value,kind,now){
+  if(!progressStatuses[kind].includes(value?.status)||!day(value.day)||value.day>cnDay(now))return null;
+  const {status}=value,stage=progressStages[kind].includes(value.stage)?value.stage:null;
+  const startedAt=progressTime(value.startedAt,now),finishedAt=progressTime(value.finishedAt,now);
+  if(value.startedAt!=null&&!startedAt||value.finishedAt!=null&&!finishedAt)return null;
+  if(finishedAt&&startedAt&&Date.parse(finishedAt)<Date.parse(startedAt))return null;
+  if((finishedAt||startedAt)&&value.day>cnDay(Date.parse(finishedAt||startedAt)))return null;
+  const dailyCounts=kind==='daily'&&(stage==='collecting'&&['running','failed'].includes(status)||stage==='published'&&status==='complete');
+  const deskCounts=kind==='desk'&&stage&&stage!=='institutions'&&stage!=='published'&&['running','failed'].includes(status);
+  const total=(dailyCounts||deskCounts)&&Number.isSafeInteger(value.total)&&value.total>0?value.total:null;
+  const checked=total!==null&&boundedCount(value.checked,total)?value.checked:null;
+  const split=dailyCounts&&checked!==null&&boundedCount(value.ready,checked)&&boundedCount(value.missing,checked)&&value.ready+value.missing===checked;
+  return {day:value.day,status,stage,startedAt,finishedAt,checked,total,ready:split?value.ready:null,missing:split?value.missing:null};
+}
+
+function publishedCoverage(completion){
+  const {day,generation,total,ready,missing}=completion;
+  if(!Number.isSafeInteger(total)||total<1||!boundedCount(ready,total)||missing!==undefined&&missing!==total-ready)return null;
+  return {day,generation,total,ready,missing:total-ready};
+}
+
 /** Read-only presentation: never starts collectors, rewrites a frozen episode, or grants eligibility. */
 export async function readStockDesk({dir,now=Date.now()}={}){
-  let close={status:'unavailable',data:null},a14,institutions;
-  const attempt=await optional(join(dir,directoryName,'status.json')).catch(()=>null);
+  let close={status:'unavailable',data:null},a14,institutions,closeCoverage=null;
+  const [attempt,daily]=await Promise.all([
+    optional(join(dir,directoryName,'status.json')).catch(()=>null),
+    optional(join(dir,'status.json')).catch(()=>null)
+  ]);
   try{const value=await readInstitutionDisclosures({dataDir:dir});institutions={...value,status:['complete','partial'].includes(value.status)?'ready':['held','failed'].includes(value.status)?value.status:'held',partial:value.status==='partial'};}
   catch(error){institutions={status:'failed',checkedAt:null,byCode:{},reason:error.message};}
   if(attempt?.institutions?.status==='failed'&&(!institutions.checkedAt||Date.parse(attempt.institutions.checkedAt)>=Date.parse(institutions.checkedAt)))institutions={...institutions,...attempt.institutions};
@@ -141,10 +180,10 @@ export async function readStockDesk({dir,now=Date.now()}={}){
         }
       }catch{view.cardEvidence=null;}
       close={status:'ready',data:view};
+      closeCoverage=publishedCoverage(complete);
     }
   }catch(error){close={status:'unavailable',data:null,reason:error.message};}
   if(!Object.hasOwn(close,'reason')){
-    const daily=await optional(join(dir,'status.json')).catch(()=>null);
     const [issue]=[attempt,daily?.attempt].filter(item=>{
       if(!item||typeof item.finishedAt!=='string')return false;
       const finishedAt=Date.parse(item.finishedAt);
@@ -160,7 +199,12 @@ export async function readStockDesk({dir,now=Date.now()}={}){
     }
   }
   try{a14=projectA14(await readA14(dir,now),close.data,now);}catch(error){a14={status:'unavailable',reason:error.message,data:null};}
-  return {schema,close,a14,institutions,attempt};
+  return {schema,close,a14,institutions,attempt,progress:{
+    daily:attemptProgress(daily?.attempt,'daily',now),
+    desk:attemptProgress(attempt,'desk',now),
+    a14:attemptProgress(a14.attempt,'a14',now),
+    closeCoverage
+  }};
 }
 
 /** Only a published frozen 14:00 row can expose its derived chart; raw quote archives stay private. */

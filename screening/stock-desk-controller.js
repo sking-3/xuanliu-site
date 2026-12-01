@@ -9,6 +9,8 @@
  const breakthroughLabel='B 突破观察价',invalidationLabel='S 失效参考位';
  const phaseLabels={close:'收盘',a14:'14:00'},strategies=['all','trend','short-term','institution','t-plan'];
  const pageSizes={candidates:12,tracking:30};
+ const calendar=typeof module==='object'&&module.exports?require('../market-calendar.js'):globalThis.BooksMarketCalendar;
+ const progressView=typeof module==='object'&&module.exports?require('./stock-desk-progress.js'):globalThis.BooksStockDeskProgress;
  const contextKinds=['trend-pullback','trend-continuation','range-support','support-reclaim'];
  const eventKinds={repurchase:'回购',shareholder_increase:'股东增持',shareholder_decrease:'股东减持',research_visit:'机构调研'};
  const finite=Number.isFinite,time=value=>typeof value==='string'&&finite(Date.parse(value));
@@ -157,6 +159,7 @@
  const markets={SSE:'SH',SHSE:'SH',SH:'SH',SZSE:'SZ',SZ:'SZ',BSE:'BJ',BJ:'BJ'};
  const searchText=value=>String(value??'').normalize('NFKC').trim().toUpperCase();
  const compact=value=>value.replace(/\s+/g,'');
+ const mainBoardCode=/^(?:(?:600|601|603|605)\d{3}\.SH|(?:000|001|002|003)\d{3}\.SZ)$/;
  function stockMatcher(query){
   const value=searchText(query),needle=compact(value);
   if(!needle)return ()=>true;
@@ -212,7 +215,7 @@
   const el=id=>doc.getElementById('stock-desk'+(id?'-'+id:'')),env=doc.defaultView||globalThis;
   if(!el(''))return null;
   const now=options.now||Date.now,listeners=[];
-  const state={reports:{close:null,a14:null},slots:{close:{status:'unavailable'},a14:{status:'not_collected'}},institutions:{status:'not_collected',byCode:{}},phase:'close',phaseExplicit:false,tab:'candidates',pages:{candidates:1,tracking:1},strategy:'all',shape:'all',query:'',lookup:null,loading:false,error:null,readAt:null,a14Tracks:new Map(),cards:new Map(),expanded:new Map(),windows:new Map(),chartErrors:new Set()};
+  const state={reports:{close:null,a14:null},slots:{close:{status:'unavailable'},a14:{status:'not_collected'}},institutions:{status:'not_collected',byCode:{}},phase:'close',phaseExplicit:false,tab:'candidates',pages:{candidates:1,tracking:1},strategy:'all',shape:'all',query:'',lookup:null,showPast:false,progress:null,loading:false,error:null,readAt:null,a14Tracks:new Map(),cards:new Map(),expanded:new Map(),windows:new Map(),chartErrors:new Set()};
   let composing=false;
   let sequence=0,controller=null,poll=null,deadline=null,expiry=null,destroyed=false,suspended=false;
   function text(tag,value,className){const node=doc.createElement(tag);node.textContent=value;if(className)node.className=className;return node;}
@@ -445,17 +448,35 @@
    list.hidden=reasons.size===0;
    list.replaceChildren(...Array.from(reasons,([label,codes])=>text('li',label+(codes.length?'（'+codes.join('、')+'）':''))));
   }
-  function renderCandidates(report,rows,stockCount){
+  function renderProgress(){
+   const view=progressView.viewProgress({calendar,now:now(),progress:state.progress,reports:state.reports,readAt:state.readAt,loading:state.loading,error:state.error});
+   const put=(id,value)=>{const node=el(id);if(node.textContent!==value)node.textContent=value;};
+   put('today-date',view.day||'');
+   for(const phase of phases){
+    const prefix='today-'+phase,item=view[phase];
+    el(prefix).dataset.status=item.status;
+    const label=phaseLabels[phase]+(phase==='close'?'筛选':' 复核');
+    put(prefix,item.message.includes(phaseLabels[phase])?item.message:label+' · '+item.message);
+    put(prefix+'-detail',item.detail||'');
+   }
+  }
+  function renderCandidates(report,rows,stockCount,expired,hasPast){
    const groups=groupRows(rows);
    const intraday=state.phase==='a14';
    renderIntradayBatch(intraday?report:null);
-   el('count').textContent=report?(intraday?'当前显示 ':'')+stockCount+' 只 · '+rows.length+' 条条件':pendingResults();
-   el('results').replaceChildren(...pageRows('candidates',groups).map(group=>card(group.row,report,group.alternatives)));
+   el('past').hidden=!hasPast;
+   el('past').setAttribute('aria-pressed',String(state.showPast));
+   el('past').textContent=state.showPast?'返回当前有效候选':'查看已过期候选';
+   el('count').textContent=report?(state.showPast?'已过期 · ':intraday?'当前显示 ':'')+stockCount+' 只 · '+rows.length+' 条条件':pendingResults();
+   el('results').replaceChildren(...pageRows('candidates',groups).map(group=>{
+    const node=card(group.row,report,group.alternatives);
+    if(state.showPast){const stage=node.querySelector('[data-stock-desk-stage]');stage.textContent='已过期 · '+stage.textContent;}
+    return node;
+   }));
    while(state.cards.size>pageSizes.candidates*2)state.cards.delete(state.cards.keys().next().value);
    el('empty').hidden=groups.length>0;
-   const expired=report?.current.length&&!report.current.some(row=>activeAt(row,now()));
    const empty=intraday&&report?.current.length===0?'本批 14:00 没有通过复核的候选，可切换到收盘查看。':'暂无符合当前筛选条件的股票。';
-   el('empty').replaceChildren(text('p',!report?pendingResults():expired?(intraday?'本批条件已过期，可在 3日跟踪 中查看后续表现。':'本批条件已过期，等待新批次。'):state.strategy==='institution'&&state.institutions.status!=='ready'&&report.current.length?(state.institutions.reason||'机构披露尚未采集。'):empty));
+   el('empty').replaceChildren(text('p',!report?pendingResults():expired&&!state.showPast?(intraday?'本批条件已过期，可在 3日跟踪 中查看后续表现。':'本批条件已过期，等待新批次。'):state.strategy==='institution'&&state.institutions.status!=='ready'&&report.current.length?(state.institutions.reason||'机构披露尚未采集。'):empty));
   }
   function renderTracking(report,allTracks,tracks){
    const table=el('tracking-rows').parentNode,through=state.reports.close?.day||report?.observationDay;
@@ -470,8 +491,68 @@
   function cancelLookup(){
    if(!state.lookup)return;
    const {timer,deadline,controller}=state.lookup;
+   cancelEvidence(state.lookup);
    state.lookup=null;
    env.clearTimeout(timer);env.clearTimeout(deadline);controller.abort();
+  }
+  function cancelEvidence(lookup){
+   if(!lookup.evidence)return;
+   env.clearTimeout(lookup.evidence.timer);
+   lookup.evidence.controller.abort();lookup.evidence=null;
+  }
+  function stockReason(code,report){
+   if(!mainBoardCode.test(code))return '该股不在当前选股覆盖范围。工作台计算覆盖沪深主板，科创板、创业板及北交所目前不参与。';
+   if(!report)return '该时点尚无已发布批次，可以在上方查看今日任务进度。';
+   const listed=report.current.filter(row=>row.code===code),label=report.day+' '+phaseLabels[state.phase]+'批次';
+   if(listed.length){
+    if(state.tab==='tracking')return label+'曾列为候选；当前跟踪筛选没有匹配记录。';
+    const checkTime=now(),active=listed.filter(row=>activeAt(row,checkTime));
+    if(state.showPast&&active.length===listed.length)return label+'已列为候选且条件仍有效。返回当前有效候选即可查看。';
+    if(!active.length&&!state.showPast){
+     const last=Math.max(...listed.map(row=>Date.parse(row.activeUntil)));
+     return label+'曾列为候选；条件已过期'+(Number.isFinite(last)?'（截至 '+stamp(new Date(last).toISOString())+'）':'')+'，可查看已过期候选。';
+    }
+    const strategyRows=(state.showPast?listed.filter(row=>!activeAt(row,checkTime)):active).filter(row=>matchesStrategy(row,state.strategy,state.institutions));
+    const filter=strategyRows.length?'形态':'策略';
+    return label+'已列为候选，目前被'+filter+'筛选隐藏。清除筛选后可查看。';
+   }
+   if(state.phase==='a14'){
+    const missing=Array.isArray(report.missing)?report.missing:[];
+    const skipped=missing.find(item=>item?.code===code);
+    if(skipped)return label+' · '+(skipped.retryable===true?'缺少可核验报价':skipped.retryable===false?'已排除':'未复核')+'。'+skipped.reason;
+    if(Number.isInteger(report.summary?.shortlistCount)&&report.current.length+missing.length===report.summary.shortlistCount){
+     return label+'未进入冻结复核名单。此任务仅复核前一交易日形成的部分有效条件股。';
+    }
+    return label+'未找到该股复核记录，归档名单完整性待核验。';
+   }
+   return null;
+  }
+  function showEvidence(lookup){
+   if(!lookup.note||!lookup.selected)return;
+   const report=state.reports[state.phase],code=lookup.selected;
+   const write=value=>{if(lookup.note.textContent!==value)lookup.note.textContent=value;};
+   const known=stockReason(code,report);
+   if(known){cancelEvidence(lookup);write(known);return;}
+   const label=report.day+' 收盘批次',key=report.generation+':'+code;
+   if(lookup.evidence?.key===key)return;
+   cancelEvidence(lookup);
+   write('正在核对 '+label+' 的逐股证据…');
+   const evidence={key,controller:new AbortController()};lookup.evidence=evidence;
+   evidence.timer=env.setTimeout(()=>evidence.controller.abort(),10000);
+   const complete=message=>{if(state.lookup===lookup&&lookup.evidence===evidence)write(message);};
+   (async()=>{
+    try{
+     const response=await env.fetch('/api/a-share-daily/selection-evidence?'+new URLSearchParams({code,generation:report.generation}),{credentials:'same-origin',redirect:'error',signal:evidence.controller.signal});
+     if(response.status===409){complete('收盘批次刚更新，等待页面刷新后重新核验。');return;}
+     const result=response.ok?await response.json():null;
+     if(result?.schema!=='books.a-share.selection-evidence.v1'||result.code!==code||result.generation!==report.generation||
+        result.day!==report.day||result.sourceId!==report.sourceId||result.asOf!==report.asOf||typeof result.reason!=='string')throw Error('证据不可用');
+     const headings={outside_scope:'不在扫描范围',not_in_roster:'未进入冻结名册',risk_excluded:'风险名称排除',missing_data:'资料不足',checked:'本批没有生成该股候选',evidence_unavailable:'逐股证据待核验'};
+     if(!Object.hasOwn(headings,result.status))throw Error('证据状态无效');
+     complete(label+' · '+headings[result.status]+'。'+result.reason);
+    }catch{complete(label+'的逐股证据暂不可用。');}
+    finally{env.clearTimeout(evidence.timer);}
+   })();
   }
   function renderLookup(){
    const host=el('symbol-lookup'),lookup=state.lookup;
@@ -484,7 +565,7 @@
     return;
    }
    const warning=status==='ready'?'':' · 本次刷新未成功';
-   const header=text('p','公开名册'+when+warning+' · 以下股票未匹配当前筛选结果。');
+   const header=text('p',(lookup.local?'本批股票':'公开名册'+when+warning)+' · 以下股票未出现在当前结果里。');
    const list=doc.createElement('ul');
    for(const row of rows){
     const item=text('li',row.name+' '+row.code),[code,market]=row.code.split('.');
@@ -493,17 +574,30 @@
      chart.href='../chart.html?tvwidgetsymbol='+encodeURIComponent((market==='SH'?'SSE:':'SZSE:')+code);
      item.append(chart);
     }
+    if(rows.length>1){
+     const action=text('button','查原因');action.type='button';action.setAttribute('aria-label','查看'+row.name+'的筛选原因');
+     action.addEventListener('click',()=>{lookup.selected=row.code;showEvidence(lookup);});item.append(action);
+    }
     list.append(item);
    }
    const source=text('a','名册来源 ↗');source.href='https://github.com/wenyuanw/a-share-heatmap';source.target='_blank';source.rel='noopener noreferrer';
-   host.replaceChildren(header,list,source);
+   lookup.note=text('span','');
+   lookup.note.setAttribute('aria-live','polite');
+   lookup.selected=rows.length===1?rows[0].code:null;
+   host.replaceChildren(header,list,lookup.note,...(lookup.local?[]:[source]));
+   showEvidence(lookup);
   }
   function lookupMissing(hasMatch){
    const query=searchText(state.query);
    if(hasMatch||composing||query.length<2||query.length>48||doc.hidden){cancelLookup();renderLookup();return;}
-   if(query===state.lookup?.query)return;
+   const known=new Map();
+   const match=stockMatcher(query);
+   for(const row of state.reports[state.phase]?.current||[])if(match(row)&&known.size<8)known.set(row.code,{code:row.code,name:row.name});
+   const local=[...known.values()],localKey=[...known.keys()].join(',');
+   if(query===state.lookup?.query&&localKey===state.lookup.localKey){showEvidence(state.lookup);return;}
    cancelLookup();
-   const lookup={query,controller:new AbortController(),result:null};state.lookup=lookup;renderLookup();
+   const lookup={query,localKey,local:local.length>0,controller:new AbortController(),result:local.length?{status:'ready',rows:local}:null};state.lookup=lookup;renderLookup();
+   if(lookup.local)return;
    lookup.timer=env.setTimeout(async()=>{
     const unavailable={status:'unavailable',collectedAt:null,rows:[]};
     lookup.deadline=env.setTimeout(()=>lookup.controller.abort(),10000);
@@ -519,12 +613,17 @@
    },250);
   }
   function render(resetUnavailableShape=false){
-   if(!state.phaseExplicit){const next=defaultPhase(state.reports,now());if(next!==state.phase){state.phase=next;state.shape='all';state.pages={candidates:1,tracking:1};}}
+   if(!state.phaseExplicit){const next=defaultPhase(state.reports,now());if(next!==state.phase){state.phase=next;state.shape='all';state.showPast=false;state.pages={candidates:1,tracking:1};}}
    const report=state.reports[state.phase],slot=state.slots[state.phase],intraday=state.phase==='a14';
+   const sourceRows=report?.current||[],checked=now(),activeRows=[],pastRows=[];
+   for(const row of sourceRows)(activeAt(row,checked)?activeRows:pastRows).push(row);
+   if(!pastRows.length)state.showPast=false;
+   const candidateRows=state.showPast?pastRows:activeRows;
    const retained=new Set(phases.flatMap(phase=>(state.reports[phase]?.current||[]).map(row=>phase+':'+row.code)));
    for(const cache of [state.cards,state.expanded,state.windows])for(const id of cache.keys())if(!retained.has(id))cache.delete(id);
    el('').dataset.state=state.loading?'loading':state.error?'error':report?'ready':'unavailable';
    el('date').textContent=report?'数据日 '+report.day:'数据日待核验';
+   renderProgress();
    el('status').textContent=report?(intraday?'14:00 复核批次'+(report.method?.partial?' · 报价覆盖不完整':''):'收盘批次 · '+new Set(report.current.map(row=>row.code)).size+' 只候选')+(slot.status!=='ready'?' · '+reasonFor(state.phase)+' 保留上次数据。':''):pendingResults();
    el('source').textContent=report?'来源 '+report.sourceId+' · '+(intraday&&report.current.length===0?'批次时点 ':'来源时点 ')+stamp(report.asOf)+' · 计算 '+stamp(report.computedAt)+' · 页面读取 '+stamp(state.readAt):pendingResults();
    if(intraday&&report?.method?.partial&&typeof report.method.reason==='string')el('source').textContent+=' · '+report.method.reason;
@@ -534,7 +633,7 @@
    for(const key of ['phase','strategy'])el(key).value=state[key];
    if(!composing&&el('query').value!==state.query)el('query').value=state.query;
    const tracks=state.tab==='tracking'?mergeTracking(state.reports,state.phase,state.a14Tracks):[];
-   const shapes=new Map(),shapeRows=state.tab==='tracking'?tracks.map(track=>track.original):(report?.current||[]).filter(row=>activeAt(row,now()));
+   const shapes=new Map(),shapeRows=state.tab==='tracking'?tracks.map(track=>track.original):candidateRows;
    for(const row of shapeRows){
     if(!matchesStrategy(row,state.strategy,state.institutions))continue;
     for(const id of row.ruleIds){const rule=row.research?.rules?.find(rule=>rule.id===id),plan=row.research?.plan;shapes.set(row.familyId+':'+id,rule?.label||(plan?.kind===id?plan.label:id));}
@@ -547,9 +646,9 @@
    el('reset-filters').hidden=state.strategy==='all'&&state.shape==='all'&&!state.query;
    for(const tab of ['candidates','tracking']){const selected=state.tab===tab;el(tab+'-tab').disabled=false;el(tab+'-tab').setAttribute('aria-selected',String(selected));el(tab+'-tab').tabIndex=selected?0:-1;el(tab).hidden=!selected;el(tab).setAttribute('aria-busy',String(state.loading));}
    if(state.tab==='candidates'){
-    const rows=selectRows(report,state,state.institutions,now()),stockCount=new Set(rows.map(row=>row.code)).size;
+    const rows=candidateRows.filter(rowMatcher(state,state.institutions)),stockCount=new Set(rows.map(row=>row.code)).size;
     el('tracking-rows').replaceChildren();
-    renderCandidates(report,rows,stockCount);
+    renderCandidates(report,rows,stockCount,!!pastRows.length&&!activeRows.length,!!pastRows.length);
     lookupMissing(rows.length>0);
    }else{
     const matches=rowMatcher(state,state.institutions),visible=tracks.filter(track=>matches(track.original));
@@ -568,7 +667,8 @@
   }
   function dispatch(action){
    if(action.type==='tab'&&['candidates','tracking'].includes(action.value))state.tab=action.value;
-   if(action.type==='phase'&&phases.includes(action.value)){state.phase=action.value;state.phaseExplicit=true;state.shape='all';}
+   if(action.type==='phase'&&phases.includes(action.value)){state.phase=action.value;state.phaseExplicit=true;state.shape='all';state.showPast=false;}
+   if(action.type==='past'){state.showPast=!state.showPast;state.shape='all';state.pages.candidates=1;}
    if(action.type==='strategy'&&strategies.includes(action.value))state.strategy=action.value;
    if(action.type==='shape')state.shape=action.value;
    if(action.type==='query')state.query=String(action.value);
@@ -585,10 +685,17 @@
     const response=await env.fetch('/api/a-share-daily/workbench',{method:'GET',credentials:'same-origin',cache:'no-store',redirect:'error',signal:active.signal});
     if(!response.ok)throw Error('选股读取失败（HTTP '+response.status+'），保留上次结果。');
     const value=validate(await response.json(),state.reports);if(destroyed||token!==sequence)return;
-    for(const phase of phases){state.slots[phase]=value[phase];if(value[phase].data)state.reports[phase]=value[phase].data;}
+    for(const phase of phases){
+     state.slots[phase]=value[phase];
+     const next=value[phase].data;
+     if(!next)continue;
+     if(state.phase===phase&&state.reports[phase]?.generation!==next.generation)state.showPast=false;
+     state.reports[phase]=next;
+    }
     const a14=value.a14.data;
     for(const track of a14?.tracks||[])if(hasObservationBinding(a14)||!state.a14Tracks.has(track.id))state.a14Tracks.set(track.id,track);
     state.institutions=value.institutions;
+    state.progress=value.progress||null;
     if(phases.some(phase=>value[phase].status==='ready'))state.chartErrors.clear();
     state.readAt=new Date(now()).toISOString();state.error=null;
    }catch(error){if(!destroyed&&token===sequence)state.error=error.name==='AbortError'?'选股读取超时，保留上次结果。':error.message;}
@@ -601,6 +708,7 @@
   listen(el('query'),'compositionend',()=>{composing=false;dispatch({type:'query',value:el('query').value});});
   listen(el('query'),'input',event=>{if(!composing&&!event.isComposing)dispatch({type:'query',value:el('query').value});});
   listen(el('reset-filters'),'click',()=>{dispatch({type:'reset-filters'});el('query').focus();});
+  listen(el('past'),'click',()=>dispatch({type:'past'}));
   for(const tab of ['candidates','tracking']){
    listen(el(tab+'-tab'),'click',()=>dispatch({type:'tab',value:tab}));
    listen(el(tab+'-prev'),'click',()=>dispatch({type:'page',value:-1}));

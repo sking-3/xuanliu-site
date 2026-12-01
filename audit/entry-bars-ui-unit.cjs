@@ -109,8 +109,8 @@ test('batch update listeners reconcile recycled cards and cleanup leaves existin
 
 test('screening retains the latest shared UI while replacing the retired per-card evidence mount',()=>{
  const html=fs.readFileSync(require.resolve('../screening/index.html'),'utf8');
- for(const resource of ['stock-desk-controller.js','stock-selection.css','desk-skin.css','content-materials.css','books-shell.js','index-ticker.js'])assert.equal([...html.matchAll(new RegExp('(?:href|src)="(?:\\.\\./)?'+resource.replaceAll('.','\\.')+'\\?','g'))].length,1,resource);
- for(const resource of ['entry-bars.css','entry-bars-controller.js','pattern-regimes-controller.js','selection-shell.js','home-daily-movers.js','market-calendar.js','market-pool.js','technical-screen.js','trend-screen.js','trend-patterns.js','control/model.js','stock-charts.js','strength-selection.js','books-data-visuals.js','books-data-visuals.css'])assert.equal([...html.matchAll(new RegExp('(?:href|src)="(?:\\.\\./)?'+resource.replaceAll('.','\\.')+'\\?','g'))].length,0,resource);
+ for(const resource of ['stock-desk-controller.js','stock-desk-progress.js','market-calendar.js','stock-selection.css','desk-skin.css','content-materials.css','books-shell.js','index-ticker.js'])assert.equal([...html.matchAll(new RegExp('(?:href|src)="(?:\\.\\./)?'+resource.replaceAll('.','\\.')+'\\?','g'))].length,1,resource);
+ for(const resource of ['entry-bars.css','entry-bars-controller.js','pattern-regimes-controller.js','selection-shell.js','home-daily-movers.js','market-pool.js','technical-screen.js','trend-screen.js','trend-patterns.js','control/model.js','stock-charts.js','strength-selection.js','books-data-visuals.js','books-data-visuals.css'])assert.equal([...html.matchAll(new RegExp('(?:href|src)="(?:\\.\\./)?'+resource.replaceAll('.','\\.')+'\\?','g'))].length,0,resource);
  assert.match(html,/id="stock-desk-results"/);assert.match(html,/data-stock-desk-research-body/);assert.doesNotMatch(html,/id="trend-results"/);assert.match(html,/href="\.\.\/academy\/index\.html">交易员研习/);
  assert.match(html,/<button id="stock-desk-refresh"[^>]*>重新读取<\/button>\s*<section id="stock-desk-candidates"/);
 });
