@@ -10,6 +10,7 @@
 
   const SCHEMA = 'books.us.selection.v1';
   const MODES = ['short', 'value', 'dca'];
+  const shortResearchRules = { MOMENTUM_BURST: '短线动量突增', EP: '公告跳空观察' };
   const finite = Number.isFinite;
   const reasonText = reason => typeof reason === 'string' ? reason : reason.message;
   const modeRows = (snapshot, mode) => snapshot ? (mode === 'short' ? snapshot.short : mode === 'value' ? snapshot.fundamentals : snapshot.dca).rows : [];
@@ -149,7 +150,7 @@
   function taskParts(task) {
     if (!task) return [];
     const names = { not_started: '尚未运行', collecting: '采集中', computing: '计算中', ready: '已完成', complete: '已完成', idle: '已有最新批次', waiting_source: '等待来源更新', source_pending: '等待可用来源', source_blocked: '来源已停止', error: '本轮失败' };
-    const phases = { universe: '读取名册', daily_bars: '日线采集', tracking: '后续跟踪', fundamentals: '财报核对', complete: '完成' };
+    const phases = { universe: '读取名册', daily_bars: '日线采集', episodic_pivot: '核对跳空公告', tracking: '后续跟踪', fundamentals: '财报核对', complete: '完成' };
     const progress = task.progress && typeof task.progress === 'object' ? task.progress : task;
     const processed = finite(progress.processed) ? progress.processed : progress.completed;
     const total = finite(progress.total) ? progress.total : finite(progress.expected) ? progress.expected : task.expected;
@@ -390,6 +391,23 @@
       card.append(levels([['参考收盘 · USD', number(row.close)], ['买入门槛', number(reference.trigger)], ['防守位', number(reference.defense)], ['最高观察价', number(reference.maxEntry)]]));
       const m = row.metrics || {};
       card.append(node('p', (row.label || row.rule || '规则待核') + ' · ' + (row.membership === 'new' ? '新入选' : row.membership === 'continuing' ? '持续观察' : '本批观察') + ' · 20日 ' + percent(m.return20Percent, true) + ' · 相对SPY ' + percent(m.excess20Percent, true) + ' · 量比 ' + number(m.rvol) + '倍', 'us-selection-reasons'));
+      for (const hit of row.hits || []) {
+        if (!Object.hasOwn(shortResearchRules, hit.rule)) continue;
+        const evidence = [shortResearchRules[hit.rule], '突破观察价 ' + number(hit.trigger), '失效参考位 ' + number(hit.invalidation)];
+        const momentum = hit.momentum;
+        if (finite(momentum?.dayGainPercent)) evidence.push('当日涨幅 ' + percent(momentum.dayGainPercent, true));
+        if (finite(momentum?.baseWidthPercent)) evidence.push('前 3 日区间 ' + percent(momentum.baseWidthPercent));
+        if (finite(momentum?.volumeRatio)) evidence.push('成交量为前一日 ' + number(momentum.volumeRatio) + ' 倍');
+        if (finite(hit.gapPercent)) evidence.push('跳空 ' + percent(hit.gapPercent, true));
+        if (finite(hit.relativeVolume)) evidence.push('量比 ' + number(hit.relativeVolume) + '倍');
+        card.append(node('p', evidence.join(' · '), 'us-selection-reasons'));
+        if (!hit.catalyst) continue;
+        const { source, url, acceptedAt, readAt } = hit.catalyst;
+        const link = { name: (source || 'SEC EDGAR') + ' 公告 ↗', url };
+        const provenance = sources([link], { readAt });
+        if (acceptedAt) provenance.append(node('span', 'SEC 接收 ' + time(acceptedAt)));
+        card.append(provenance);
+      }
       const position = trendPosition(row);
       if (position) card.append(position);
       card.append(chart(row), followup(row), companyDetails(row));
@@ -587,6 +605,10 @@
         if (key) choices.set(key, state.mode === 'short' ? row.label || key : state.mode === 'dca' ? key === 'etf' ? 'ETF' : '个股' : sectorName(key));
         if (state.mode === 'short') for (const hit of row.hits || []) if (hit.rule) choices.set(hit.rule, hit.label || hit.rule);
       }
+      if (state.mode === 'short') {
+        const counts = state.snapshot?.short.hitCounts || {};
+        for (const [rule, title] of Object.entries(shortResearchRules)) if (finite(counts[rule])) choices.set(rule, title);
+      }
       const label = state.mode === 'short' ? '策略' : state.mode === 'value' ? '产业' : '类型';
       get('us-selection-strategy-label').textContent = label;
       select.replaceChildren();
@@ -608,6 +630,23 @@
       const samples = finite(tracking.observations) ? '累计观察' + number(tracking.observations, 0) + '条 · 观察后3日成熟' + number(tracking.matured3 || 0, 0) + '条 · B触发后3日成熟' + (finite(tracking.maturedTriggered3) ? number(tracking.maturedTriggered3, 0) + '条' : '待形成') : '';
       const triggeredReturn = finite(tracking.meanTriggeredReturn3Percent) ? 'B后3日平均 ' + percent(tracking.meanTriggeredReturn3Percent, true) : '';
       get('us-short-context').textContent = [scope.name, coverage, '数据日 ' + time(snapshot.asOf), labels[market.regime], breadth, samples, triggeredReturn].filter(Boolean).join(' · ');
+      const participation = market.breadth || {};
+      const counts = snapshot.short.hitCounts || {};
+      const event = snapshot.short.strategyStatus?.EP;
+      const research = [];
+      if (finite(participation.advancing) && finite(participation.declining) && finite(participation.unchanged)) {
+        research.push('市场广度 涨 ' + number(participation.advancing, 0) + '／跌 ' + number(participation.declining, 0) + '／平 ' + number(participation.unchanged, 0));
+      }
+      if (finite(participation.aboveMA50) && participation.total > 0) research.push('站上 MA50 ' + number(participation.aboveMA50, 0) + '／' + number(participation.total, 0));
+      if (finite(counts.MOMENTUM_BURST)) research.push(shortResearchRules.MOMENTUM_BURST + ' ' + number(counts.MOMENTUM_BURST, 0) + ' 只');
+      if (event) {
+        const eventCount = event.status !== 'unavailable' && finite(event.hitCount) ? number(event.hitCount, 0) + ' 只' : '待核';
+        research.push(shortResearchRules.EP + ' ' + eventCount);
+        if (finite(event.checkedCount) && finite(event.eligibleCount) && event.eligibleCount > 0) research.push('公告核验 ' + number(event.checkedCount, 0) + '／' + number(event.eligibleCount, 0) + ' 只');
+        if (event.status === 'partial' || event.status === 'unavailable') research.push(event.reason || (event.status === 'partial' ? '公告来源覆盖不全' : '公告来源暂不可用'));
+        else if (event.eligibleCount === 0) research.push(event.reason || '本批无符合量价条件的跳空股票');
+      }
+      get('us-short-research').textContent = research.join(' · ');
       const valueScope = snapshot.fundamentals.scope, coverageCount = valueScope?.coverage;
       get('us-value-context').textContent = [
         valueScope?.name || 'SEC公开财报研究',
@@ -661,8 +700,14 @@
       if (mode !== 'short') {
         target.replaceChildren(); renderReview(target, page);
       } else if (!rows.length) {
-        const message = group.reason || group.message || (mode === 'short' ? '当前条件下没有可观察的入场机会；可调整条件查看本批其他记录。' : '当前条件下没有研究记录；可调整条件，缺失指标仍明确留空。');
-        empty(target, group.status === 'source_pending' || group.status === 'unavailable' ? '等待可用数据批次' : '当前条件下没有结果', message);
+        const strategy = group.strategyStatus?.[state.strategy];
+        const unavailable = group.status === 'source_pending' || group.status === 'unavailable' || strategy?.status === 'unavailable';
+        const noHits = finite(group.hitCounts?.[state.strategy]) && group.hitCounts[state.strategy] === 0;
+        let title = '当前条件下没有结果';
+        if (unavailable) title = '等待可用数据批次';
+        else if (noHits) title = strategy?.status === 'partial' ? '已核验部分没有命中' : '本批没有命中';
+        const message = group.reason || group.message || ((unavailable || noHits) && strategy?.reason) || (noHits ? '选择其他策略可查看本批候选。' : '可调整条件查看本批其他记录。');
+        empty(target, title, message);
       } else target.replaceChildren(...page.rows.map(mode === 'short' ? shortCard : mode === 'value' ? valueCard : dcaCard));
       get('us-selection-count').textContent = number(rows.length, 0) + '只符合本页条件 · 本批' + number(modeRows(state.snapshot, mode).length, 0) + '条记录';
       get('us-selection-pages').hidden = state.pageSize === 'all' || page.pages <= 1;

@@ -94,6 +94,7 @@ assert.equal(ui.sourceUrl('https://user:password@example.com/'), null);
 assert.equal(ui.sourceUrl('https://www.sec.gov/Archives/'), 'https://www.sec.gov/Archives/');
 assert.ok(ui.taskParts({ status: 'collecting', processed: 50, expected: 200, phase: 'daily_bars', message: '采集中' }).includes('50/200'));
 assert.ok(ui.taskParts({ status: 'computing', progress: { processed: 3, total: 10, phase: 'tracking' } }).includes('阶段 后续跟踪'));
+assert.ok(ui.taskParts({ status: 'computing', phase: 'episodic_pivot' }).includes('阶段 核对跳空公告'));
 assert.ok(ui.taskParts({ status: 'error', error: 'HTTP 503' }).includes('失败原因 HTTP 503'));
 const idleParts = ui.taskParts({ status: 'idle', processed: 0, expected: 0, error: '保留旧失败记录' });
 assert.ok(idleParts.includes('任务 已有最新批次'));
@@ -132,6 +133,7 @@ assert.ok(html.indexOf('id="us-selection"') < html.indexOf('class="stock-public-
 assert.ok(html.includes('auth.html?next=us.html'));
 assert.ok(html.includes('value="low_multiple" selected>低倍数候选'));
 assert.ok(html.includes('value="candidate" selected>条件通过'));
+assert.match(html, /id="us-finviz-check" href="https:\/\/finviz\.com\/screener\.ashx\?v=111&amp;f=geo_usa,sh_price_o5,sh_relvol_o1\.5,ta_sma20_pa" target="_blank" rel="noopener noreferrer"/);
 const js = fs.readFileSync(path.join(__dirname, '../us-selection.js'), 'utf8');
 assert.ok(!js.includes('localStorage'), 'private results are not persisted in browser storage');
 assert.ok(!js.includes('innerHTML'), 'external company text uses DOM text nodes');
@@ -174,6 +176,45 @@ async function stateFlow() {
   assert.ok(elements.get('us-selection-source').textContent.includes('收盘时点'));
   assert.ok(!elements.get('us-selection-source').textContent.includes('源时间'));
   assert.ok(elements.get('us-short-results').textContent.includes('收盘时点'));
+  const { short } = app.state.snapshot;
+  const selector = elements.get('us-selection-strategy');
+  const research = elements.get('us-short-research');
+  app.state.snapshot.market = { breadth: { advancing: 3, declining: 2, unchanged: 1, aboveMA50: 4, total: 6 } };
+  short.hitCounts = { MOMENTUM_BURST: 0, EP: 0 };
+  short.strategyStatus = { EP: { status: 'unavailable', eligibleCount: 2, checkedCount: 0, hitCount: 0, reason: 'SEC 公告暂未读取' } };
+  elements.get('us-selection').listeners.click({ target: { closest: () => currentTab } });
+  assert.match(research.textContent, /市场广度 涨 3／跌 2／平 1.*站上 MA50 4／6.*短线动量突增 0 只.*公告跳空观察 待核.*公告核验 0／2 只/);
+  assert.ok(selector.children.some(option => option.value === 'MOMENTUM_BURST' && option.textContent === '短线动量突增'));
+  assert.ok(selector.children.some(option => option.value === 'EP' && option.textContent === '公告跳空观察'));
+  selector.listeners.change({ target: { value: 'MOMENTUM_BURST' } });
+  assert.match(elements.get('us-short-results').textContent, /本批没有命中/);
+  selector.listeners.change({ target: { value: 'EP' } });
+  assert.match(elements.get('us-short-results').textContent, /等待可用数据批次.*SEC 公告暂未读取/);
+  short.strategyStatus.EP = { status: 'partial', eligibleCount: 2, checkedCount: 1, hitCount: 0, reason: '只核验部分公告' };
+  selector.listeners.change({ target: { value: 'EP' } });
+  assert.match(elements.get('us-short-results').textContent, /已核验部分没有命中.*只核验部分公告/);
+  short.strategyStatus.EP = { status: 'empty', eligibleCount: 0, checkedCount: 0, hitCount: 0 };
+  elements.get('us-selection').listeners.click({ target: { closest: () => currentTab } });
+  assert.match(research.textContent, /本批无符合量价条件的跳空股票/);
+  assert.doesNotMatch(research.textContent, /公告核验 0／0/);
+  short.rows[0].hits = [{
+    rule: 'EP', label: '公告跳空观察', trigger: 21, invalidation: 17, gapPercent: 8, relativeVolume: 2,
+    catalyst: { source: 'SEC EDGAR', url: 'https://www.sec.gov/Archives/edgar/data/12345/', acceptedAt: '2026-11-25T15:00:00Z', readAt: '2026-11-25T22:00:00Z' }
+  }, {
+    rule: 'MOMENTUM_BURST', label: '短线动量突增', trigger: 21, invalidation: 17,
+    momentum: { dayGainPercent: 5, baseWidthPercent: 4, volumeRatio: 2.1 }
+  }];
+  short.hitCounts.EP = 1;
+  short.strategyStatus.EP = { status: 'ready', eligibleCount: 2, checkedCount: 2, hitCount: 1 };
+  selector.listeners.change({ target: { value: 'EP' } });
+  const eventCard = elements.get('us-short-results').children[0];
+  assert.equal(eventCard.dataset.usSymbol, 'FIRST', 'EP remains selectable when it is a secondary rule for the same stock');
+  assert.match(eventCard.textContent, /公告跳空观察 · 突破观察价 21 · 失效参考位 17 · 跳空 \+8% · 量比 2倍/);
+  assert.match(eventCard.textContent, /短线动量突增.*当日涨幅 \+5% · 前 3 日区间 4% · 成交量为前一日 2\.1 倍/);
+  const provenance = eventCard.children.find(child => child.textContent.includes('SEC 接收'));
+  assert.match(provenance.textContent, /SEC EDGAR 公告.*本站读取.*SEC 接收.*北京/);
+  assert.equal(provenance.children[0].href, 'https://www.sec.gov/Archives/edgar/data/12345/');
+  selector.listeners.change({ target: { value: '' } });
   app.state.snapshot.short.rows[0].close = 281.34;
   elements.get('us-selection-search').listeners.input({ target: { value: 'FIRST' } });
   elements.get('us-short-status').listeners.change({ target: { type: 'select-one', value: 'triggered' } });
@@ -321,6 +362,7 @@ async function stateFlow() {
   await app.refresh();
   assert.equal(app.state.snapshot.short.requiresAuth, true);
   assert.equal(elements.get('us-short-access').hidden, false);
+  assert.equal(elements.get('us-short-research').textContent, '', 'signing out clears market breadth and strategy counts');
   assert.ok(elements.get('us-short-results').textContent.includes('登录'));
   elements.get('us-selection').listeners.click({ target: { closest: () => valueTab } });
   assert.equal(app.state.mode, 'value');

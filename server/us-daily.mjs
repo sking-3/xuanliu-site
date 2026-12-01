@@ -8,7 +8,8 @@ import {once} from 'node:events';
 import {finished} from 'node:stream/promises';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {createTickflowUSSource,dataPolicy,sourceId} from './us-tickflow.mjs';
-import {analyzeStock,buildSelection,latestSession,needsTrendHistory,validBars} from './us-selection-engine.mjs';
+import {analyzeStock,buildSelection,latestSession,needsTrendHistory,validBars,createBreadthCounts,addBreadthStock} from './us-selection-engine.mjs';
+import {collectEpisodicCatalysts} from './us-episodic-pivot.mjs';
 import {sectorBenchmark,observeSectorPrice,evaluateSectorValue} from './us-sector-value.mjs';
 
 const require=createRequire(import.meta.url),defaultSite=resolve(dirname(fileURLToPath(import.meta.url)),'..');
@@ -97,7 +98,7 @@ export async function runDaily(options={}){
   for(const symbol of ['SPY','QQQ']){const result=referenceResult.get(symbol);benchmarks[symbol]=result?.bars||[];await archive(symbol,benchmarks[symbol],result?.fetchedAt);}
   const reference=benchmarks.SPY;if(reference.length<201||reference.at(-1).date!==target.date||benchmarks.QQQ.length<201||benchmarks.QQQ.at(-1).date!==target.date)throw Error('SPY/QQQ尚未返回目标收盘日及201根历史；本轮不发布');
   const industryReference=sectorBenchmark(reference,target.date),industryPrices=new Map();
-  const rows=[],diagnostics=[],series={},prices={},coverageMetrics={covered:0,aboveMA20:0};let fetchedAt=referenceResult.get('QQQ').fetchedAt;
+  const rows=new Map(),epCandidates=new Map(),diagnostics=[],series={},prices={},coverageMetrics=createBreadthCounts();let fetchedAt=referenceResult.get('QQQ').fetchedAt;
   for(let offset=0;offset<universe.length;offset+=50){
    options.signal?.throwIfAborted();
    const stocks=universe.slice(offset,offset+50),result=await provider.history(stocks,{...target,close:session.close});
@@ -105,20 +106,39 @@ export async function runDaily(options={}){
     const received=result.get(stock.symbol);if(!received)throw Error('美股批次响应缺少请求结果');
     if(received.fetchedAt>fetchedAt)fetchedAt=received.fetchedAt;await archive(stock.symbol,received.bars,fetchedAt);
     const analyzed=analyzeStock(stock,received.bars,reference,target.date,dataPolicy);
-    if(analyzed.diagnostic)diagnostics.push(analyzed.diagnostic);else{coverageMetrics.covered++;if(analyzed.aboveMA20)coverageMetrics.aboveMA20++;if(analyzed.row)rows.push(analyzed.row);}
-    if(analyzed.row||tracked.has(stock.symbol))series[stock.symbol]=received.bars;
+    if(analyzed.diagnostic)diagnostics.push(analyzed.diagnostic);
+    addBreadthStock(coverageMetrics,analyzed);
+    if(analyzed.row)rows.set(stock.symbol,analyzed.row);
+    if(analyzed.epCandidate)epCandidates.set(stock.symbol,stock);
+    if(analyzed.row||analyzed.epCandidate||tracked.has(stock.symbol))series[stock.symbol]=received.bars;
     const industryPrice=observeSectorPrice(received.bars,industryReference);
     if(industryPrice)industryPrices.set(stock.symbol,industryPrice);
     const last=received.bars.at(-1);if(last?.date===target.date&&last.close>0)prices[stock.symbol]={close:last.close,asOf:target.closeTime,sourceDate:target.date,sourceId,permissionsVerified:dataPolicy.permissionsVerified,derivedPublic:dataPolicy.derivedPublic,accessScope:dataPolicy.accessScope,turnover20:industryPrice?received.bars.slice(-20).reduce((sum,bar)=>sum+bar.close*bar.volume,0)/20:null};
    }
-   await progress({phase:'daily_bars',processed:Math.min(offset+50,universe.length),covered:coverageMetrics.covered,missing:diagnostics.length,candidates:rows.length,message:'采集并计算日线 '+Math.min(offset+50,universe.length)+'/'+universe.length});
+   await progress({phase:'daily_bars',processed:Math.min(offset+50,universe.length),covered:coverageMetrics.covered,missing:diagnostics.length,candidates:rows.size,message:'采集并计算日线 '+Math.min(offset+50,universe.length)+'/'+universe.length});
   }
   // Recently tracked delisted/removed symbols retain their records and are not assumed to have exited on missing data.
   for(const symbol of tracked)if(!series[symbol]){const stored=await optionalJson(join(directory,'raw/history',encodeURIComponent(symbol)+'.json.gz'));series[symbol]=stored?.bars||[];diagnostics.push({symbol,reason:'不在当前来源名册，后续行情待核'});}
   changes.end();await finished(output);changes=null;output=null;
+  if(epCandidates.size)await progress({status:'computing',phase:'episodic_pivot',message:'核对跳空候选的 SEC 公告'});
+  const sessionOpen=new Date(Date.parse(target.closeTime)-(session.earlyClose?3.5:6.5)*3600000).toISOString();
+  const previousClose=calendar.latestClosed('US',Date.parse(sessionOpen)-1)?.closeTime;
+  const collectEpisodic=options.collectEpisodic||collectEpisodicCatalysts;
+  const {bySymbol,...epStatus}=await collectEpisodic({
+   directory,candidates:[...epCandidates.values()],previousClose,sessionOpen,
+   fetch:options.fetch||fetch,now,signal:options.signal
+  });
+  for(const [symbol,catalyst] of bySymbol){
+   const stock=epCandidates.get(symbol);
+   if(!stock)continue;
+   const {row}=analyzeStock(stock,series[symbol],reference,target.date,dataPolicy,catalyst);
+   if(row)rows.set(symbol,row);
+  }
+  for(const symbol of epCandidates.keys())if(!rows.has(symbol)&&!tracked.has(symbol))delete series[symbol];
   await progress({status:'computing',phase:'tracking',message:'更新首次观察后的交易日跟踪'});
   const source={...dataPolicy,sourceTime:target.closeTime,sourceTimeKind:'scheduled_regular_close',providerPublishedAt:null,sourceBarTime:referenceResult.get('SPY').sourceBarTime||null,fetchedAt,dataAsOf:target.date,coverage:'provider_listed_equity_pool',volumeNote:'US成交量按来源股数；amount为0时用收盘价×成交量作代理，不冒充实际成交额',rawArchive:'private_incremental_gzip',collectionMode:state.collectionMode};
-  const {snapshot,ledger}=buildSelection({asOf:target.date,universe,series,benchmarks,scope,source,screenedRows:rows,coverageMetrics,diagnostics},{previousLedger,previousSnapshot,now:now()});
+  const {snapshot,ledger}=buildSelection({asOf:target.date,universe,series,benchmarks,scope,source,screenedRows:[...rows.values()],coverageMetrics,diagnostics},{previousLedger,previousSnapshot,now:now()});
+  snapshot.short.strategyStatus={EP:epStatus};
   if(options.fromCache)snapshot.recomputedFrom={generation:pointer.generation,asOf:pointer.asOf,sourceId:previousSnapshot.source.id,previousRulesVersion:previousSnapshot.version};
   const enrich=options.enrich||(await import('./us-fundamentals.mjs')).collectFundamentals;
   if(enrich){await progress({phase:'fundamentals',message:'核对公开财报与估值'});Object.assign(snapshot,await enrich({directory,universe,prices,asOf:target.date,now,onProgress:async update=>{await progress({fundamentalsProgress:update,message:typeof update==='string'?update:'核对公开财报与估值'});},fetch:options.fetch||fetch}));}

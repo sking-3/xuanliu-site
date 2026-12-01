@@ -1,7 +1,11 @@
+import {episodicPriceMatch} from './us-episodic-pivot.mjs';
+
 export const version='books.us.selection.rules.2026-11-26.v1';
 export const trendExitVersion='books.us.trend-exit.v1';
 export const horizons=[1,2,3,5,15];
 export const parameters=Object.freeze({minPrice:5,minDollarVolume20:10000000,breakVolume:1.5,maxExtension:.15,nearHigh:.03,pullbackDistanceMA20:.02,pullbackMaxExtension:.06,pullbackMaxReturn20:.15,pullbackMaxReturn5:.08,pullbackCloseLocation:.6,maxEntryATR:.5});
+const momentumParameters=Object.freeze({minGain:.04,maxBaseWidth:.15,maxAverageRange:.05,minCloseLocation:.7});
+const ruleLabels={U2:'放量突破',U3:'临近突破',PULLBACK:'趋势回踩后转强',MOMENTUM_BURST:'Stockbee 短线动能',EP:'公告跳空观察'};
 const finite=Number.isFinite,mean=a=>a.reduce((sum,x)=>sum+x,0)/a.length,round=x=>Math.round((x+Number.EPSILON)*100)/100;
 const validDate=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&finite(Date.parse(value+'T00:00:00Z'))&&new Date(value+'T00:00:00Z').toISOString().slice(0,10)===value;
 export function validBars(bars){return Array.isArray(bars)&&bars.length>0&&bars.every((b,i)=>validDate(b.date)&&(!i||b.date>bars[i-1].date)&&['open','high','low','close','volume'].every(k=>finite(b[k])&&(k==='volume'?b[k]>=0:b[k]>0))&&b.high>=Math.max(b.open,b.close)&&b.low<=Math.min(b.open,b.close));}
@@ -18,20 +22,49 @@ export function metrics(bars,benchmark){
  const exactAmount=bars.slice(-20).every(b=>finite(b.amount)&&b.amount>0);
  return {close:last.close,ma20,ma50,ma50Up:ma50>mean(closes.slice(-51,-1)),rvol:last.volume/mean(bars.slice(-21,-1).map(b=>b.volume)),high20:Math.max(...bars.slice(-21,-1).map(b=>b.high)),return20Percent:(last.close/bars.at(-21).close-1)*100,return5Percent:(last.close/bars.at(-6).close-1)*100,excess20Percent:start&&end?(last.close/bars.at(-21).close-end/start)*100:null,atr14:atr,atrMethod:'wilder_true_range_14',dollarVolume20Proxy:mean(bars.slice(-20).map(b=>b.close*b.volume)),dollarVolume20:exactAmount?mean(bars.slice(-20).map(b=>b.amount)):null,turnoverMethod:exactAmount?'provider_amount':'close_times_provider_volume_proxy'};
 }
-export function classify(bars,reference){
+function momentumBurst(bars) {
+ const last=bars.at(-1),prior=bars.at(-2),base=bars.slice(-4,-1),range=last.high-last.low;
+ if(last.close<prior.close*(1+momentumParameters.minGain)||last.volume<=prior.volume||range<=0)return null;
+ const baseHigh=Math.max(...base.map(bar=>bar.high)),baseLow=Math.min(...base.map(bar=>bar.low));
+ const baseWidth=baseHigh/baseLow-1,baseAverageRange=mean(base.map(bar=>(bar.high-bar.low)/bar.close)),closeLocation=(last.close-last.low)/range;
+ if(last.close<=baseHigh||range<=Math.max(...base.map(bar=>bar.high-bar.low))||baseWidth>momentumParameters.maxBaseWidth||baseAverageRange>momentumParameters.maxAverageRange||closeLocation<momentumParameters.minCloseLocation)return null;
+ return {dayGainPercent:(last.close/prior.close-1)*100,baseWidthPercent:baseWidth*100,baseAverageRangePercent:baseAverageRange*100,closeLocationPercent:closeLocation*100,volumeRatio:last.volume/prior.volume};
+}
+
+export function createBreadthCounts(){
+ return {covered:0,aboveMA20:0,aboveMA50:0,advancing:0,declining:0,unchanged:0};
+}
+
+export function addBreadthStock(counts,analyzed){
+ if(analyzed.diagnostic)return;
+ counts.covered++;
+ if(analyzed.aboveMA20)counts.aboveMA20++;
+ if(analyzed.aboveMA50)counts.aboveMA50++;
+ if(analyzed.change>0)counts.advancing++;
+ else if(analyzed.change<0)counts.declining++;
+ else counts.unchanged++;
+}
+
+export function classify(bars,reference,catalyst=null){
  const m=metrics(bars,reference),last=bars.at(-1),prior=bars.at(-2),hits=[];
  const liquidity=m.dollarVolume20??m.dollarVolume20Proxy;
  if(m.close<parameters.minPrice||liquidity<parameters.minDollarVolume20)return {metrics:m,hits,reasons:['价格或20日均成交额不满足原门槛']};
  const trend=m.close>m.ma20&&m.ma20>m.ma50&&m.ma50Up&&m.excess20Percent!==null&&m.excess20Percent>0;
- const add=(rule,label,trigger,invalidation,status)=>hits.push({rule,label,status,qualified:false,signalDate:last.date,trigger:round(trigger+.01),invalidation:round(invalidation),maxEntry:round(trigger+.01+parameters.maxEntryATR*m.atr14),researchOnly:true});
+ const add=(rule,trigger,invalidation,status,evidence)=>hits.push({rule,label:ruleLabels[rule],status,qualified:false,signalDate:last.date,trigger:round(trigger+.01),invalidation:round(invalidation),maxEntry:round(trigger+.01+parameters.maxEntryATR*m.atr14),researchOnly:true,...evidence});
  if(trend&&m.close/m.ma20-1<=parameters.maxExtension){
-  if(m.close>m.high20&&m.rvol>=parameters.breakVolume)add('U2','放量突破',m.high20,Math.min(...bars.slice(-5).map(b=>b.low)),'B');
-  if(m.close/m.high20>=1-parameters.nearHigh&&m.close/m.high20<=1)add('U3','临近突破',m.high20,Math.min(...bars.slice(-5).map(b=>b.low)),'waiting');
+  if(m.close>m.high20&&m.rvol>=parameters.breakVolume)add('U2',m.high20,Math.min(...bars.slice(-5).map(b=>b.low)),'B');
+  if(m.close/m.high20>=1-parameters.nearHigh&&m.close/m.high20<=1)add('U3',m.high20,Math.min(...bars.slice(-5).map(b=>b.low)),'waiting');
  }
- if(trend&&last.low<=m.ma20*(1+parameters.pullbackDistanceMA20)&&m.close/m.ma20<=1+parameters.pullbackMaxExtension&&last.close>prior.high&&last.close>last.open&&m.return20Percent<=parameters.pullbackMaxReturn20*100&&m.return5Percent<=parameters.pullbackMaxReturn5*100&&(last.close-last.low)/(last.high-last.low||1)>=parameters.pullbackCloseLocation)add('PULLBACK','趋势回踩后转强',last.high,last.low,'waiting');
+ if(trend&&last.low<=m.ma20*(1+parameters.pullbackDistanceMA20)&&m.close/m.ma20<=1+parameters.pullbackMaxExtension&&last.close>prior.high&&last.close>last.open&&m.return20Percent<=parameters.pullbackMaxReturn20*100&&m.return5Percent<=parameters.pullbackMaxReturn5*100&&(last.close-last.low)/(last.high-last.low||1)>=parameters.pullbackCloseLocation)add('PULLBACK',last.high,last.low,'waiting');
+ const momentum=momentumBurst(bars),epCandidate=episodicPriceMatch(bars,m);
+ if(momentum)add('MOMENTUM_BURST',last.high,last.low,'waiting',{momentum});
+ if(epCandidate&&catalyst){
+  const {source,url,acceptedAt,readAt,accession}=catalyst;
+  add('EP',last.high,last.low,'waiting',{gapPercent:epCandidate.gapPercent,relativeVolume:epCandidate.relativeVolume,catalyst:{source,url,acceptedAt,readAt,accession}});
+ }
  for(const hit of hits){if(hit.status==='B'&&m.close<hit.trigger)hit.status='waiting';}
  for(const hit of hits)if(hit.invalidation>=hit.trigger||m.close>hit.maxEntry){hit.status='invalid';hit.reason=m.close>hit.maxEntry?'已超过追价上限':'触发与失效结构无效';}
- return {metrics:m,hits,reasons:[]};
+ return {metrics:m,hits,reasons:[],epCandidate};
 }
 function followup(record,bars,dates,previous){
  const start=dates.indexOf(record.referenceDate),future=start<0?[]:dates.slice(start+1),byDate=new Map(bars.map(b=>[b.date,b])),result={};
@@ -164,9 +197,9 @@ function appendTrendRows(rows,records,series,reference,asOf){
   const record=positionFor(list);
   if(!record)continue;
   const bars=(series[symbol]||[]).filter(bar=>bar.date<=asOf),last=bars.at(-1),hasClose=last?.date===asOf&&validClose(last);
-  const label={U2:'放量突破',U3:'临近突破',PULLBACK:'趋势回踩后转强'}[record.rule]||record.rule;
+  const label=ruleLabels[record.rule]||record.rule;
   const hit={rule:record.rule,label,trackingId:record.id,trigger:record.trigger,invalidation:record.invalidation,maxEntry:record.maxEntry,
-   signalDate:record.triggerDate,status:'B',phase:'tracking',isNewB:record.triggerDate===asOf,followup:record.followup,triggerFollowup:record.triggerFollowup,trendPosition:record.trendPosition};
+   signalDate:record.triggerDate,status:'B',phase:'tracking',isNewB:record.triggerDate===asOf,followup:record.followup,triggerFollowup:record.triggerFollowup,trendPosition:record.trendPosition,...record.signalEvidence};
   const row={...hit,symbol,name:record.name||symbol,exchange:'US',asOf:last?.date||record.triggerDate,close:hasClose?last.close:null,qualified:false,trackingOnly:true,
    hits:[hit],metrics:hasClose&&bars.length>=61?metrics(bars,reference):{},bars:bars.slice(-200),membership:'continuing',reasons:['已确认B的趋势跟踪，本批未入选买入筛选']};
   show(row,list,record);rows.push(row);
@@ -189,9 +222,12 @@ export function updateTracking(previous,rows,series,reference,asOf,generatedAt,u
    if(!record){
     const status=hit.status==='B'&&!finite(closeTime)?'waiting':hit.status,isB=status==='B';
     record={id,key,symbol:row.symbol,name:row.name,rule:hit.rule,referenceDate:asOf,referenceClose:row.close,firstSeenAt:generatedAt,lastSeenAt:generatedAt,trigger:hit.trigger,invalidation:hit.invalidation,maxEntry:hit.maxEntry,status,triggerDate:isB?asOf:null,triggerClose:isB?row.close:null,triggerObservedAt:isB?generatedAt:null,checkedThrough:asOf,membership:'active',markers:isB?[{date:asOf,type:'B',price:row.close,observedAt:generatedAt,researchOnly:true,label:'当批收盘突破观察，非实际成交'}]:[]};
+    if(hit.momentum)record.signalEvidence={momentum:hit.momentum};
+    if(hit.catalyst)record.signalEvidence={catalyst:hit.catalyst,gapPercent:hit.gapPercent,relativeVolume:hit.relativeVolume};
     record.followup=followup(record,series[row.symbol],dates);record.triggerFollowup=triggeredFollowup(record,series[row.symbol],dates);
     updateTrend(record,series[row.symbol],dates,asOf,generatedAt,closeTime);records.push(record);
    }
+   Object.assign(hit,record.signalEvidence);
    record.lastSeenAt=generatedAt;hit.trackingId=record.id;hit.firstSeenAt=record.firstSeenAt;hit.frozenTrigger=record.trigger;hit.frozenInvalidation=record.invalidation;
    hit.followup=record.followup;hit.triggerFollowup=record.triggerFollowup;hit.status=record.status;hit.trigger=record.trigger;hit.invalidation=record.invalidation;hit.maxEntry=record.maxEntry;hit.signalDate=record.triggerDate||record.referenceDate;hit.isNewB=record.triggerDate===asOf;hit.phase=record.triggerDate&&record.triggerDate!==asOf?'tracking':record.status==='B'?'current_B':'waiting';
    if(record.trendPosition)hit.trendPosition=record.trendPosition;
@@ -214,27 +250,30 @@ export function buildSelection(input,{previousLedger=null,previousSnapshot=null,
  if(!validDate(asOf)||!Array.isArray(universe)||!universe.length||new Set(universe.map(s=>s.symbol)).size!==universe.length)throw Error('US universe/date is missing or duplicated');
  for(const symbol of ['SPY','QQQ'])if(!validBars(benchmarks[symbol])||benchmarks[symbol].length<201||benchmarks[symbol].at(-1).date!==asOf)throw Error(symbol+' benchmark history/date is incomplete');
  const reference=benchmarks.SPY,rows=[],diagnostics=input.diagnostics?.slice()||[],seriesForTracking={...series};
- let covered=input.coverageMetrics?.covered||0,aboveMA20=input.coverageMetrics?.aboveMA20||0;
+ const breadthCounts={...createBreadthCounts(),...input.coverageMetrics};
  if(input.screenedRows)rows.push(...input.screenedRows);
  else for(const stock of universe){
   const analyzed=analyzeStock(stock,series[stock.symbol],reference,asOf,source);
   if(analyzed.diagnostic){diagnostics.push(analyzed.diagnostic);continue;}
-  covered++;if(analyzed.aboveMA20)aboveMA20++;if(analyzed.row)rows.push(analyzed.row);
+  addBreadthStock(breadthCounts,analyzed);if(analyzed.row)rows.push(analyzed.row);
  }
  rows.sort((a,b)=>Math.abs(a.trigger/a.close-1)-Math.abs(b.trigger/b.close-1));
  const marketBenchmarks=Object.fromEntries(['SPY','QQQ'].map(symbol=>{const bars=benchmarks[symbol],closes=bars.map(b=>b.close);return [symbol,{date:asOf,close:closes.at(-1),ma20:mean(closes.slice(-20)),ma50:mean(closes.slice(-50)),ma200:mean(closes.slice(-200)),return20Percent:(closes.at(-1)/closes.at(-21)-1)*100}];}));
- const states=Object.values(marketBenchmarks).map(m=>m.close>m.ma20&&m.ma20>m.ma50?'strong':m.close<m.ma20&&m.ma20<m.ma50?'weak':'mixed'),market={regime:states.every(s=>s==='weak')?'weak':states.every(s=>s==='strong')?'strong':'mixed',benchmarks:marketBenchmarks,breadth:{aboveMA20,total:covered,percent:covered?aboveMA20/covered*100:null},usedForEligibility:false};
- const ledger=updateTracking(previousLedger,rows,seriesForTracking,reference,asOf,generatedAt,new Set(diagnostics.map(d=>d.symbol)),source.sourceTime),hitCounts={U2:0,U3:0,PULLBACK:0};for(const row of rows)if(!row.trackingOnly)for(const hit of row.hits)hitCounts[hit.rule]++;
+ const {covered,aboveMA20,aboveMA50,advancing,declining,unchanged}=breadthCounts;
+ const breadth={asOf,sourceId:source.id,basis:'tickflow_61_session_covered_cohort',aboveMA20,aboveMA50,advancing,declining,unchanged,total:covered,percent:covered?aboveMA20/covered*100:null,aboveMA50Percent:covered?aboveMA50/covered*100:null};
+ const states=Object.values(marketBenchmarks).map(m=>m.close>m.ma20&&m.ma20>m.ma50?'strong':m.close<m.ma20&&m.ma20<m.ma50?'weak':'mixed'),market={regime:states.every(s=>s==='weak')?'weak':states.every(s=>s==='strong')?'strong':'mixed',benchmarks:marketBenchmarks,breadth,usedForEligibility:false};
+ const ledger=updateTracking(previousLedger,rows,seriesForTracking,reference,asOf,generatedAt,new Set(diagnostics.map(d=>d.symbol)),source.sourceTime),hitCounts=Object.fromEntries(Object.keys(ruleLabels).map(rule=>[rule,0]));for(const row of rows)if(!row.trackingOnly)for(const hit of row.hits)hitCounts[hit.rule]++;
  ledger.sourceId=source.id;
- const snapshot={schema:'books.us.selection.v1',version,generatedAt,asOf,scope:{...scope,expected:universe.length,covered},source,market,short:{parameters,rows,hitCounts,diagnostics,status:covered?'ready':'empty',qualification:'unvalidated_research_observations',originalRulesUnchanged:true},tracking:{...ledger.summary,horizons,rows:ledger.records.map(({markers,...record})=>record)},previousAsOf:previousSnapshot?.asOf||null};
+ const snapshot={schema:'books.us.selection.v1',version,generatedAt,asOf,scope:{...scope,expected:universe.length,covered},source,market,short:{parameters,momentumParameters,rows,hitCounts,diagnostics,status:covered?'ready':'empty',qualification:'unvalidated_research_observations',originalRulesUnchanged:true},tracking:{...ledger.summary,horizons,rows:ledger.records.map(({markers,...record})=>record)},previousAsOf:previousSnapshot?.asOf||null};
  return {snapshot,ledger};
 }
 
-export function analyzeStock(stock,bars,reference,asOf,source={}){
+export function analyzeStock(stock,bars,reference,asOf,source={},catalyst=null){
  const dates=reference.slice(-61).map(b=>b.date);
  if(!validBars(bars)||bars.length<61||bars.slice(-61).some(b=>b.volume<=0)||bars.at(-1).date!==asOf||JSON.stringify(bars.slice(-61).map(b=>b.date))!==JSON.stringify(dates))return {diagnostic:{symbol:stock.symbol,reason:'缺少同日连续61根有效日线',lastDate:bars?.at(-1)?.date||null,bars:bars?.length||0}};
- const result=classify(bars,reference),aboveMA20=result.metrics.close>result.metrics.ma20;
- if(!result.hits.length)return {aboveMA20,row:null};
+ const result=classify(bars,reference,catalyst),{close,ma20,ma50}=result.metrics;
+ const observed={aboveMA20:close>ma20,aboveMA50:close>ma50,change:close-bars.at(-2).close,epCandidate:result.epCandidate||null};
+ if(!result.hits.length)return {...observed,row:null};
  const hit=result.hits.find(item=>item.status==='B')||result.hits[0];
- return {aboveMA20,row:{symbol:stock.symbol,name:stock.name||stock.symbol,exchange:stock.exchange||'US',asOf,close:result.metrics.close,rule:hit.rule,label:hit.label,status:hit.status,qualified:false,trigger:hit.trigger,invalidation:hit.invalidation,maxEntry:hit.maxEntry,hits:result.hits,metrics:result.metrics,reasons:['固定规则技术观察；尚无独立滚动验证优势','不代表实际委托或成交',...(stock.securityQualified?[]:['普通股交易资格尚未独立核验']),...(source.corporateActionsVerified?[]:['免费源历史复权因子明细不可逐笔核验'])],bars:bars.slice(-200),markers:[],followup:null}};
+ return {...observed,row:{symbol:stock.symbol,name:stock.name||stock.symbol,exchange:stock.exchange||'US',asOf,close:result.metrics.close,rule:hit.rule,label:hit.label,status:hit.status,qualified:false,trigger:hit.trigger,invalidation:hit.invalidation,maxEntry:hit.maxEntry,hits:result.hits,metrics:result.metrics,reasons:['固定规则技术观察；尚无独立滚动验证优势','不代表实际委托或成交',...(stock.securityQualified?[]:['普通股交易资格尚未独立核验']),...(source.corporateActionsVerified?[]:['免费源历史复权因子明细不可逐笔核验'])],bars:bars.slice(-200),markers:[],followup:null}};
 }

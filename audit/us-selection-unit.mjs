@@ -43,6 +43,35 @@ test('original U2 volume threshold remains strict and a fractional-high move is 
  bars.at(-1).volume=1500000;const high=Math.max(...bars.slice(-21,-1).map(bar=>bar.high));bars.at(-1).close=high+.001;bars.at(-1).high=high+.05;
  const result=classify(bars,reference).hits.find(hit=>hit.rule==='U2');assert(result);assert.equal(result.status,'waiting');assert(result.trigger>bars.at(-1).close);
 });
+test('Stockbee Momentum Burst uses a compact prior base, a 4% close and rising volume',()=>{
+ const bars=stockBars(),last=bars.at(-1),prior=bars.at(-2);
+ Object.assign(last,{open:prior.close,low:prior.close-.05,close:prior.close*1.05,high:prior.close*1.05+.03,volume:prior.volume*1.2});
+ const {snapshot,ledger}=buildSelection(input(bars),{now:clock});
+ const hit=snapshot.short.rows[0].hits.find(item=>item.rule==='MOMENTUM_BURST');
+ assert.equal(snapshot.short.hitCounts.MOMENTUM_BURST,1);
+ assert.equal(hit.status,'waiting');
+ assert.equal(hit.qualified,false);
+ assert.equal(hit.trigger,Math.round((last.high+.01)*100)/100);
+ assert.equal(hit.invalidation,Math.round(last.low*100)/100);
+ assert(hit.momentum.dayGainPercent>=4);
+ assert.deepEqual(ledger.records.find(record=>record.rule===hit.rule).signalEvidence.momentum,hit.momentum);
+ last.volume=prior.volume;
+ assert(!classify(bars,reference).hits.some(item=>item.rule==='MOMENTUM_BURST'));
+ last.volume=prior.volume*1.2;
+ bars.at(-3).high+=5;
+ assert(!classify(bars,reference).hits.some(item=>item.rule==='MOMENTUM_BURST'));
+});
+test('market breadth counts directions and averages for all date-aligned equities including non-candidates',()=>{
+ const source=input(),stock=symbol=>({symbol,name:symbol}),ahead=stockBars(),down=stockBars(),flat=stockBars();
+ const replaceClose=(bars,value)=>Object.assign(bars.at(-1),{open:value,high:value+.04,low:value-.04,close:value,volume:1});
+ replaceClose(down,down.at(-2).close-.02);replaceClose(flat,flat.at(-2).close);
+ source.universe=['UP','DOWN','FLAT','GAP'].map(stock);
+ source.series={UP:ahead,DOWN:down,FLAT:flat,GAP:ahead.slice(0,-1)};
+ const {market,scope,short}=buildSelection(source,{now:clock}).snapshot;
+ assert.equal(scope.covered,3);
+ assert.equal(short.diagnostics.length,1);
+ assert.deepEqual(market.breadth,{asOf:day,sourceId:dataPolicy.id,basis:'tickflow_61_session_covered_cohort',aboveMA20:3,aboveMA50:3,advancing:1,declining:1,unchanged:1,total:3,percent:100,aboveMA50Percent:100});
+});
 test('source date gaps, stale rows and future suffixes cannot form current qualified B signals',()=>{
  const source=input();source.series.TEST=source.series.TEST.filter((_,i)=>i!==210);const gap=buildSelection(source,{now:clock});assert.equal(gap.snapshot.short.rows.length,0);assert.equal(gap.snapshot.short.diagnostics.length,1);
  const future=input();future.series.TEST.push({...future.series.TEST.at(-1),date:'2026-11-27',close:9000,high:9001});assert.equal(buildSelection(future,{now:clock}).snapshot.short.rows.length,0);
@@ -69,6 +98,29 @@ test('worker publishes one complete immutable gzip batch, skips duplicate daily 
   const pointer=JSON.parse(await readFile(join(directory,'published.json')));assert(gunzipSync(await readFile(join(directory,pointer.snapshot))).length>0);
   assert.equal((await runDaily({directory,calendar,now:()=>time,provider})).status,'idle');
   time+=1000;const broken={...provider,async history(){throw Error('fixture source failure');}};assert.equal((await runDaily({directory,calendar,now:()=>time,provider:broken,force:true})).status,'error');assert.deepEqual(await readPublished(directory),saved);assert.match((await readState(directory)).error,/fixture/);
+ }finally{await rm(directory,{recursive:true,force:true});}
+});
+test('worker publishes an EP only after SEC verification and retains the normal breadth denominator',async()=>{
+ const directory=await mkdtemp(join(tmpdir(),'books-us-ep-worker-'));
+ try{
+  const bars=stockBars(),prior=bars.at(-2);
+  Object.assign(bars.at(-1),{open:prior.close*1.09,high:prior.close*1.12,low:prior.close*1.07,close:prior.close*1.1,volume:prior.volume*2.1});
+  const current={...provider,async history(stocks){
+   return new Map(stocks.map(({symbol})=>[symbol,{bars:symbol==='TEST'?bars:reference,fetchedAt:new Date(clock).toISOString()}]));
+  }};
+  const event={source:'SEC 8-K Item 2.02',url:'https://www.sec.gov/test',acceptedAt:'2026-11-25T13:00:00Z',readAt:new Date(clock).toISOString(),accession:'0000000001-26-000001'};
+  const completed=await runDaily({directory,calendar,now:()=>clock,provider:current,enrich:async()=>({}),collectEpisodic:async({candidates,previousClose,sessionOpen})=>{
+   assert.deepEqual(candidates.map(stock=>stock.symbol),['TEST']);
+   assert.equal(previousClose,'2026-11-24T21:00:00.000Z');
+   assert.equal(sessionOpen,'2026-11-25T14:30:00.000Z');
+   return {bySymbol:new Map([['TEST',event]]),status:'ready',eligibleCount:1,checkedCount:1,hitCount:1};
+  }});
+  assert.equal(completed.status,'ready');
+  const batch=await readPublished(directory);
+  assert.equal(batch.short.hitCounts.EP,1);
+  assert.deepEqual(batch.short.rows[0].hits.find(hit=>hit.rule==='EP').catalyst,event);
+  assert.equal(batch.short.strategyStatus.EP.checkedCount,1);
+  assert.equal(batch.market.breadth.total,1);
  }finally{await rm(directory,{recursive:true,force:true});}
 });
 test('refused sources remain held without timer retries; unverified collection policy makes no requests',async()=>{
