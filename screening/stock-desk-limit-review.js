@@ -10,6 +10,11 @@
   const stocks = field('stocks');
   const table = stocks.closest('table');
   const pages = field('prev').parentElement;
+  const ladder = field('ladder');
+  const progression = field('progression');
+  const progressionTable = field('progression-table');
+  const boardGroups = [['first-board', '首板'], ['second-board', '二板'], ['higher-board', '三板及以上'], ['unknown-board', '板数待确认']];
+  const outcomeLabels = {advanced: '晋级', touched_unsealed: '触板未封', not_touched: '未触板', unavailable: '无可比报价'};
   const number = new Intl.NumberFormat('zh-CN');
   const dateTime = new Intl.DateTimeFormat('zh-CN', {
     timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
@@ -28,22 +33,88 @@
     return observed > 1 ? `至少 ${observed} 连板` : '板数待确认';
   }
 
+  function stockLink(stock) {
+    const link = document.createElement('a');
+    link.href = '../company-dossier.html?symbol=' + encodeURIComponent(stock.code);
+    link.textContent = stock.name;
+    return link;
+  }
+
+  function boardGroup(boards) {
+    if (boards === 1) return 'first-board';
+    if (boards === 2) return 'second-board';
+    return boards > 2 ? 'higher-board' : 'unknown-board';
+  }
+
+  function showLadder(data, estimate) {
+    field('ladder-title').textContent = estimate ? '收盘近涨停梯队（估算）' : '收盘梯队';
+    const groups = boardGroups.map(([key, label]) => [key, label, data.filter(stock => stock.boardGroup === key).length]);
+    const unknown = groups[3][2];
+    const cells = groups.map(([key, label, count]) => {
+      const cell = document.createElement('div');
+      const term = document.createElement('dt');
+      const value = document.createElement('dd');
+      term.textContent = label;
+      value.textContent = key !== 'unknown-board' && unknown > 0 && count === 0 ? '—' : `${number.format(count)} 只`;
+      cell.append(term, value);
+      return cell;
+    });
+    field('ladder-counts').replaceChildren(...cells);
+    ladder.hidden = false;
+    return groups;
+  }
+
+  function showProgression(report, previousDay) {
+    progression.hidden = false;
+    progressionTable.hidden = true;
+    const status = field('progression-status');
+    if (report?.status !== 'ready') {
+      status.textContent = `${previousDay ? previousDay + ' ' : ''}缺少可用于对照的同口径收盘归档，晋级和掉队待核。`;
+      return;
+    }
+    if (report.groups.length === 0) {
+      status.textContent = `${report.previousDay} 的可比样本中没有收盘封板股票。`;
+      return;
+    }
+    const partial = report.previousStatus === 'partial' ? '前日归档覆盖不完整。' : '';
+    status.textContent = `对照 ${report.previousDay} 收盘。${partial}晋级率按今日有可比报价的前日封板股计算。展开梯队可查看个股。`;
+    const resultRows = report.groups.map(cohort => {
+      const row = document.createElement('tr');
+      const cell = row.insertCell();
+      const details = document.createElement('details');
+      const title = document.createElement('summary');
+      title.textContent = cohort.boards === null ? '板数待确认' : `${ladderLabel(cohort.boards)} → ${cohort.boards + 1} 板`;
+      const stocks = document.createElement('ul');
+      for (const stock of cohort.stocks) {
+        const item = document.createElement('li');
+        item.append(stockLink(stock), ` · ${outcomeLabels[stock.result]}`);
+        stocks.append(item);
+      }
+      details.append(title, stocks);
+      cell.append(details);
+      for (const value of [cohort.total, cohort.comparable, cohort.advanced, cohort.touchedUnsealed, cohort.notTouched, cohort.unavailable]) {
+        row.insertCell().textContent = number.format(value);
+      }
+      row.insertCell().textContent = cohort.comparable ? `${(cohort.advanced / cohort.comparable * 100).toFixed(1)}%` : '—';
+      return row;
+    });
+    field('progression-groups').replaceChildren(...resultRows);
+    progressionTable.hidden = false;
+  }
+
   function stockRow(stock) {
     const row = document.createElement('tr');
     const name = row.insertCell();
-    const link = document.createElement('a');
     const code = document.createElement('small');
-    link.href = '../company-dossier.html?symbol=' + encodeURIComponent(stock.code);
-    link.textContent = stock.name;
     code.textContent = stock.code;
-    name.append(link, ' ', code);
+    name.append(stockLink(stock), ' ', code);
     row.insertCell().textContent = stock.label;
     row.insertCell().textContent = stock.ladder;
     return row;
   }
 
   function renderRows() {
-    const list = group.value ? rows.filter(stock => stock.group === group.value) : rows;
+    const list = group.value ? rows.filter(stock => stock.group === group.value || stock.boardGroup === group.value) : rows;
     const pageCount = Math.ceil(list.length / pageSize);
     const start = page * pageSize;
     stocks.replaceChildren(...list.slice(start, start + pageSize).map(stockRow));
@@ -55,23 +126,24 @@
   }
 
   function showExact(exact) {
-    const {coverage, prior} = exact;
+    const {coverage} = exact;
     const sealed = exact.stocks.filter(stock => stock.result === 'sealed').length;
     const opened = exact.stocks.length - sealed;
     const rate = sealed + opened ? ` · 样本封板率 ${(sealed / (sealed + opened) * 100).toFixed(1)}%` : '';
     status.textContent = `收盘封板 ${number.format(sealed)} 只 · 触板未封 ${number.format(opened)} 只${rate}`;
-    const priorText = prior?.status === 'unavailable' ? ' · 前一交易日缺少同口径记录，连板待确认' :
-      ` · 前日封板中有 ${prior.comparable} 只可比，${prior.continued} 只续板`;
-    source.textContent = `腾讯行情 · 沪深主板股票池 · 收盘 ${timestamp(exact.asOf)} · 采集 ${timestamp(exact.capturedAt)}（北京） · 可比 ${number.format(coverage.comparable)}/${number.format(coverage.total)} 只${exact.status === 'partial' ? ' · 报价覆盖不完整' : ''}${priorText}`;
+    source.textContent = `腾讯行情 · 沪深主板股票池 · 收盘 ${timestamp(exact.asOf)} · 采集 ${timestamp(exact.capturedAt)}（北京） · 可比 ${number.format(coverage.comparable)}/${number.format(coverage.total)} 只${exact.status === 'partial' ? ' · 报价覆盖不完整' : ''}`;
     const data = exact.stocks.map(stock => ({
       ...stock,
       group: stock.result,
+      boardGroup: stock.result === 'sealed' ? boardGroup(stock.boards) : null,
       label: stock.result === 'sealed' ? stock.onePrice ? '收盘封板 · 一字' : '收盘封板' : '触板未封',
       ladder: stock.result === 'sealed' ? ladderLabel(stock.boards, stock.observedBoards) : '—'
     }));
     data.sort((a, b) => Number(b.group === 'sealed') - Number(a.group === 'sealed') ||
       (b.boards || b.observedBoards || 0) - (a.boards || a.observedBoards || 0) || a.code.localeCompare(b.code));
-    return {rows: data, groups: [['sealed', '收盘封板', sealed], ['touched_unsealed', '触板未封', opened]]};
+    const groups = showLadder(data, false);
+    showProgression(exact.progression, exact.previousDay);
+    return {rows: data, groups: [['sealed', '收盘封板', sealed], ['touched_unsealed', '触板未封', opened], ...groups]};
   }
 
   function showProxy(proxy) {
@@ -83,9 +155,11 @@
     const data = sections.flatMap(section => section.stocks.map(stock => ({
       ...stock,
       group: String(section.boards),
+      boardGroup: boardGroup(section.boards),
       label: '收盘近涨停',
       ladder: ladderLabel(section.boards, stock.observedConsecutiveCount)
     })));
+    showLadder(data, true);
     return {rows: data, groups: sections.map(section => [String(section.boards), ladderLabel(section.boards), section.count])};
   }
 
@@ -117,7 +191,7 @@
     wantedDay = value;
     loaded = false;
     page = 0;
-    group.parentElement.hidden = source.hidden = table.hidden = pages.hidden = true;
+    group.parentElement.hidden = source.hidden = table.hidden = pages.hidden = ladder.hidden = progression.hidden = true;
     status.textContent = '正在读取收盘归档…';
     try {
       const query = value ? '?' + new URLSearchParams({day: value}) : '';

@@ -116,6 +116,7 @@ test('admits an independently verified exact archive, with no proxy and without 
   assert.equal(response.status,'ready');assert.equal(response.proxy,null);
   assert.deepEqual(response.availableDays,['2026-11-30']);
   assert.equal(response.exact.stocks[0].sourceAt,'2026-11-30T07:00:02.000Z');
+  assert.deepEqual(response.exact.progression,{status:'missing_previous',previousDay:'2026-11-27',previousStatus:null,groups:[]});
   assert.doesNotMatch(JSON.stringify(response),/observedCodes|rawAmount|12\.34/);
   for(const broken of [{...exact,generation:'2026-11-30-99'},{...exact,basisSourceId:'other'},{...exact,status:'ready'},
     {...exact,observedCodes:['603001.SH','603001.SH']},{...exact,coverage:{...exact.coverage,requested:1}},
@@ -125,4 +126,55 @@ test('admits an independently verified exact archive, with no proxy and without 
     assert.equal(rejected.status,'not_collected');assert.equal(rejected.exact,null);
     assert.deepEqual(rejected.availableDays,[]);
   }
+});
+
+function exactRecord(batch,previousDay,observedCodes,stocks,prior={status:'unavailable',sealed:null,comparable:null,continued:null,touchedUnsealed:null}){
+  const {day,asOf,generation,sourceId:basisSourceId,total}=batch;
+  const missing=total-observedCodes.length;
+  return {schema:'books.a-share.exact-limit-recap.v1',day,asOf,generation,basisSourceId,
+    sourceId:'tencent-public-stock-quotes-v1',previousDay,capturedAt:day+'T08:30:00.000Z',status:missing?'partial':'ready',
+    coverage:{total,requested:total,comparable:observedCodes.length,missing,stale:0,untraded:0,noLimit:0,invalid:0},
+    stocks:stocks.map(stock=>({sourceAt:day+'T07:00:02.000Z',onePrice:false,...stock})),observedCodes,prior};
+}
+
+test('groups prior sealed stocks by verified board count and uses present-day quote coverage for comparable outcomes',async t=>{
+  const f=await fixture(t),friday={...records('2026-11-27').batch,total:8},monday={...records('2026-11-30').batch,total:8};
+  const codes=['603001.SH','603002.SH','603003.SH','000004.SZ','000005.SZ','000006.SZ','000007.SZ','600008.SH'];
+  const stock=(index,boards,observedBoards=boards,result='sealed')=>({code:codes[index],name:`样本 ${index+1}`,result,boards,observedBoards});
+  await Promise.all([f.save({batch:friday}),f.save({batch:monday})]);
+  await f.saveExact(exactRecord(friday,'2026-11-26',codes.slice(0,7),[
+    ...[0,1,2,3].map(index=>stock(index,1)),stock(4,2),stock(5,null,3),stock(6,null,null,'touched_unsealed')
+  ]));
+  const today=exactRecord(monday,friday.day,codes.filter((_,index)=>index!==3),[
+    stock(0,2),stock(1,null,null,'touched_unsealed'),stock(4,3),stock(5,null,4)
+  ],{status:'partial',sealed:6,comparable:5,continued:3,touchedUnsealed:1});
+  await f.saveExact(today);
+  const result=await f.read();
+  const {progression}=result.exact;
+  assert.deepEqual([progression.status,progression.previousDay,progression.previousStatus],['ready',friday.day,'partial']);
+  assert.deepEqual(progression.groups[0],{boards:1,total:4,comparable:3,advanced:1,touchedUnsealed:1,notTouched:1,unavailable:1,
+    stocks:['advanced','touched_unsealed','not_touched','unavailable'].map((outcome,index)=>({code:codes[index],name:`样本 ${index+1}`,result:outcome}))});
+  assert.deepEqual(progression.groups.slice(1).map(group=>[group.boards,group.comparable,group.advanced]),[[2,1,1],[null,1,1]]);
+  assert.doesNotMatch(JSON.stringify(result),/observedCodes|600008\.SH/);
+
+  await f.saveExact({...today,prior:{...today.prior,continued:2}});
+  assert.equal((await f.read()).exact.progression.status,'missing_previous');
+  const stocks=today.stocks.map((row,index)=>index===0?{...row,boards:3,observedBoards:3}:row);
+  await f.saveExact({...today,stocks});
+  assert.equal((await f.read()).exact.progression.status,'missing_previous');
+});
+
+test('separates a true zero prior cohort from missing exact history or a reference that skips a session',async t=>{
+  const f=await fixture(t),thursday=records('2026-11-26').batch,friday=records('2026-11-27'),monday=records('2026-11-30').batch;
+  const codes=['603001.SH','603002.SH','603003.SH','000004.SZ'];
+  const savedPrior={status:'ready',sealed:0,comparable:0,continued:0,touchedUnsealed:0};
+  await Promise.all([f.save({batch:thursday}),f.save(friday),f.save({batch:monday})]);
+  const today=exactRecord(monday,friday.batch.day,codes,[],savedPrior);
+  await f.saveExact(today);
+  assert.equal((await f.read()).exact.progression.status,'missing_previous');
+  await f.saveExact(exactRecord(friday.batch,thursday.day,codes,[]));
+  assert.deepEqual((await f.read()).exact.progression,{status:'ready',previousDay:friday.batch.day,previousStatus:'ready',groups:[]});
+  await f.saveExact(exactRecord(thursday,'2026-11-25',codes,[]));
+  await f.saveExact({...today,previousDay:thursday.day});
+  assert.equal((await f.read()).exact.progression.status,'missing_previous');
 });

@@ -1,4 +1,5 @@
 import {readdir,stat} from 'node:fs/promises';
+import {createRequire} from 'node:module';
 import {join} from 'node:path';
 import {readStoredJson} from './a-share-retention.mjs';
 import {filename as positionName,version as positionVersion} from './a-share-market-position.mjs';
@@ -12,6 +13,8 @@ const method='daily_close_ten_percent_proxy';
 const cardFile='card-evidence-v1.json',positionFile=positionName+'.json';
 const exactSchema='books.a-share.exact-limit-recap.v1',exactSource='tencent-public-stock-quotes-v1';
 const exactDirectory='limit-recap-exact-v1';
+const require=createRequire(import.meta.url);
+const {previousTradingDate}=require(process.env.BOOKS_SITE_DIR?join(process.env.BOOKS_SITE_DIR,'market-calendar.js'):'../market-calendar.js');
 const coverageKeys=['total','requested','comparable','missing','stale','untraded','noLimit','invalid'];
 const priorKeys=['sealed','comparable','continued','touchedUnsealed'];
 const dayMs=86400000;
@@ -140,6 +143,50 @@ function publicExact(value,batch,now){
     prior:{status:prior.status,...Object.fromEntries(priorKeys.map(key=>[key,prior[key]]))}};
 }
 
+function publicProgression(exact,previous,observedCodes){
+  const missing={status:'missing_previous',previousDay:exact.previousDay,previousStatus:null,groups:[]};
+  if(!previous||exact.prior.status!==previous.status)return missing;
+
+  const observed=new Set(observedCodes);
+  const todayByCode=new Map(exact.stocks.map(row=>[row.code,row]));
+  const groups=new Map(),totals={sealed:0,comparable:0,continued:0,touchedUnsealed:0};
+  for(const stock of previous.stocks){
+    if(stock.result!=='sealed')continue;
+    const {code,name,boards}=stock,today=todayByCode.get(code);
+    let group=groups.get(boards);
+    if(!group){
+      group={boards,total:0,comparable:0,advanced:0,touchedUnsealed:0,notTouched:0,unavailable:0,stocks:[]};
+      groups.set(boards,group);
+    }
+    group.total++;
+    totals.sealed++;
+    let result='unavailable';
+    if(!observed.has(code))group.unavailable++;
+    else{
+      group.comparable++;
+      totals.comparable++;
+      if(today?.result==='sealed'){
+        const nextBoards=boards===null?null:boards+1;
+        if(today.boards!==nextBoards||today.observedBoards!==stock.observedBoards+1)return missing;
+        result='advanced';
+        group.advanced++;
+        totals.continued++;
+      }else if(today?.result==='touched_unsealed'){
+        result='touched_unsealed';
+        group.touchedUnsealed++;
+        totals.touchedUnsealed++;
+      }else{
+        result='not_touched';
+        group.notTouched++;
+      }
+    }
+    group.stocks.push({code,name,result});
+  }
+  if(priorKeys.some(key=>exact.prior[key]!==totals[key]))return missing;
+  return {status:'ready',previousDay:previous.day,previousStatus:previous.status,
+    groups:[...groups.values()].sort((a,b)=>(a.boards??Infinity)-(b.boards??Infinity))};
+}
+
 async function directories(root){
   try{return await readdir(root,{withFileTypes:true});}
   catch(error){if(error.code==='ENOENT')return [];throw error;}
@@ -159,7 +206,7 @@ export async function readLimitRecap({dir,day=null,now=Date.now()}={}){
     versions.push({target,batch,evidence:{computedAt:evidence.computedAt,ladder:evidence.ladder}});available.set(batch.day,versions);
   }
   const dates=new Set(available.keys()),exactRoot=join(dir,exactDirectory,'days');
-  let exact=null;
+  let exact=null,observedCodes;
   for(const item of await directories(exactRoot)){
     const date=item.name.slice(0,-5);
     if(!item.isFile()||!item.name.endsWith('.json')||!validLimitRecapDay(date))continue;
@@ -168,10 +215,20 @@ export async function readLimitRecap({dir,day=null,now=Date.now()}={}){
     const valid=publicExact(value,batches.get(value.generation),now);
     if(!valid)continue;
     dates.add(date);
-    if(day===date||day===null&&(!exact||exact.day<date))exact=valid;
+    if(day===date||day===null&&(!exact||exact.day<date)){
+      exact=valid;observedCodes=value.observedCodes;
+    }
   }
   const availableDays=[...dates].sort().reverse(),selected=day||availableDays[0]||null;
   if(exact?.day!==selected)exact=null;
+  if(exact){
+    let prior=null;
+    if(exact.previousDay&&previousTradingDate('CN',exact.day)===exact.previousDay){
+      const priorValue=await optionalJson(join(exactRoot,exact.previousDay+'.json'));
+      if(priorValue?.day===exact.previousDay)prior=publicExact(priorValue,batches.get(priorValue.generation),now);
+    }
+    exact.progression=publicProgression(exact,prior,observedCodes);
+  }
   const response={schema,status:exact?'ready':'not_collected',day:selected,availableDays,exact,proxy:null};
   const versions=available.get(selected);
   if(!versions)return response;
