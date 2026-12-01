@@ -303,7 +303,7 @@ test('advancing the close generation aborts old industry evidence, and partial r
  f.setNow('2026-11-25T09:01:00Z');await f.component.refresh();assert.equal(combinationCalls(f).length,2);
  f.setNow('2026-11-25T09:02:00Z');await f.component.refresh();assert.equal(combinationCalls(f).length,3);
 });
-test('public roster lookup runs after debounce only for unresolved symbols and keeps results outside candidates',async t=>{
+test('public roster lookup debounces unresolved exact codes and keeps rows outside candidates',async t=>{
  const f=fixture();t.after(()=>f.component.destroy());await f.component.refresh();
  f.setResponse(async path=>{
   const q=new URL(path,'https://books.invalid').searchParams.get('q');
@@ -617,24 +617,37 @@ test('unavailable response retains a successful phase without copying it into th
 test('expired conditions leave the current pool but retain dated ledger and available 3-day tracking',async t=>{
  const f=fixture();t.after(()=>f.component.destroy());await f.component.refresh();f.setNow('2026-11-26T01:30:00Z');f.change('query','');assert.equal(cards(f).length,2);assert.ok(cards(f).every(card=>part(card,'stage').textContent.startsWith('已过期')));assert.equal(f.component.getState().reports.close.current.length,2);f.click('tracking-tab');assert.equal(f.el('tracking-rows').children.length,2);
 });
-test('latest expired candidates show automatically before the new batch and can be limited to valid conditions',async t=>{
+test('fully expired close batches retain their dated archive and roster search',async t=>{
  const f=fixture();t.after(()=>f.component.destroy());f.setNow('2026-11-26T01:35:00Z');await f.component.refresh();
- assert.equal(f.el('past').hidden,false);
- assert.equal(f.el('past').getAttribute('aria-pressed'),'true');
- assert.equal(f.el('past').textContent,'只看有效候选');
- assert.match(f.el('count').textContent,/已过期.*2 只/);
+ assert.equal(f.el('past').hidden,true);
+ assert.match(f.el('count').textContent,/当前有效 0 只.*2026-11-25 收盘归档.*2 只/);
  assert.equal(cards(f).length,2);
  assert.ok(cards(f).every(card=>part(card,'stage').textContent.startsWith('已过期')));
- assert.equal(f.el('empty').hidden,true);
- f.click('past');
- assert.equal(f.el('past').getAttribute('aria-pressed'),'false');
- assert.equal(f.el('past').textContent,'查看已过期候选');
- assert.equal(cards(f).length,0);
- assert.match(f.el('count').textContent,/0 只/);
- assert.match(f.el('empty').textContent,/已过期/);
  f.click('past');
  assert.equal(cards(f).length,2);
- assert.equal(f.calls.length,1);
+ assert.equal(f.el('empty').hidden,true);
+ f.setResponse(async()=>({ok:true,json:async()=>lookupPayload([{code:'000792.SZ',name:'盐湖股份'}])}));
+ f.change('query','000792');
+ await runSymbolLookup(f);
+ assert.match(f.el('symbol-lookup').textContent,/盐湖股份.*查看 K 线/s);
+ assert.match(f.el('count').textContent,/当前有效 0 只/);
+ assert.equal(cards(f).length,0);
+ f.click('reset-filters');
+ assert.equal(cards(f).length,2);
+});
+test('a partial name keeps matching candidates and shows other matches from the public roster',async t=>{
+ const f=fixture();t.after(()=>f.component.destroy());await f.component.refresh();
+ f.setResponse(async()=>({ok:true,json:async()=>lookupPayload([
+  {code:'600000.SH',name:'研究甲'}, {code:'000792.SZ',name:'研究丙'}
+ ])}));
+ f.change('query','研究');
+ assert.equal(cards(f).length,2);
+ await runSymbolLookup(f);
+ const panel=f.el('symbol-lookup').textContent;
+ assert.match(panel,/研究丙.*000792\.SZ/s);
+ assert.doesNotMatch(panel,/600000\.SH/);
+ assert.equal(cards(f).length,2);
+ assert.equal(lookupCalls(f).length,1);
 });
 test('desktop sorts the full candidate list, mounts a single stock card and retains the narrow card layout',async t=>{
  const f=fixture({desktop:true});t.after(()=>f.component.destroy());
@@ -752,7 +765,7 @@ test('same-batch intraday quotes update table metrics without promoting the expi
  assert.equal(f.el('live-basis').hidden,true);
 });
 test('expiry timer removes B at the exact deadline even while the next report request is still pending',async t=>{
- const f=fixture();t.after(()=>f.component.destroy());await f.component.refresh();let release;f.setResponse(()=>new Promise(resolve=>release=resolve));const pending=f.component.refresh();const timer=[...f.timeouts.values()].find(timer=>timer.ms>10000);assert.ok(timer);assert.equal(f.component.getState().loading,true);f.setNow('2026-11-26T01:30:00Z');timer.fn();assert.equal(cards(f).length,2);assert.ok(cards(f).every(card=>part(card,'stage').textContent.startsWith('已过期')));assert.equal(f.calls.length,2);f.click('past');assert.equal(cards(f).length,0);assert.match(f.el('empty').textContent,/已过期/);release({ok:false,status:503});await pending;assert.equal(cards(f).length,0);assert.equal(f.component.getState().reports.close.current.length,2);
+ const f=fixture();t.after(()=>f.component.destroy());await f.component.refresh();let release;f.setResponse(()=>new Promise(resolve=>release=resolve));const pending=f.component.refresh();const timer=[...f.timeouts.values()].find(timer=>timer.ms>10000);assert.ok(timer);assert.equal(f.component.getState().loading,true);f.setNow('2026-11-26T01:30:00Z');timer.fn();assert.equal(cards(f).length,2);assert.ok(cards(f).every(card=>part(card,'stage').textContent.startsWith('已过期')));assert.equal(f.calls.length,2);f.click('past');assert.equal(cards(f).length,2);assert.equal(f.el('past').hidden,true);release({ok:false,status:503});await pending;assert.equal(cards(f).length,2);assert.equal(f.component.getState().reports.close.current.length,2);
 });
 test('BFCache restoration demotes expired cards before a delayed refresh can resolve',async t=>{
  const f=fixture();t.after(()=>f.component.destroy());await f.component.refresh();f.env.dispatchEvent({type:'pagehide',persisted:true});assert.equal(f.timeouts.size,0);f.setNow('2026-11-26T01:30:00Z');let release;f.setResponse(()=>new Promise(resolve=>release=resolve));f.env.dispatchEvent({type:'pageshow',persisted:true});assert.equal(cards(f).length,2);assert.equal(f.component.getState().loading,true);assert.ok(cards(f).every(card=>part(card,'stage').textContent.startsWith('已过期')));release({ok:false,status:503});await settle();assert.equal(cards(f).length,2);assert.equal(f.intervals.size,1);

@@ -12,6 +12,7 @@ import { createAShareCache } from './a-share-cache.mjs';
 import { createUSSelectionCache } from './us-selection-api.mjs';
 import { createHomeRanking } from './home-ranking.mjs';
 import { createHomeMovers } from './home-movers.mjs';
+import { readFrozenSymbolSearch } from './a-share-symbol-evidence.mjs';
 import { createSchemeStore } from './a-share-schemes.mjs';
 import { createSchemeApi } from './a-share-schemes-api.mjs';
 import { spawn } from 'node:child_process';
@@ -402,6 +403,10 @@ export function createApp({ dbFile = ':memory:', siteDir = DEFAULT_SITE_DIR, aSh
           return json(res, 400, {error:'invalid_query'});
         }
         const search = await homeMovers.search(query);
+        if (!search.rows.length) {
+          const frozen = await readFrozenSymbolSearch({dir:aShareDir,siteDir:resolve(siteDir),query});
+          if (frozen && (frozen.rows.length || !search.collectedAt)) return json(res, 200, frozen);
+        }
         return json(res, search.collectedAt ? 200 : 503, search);
       }
       if (path === '/api/a-share-daily/schemes') {

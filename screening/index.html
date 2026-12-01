@@ -79,7 +79,7 @@
         <fieldset id="stock-desk-filters" class="stock-desk-filters" disabled>
           <legend class="stock-desk-sr-only">筛选候选</legend>
           <label class="stock-desk-search" for="stock-desk-query">搜索股票
-            <input id="stock-desk-query" name="query" type="search" placeholder="输入股票代码或名称" maxlength="48" autocomplete="off">
+            <input id="stock-desk-query" name="query" type="search" placeholder="输入股票代码或名称" maxlength="48" autocomplete="off" aria-controls="stock-desk-symbol-lookup">
           </label>
           <label for="stock-desk-phase">时点
             <select id="stock-desk-phase" name="phase">
@@ -101,6 +101,7 @@
           </label>
         </fieldset>
       </form>
+      <div id="stock-desk-symbol-lookup" class="stock-desk-empty" role="status" aria-label="股票名册搜索结果" hidden></div>
       <div class="stock-desk-tools">
         <details id="stock-desk-combination" class="stock-desk-tool" hidden>
           <summary>组合筛选</summary>
@@ -194,8 +195,6 @@
         </details>
         <button id="stock-desk-reset-filters" type="button" hidden>清除筛选</button>
       </div>
-      <div id="stock-desk-symbol-lookup" class="stock-desk-empty" role="status" aria-atomic="true" hidden></div>
-
       <div class="stock-desk-live-bar">
         <p id="stock-desk-live-status" class="stock-desk-source" role="status">盘中行情等待读取</p>
         <label id="stock-desk-live-basis" class="stock-desk-check" hidden><input id="stock-desk-live-toggle" type="checkbox" checked> 按盘中报价比较</label>
@@ -313,7 +312,7 @@
 <script defer src="stock-desk-table.js?v=f1c47115"></script>
 <script defer src="stock-desk-filters.js?v=desk-filters-20261201-1"></script>
 <script defer src="stock-desk-insights.js?v=73020ac0"></script>
-<script defer src="stock-desk-controller.js?v=15faa541"></script>
+<script defer src="stock-desk-controller.js?v=9a3083ea"></script>
 <script defer src="stock-desk-research.js?v=aa71dfbe"></script>
 <script defer src="stock-desk-free-research.js?v=free-research-20261201-1"></script>
 </body>

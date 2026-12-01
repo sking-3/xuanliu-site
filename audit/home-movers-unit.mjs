@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHomeMovers } from '../server/home-movers.mjs';
@@ -121,8 +122,8 @@ test('symbol search route validates one normalized query and distinguishes unava
   let calls=0,ready=true,app,offlineApp;
   try {
     globalThis.fetch=async()=>{calls++;return ready ? ok(lookupRaw) : new Response(null,{status:503});};
-    app=createApp({siteDir,avatarDirectory:scratch});
-    offlineApp=createApp({siteDir,avatarDirectory:scratch});
+    app=createApp({siteDir,aShareDir:scratch,avatarDirectory:scratch});
+    offlineApp=createApp({siteDir,aShareDir:scratch,avatarDirectory:scratch});
   } finally {
     globalThis.fetch=fetchBefore;
   }
@@ -153,4 +154,52 @@ test('symbol search route validates one normalized query and distinguishes unava
   assert.equal(unavailable.status,503);
   assert.deepEqual(unavailable.body,{...match.body,status:'unavailable',collectedAt:null,rows:[]});
   assert.equal(calls,2);
+});
+
+test('symbol search reads a same-batch frozen mainboard roster when the public roster has no answer',async t=>{
+  const directory=await mkdtemp(join(tmpdir(),'books-symbol-search-frozen-'));
+  const day='2026-11-30',generation=day+'-1796027634802',asOf=day+'T07:00:00.000Z',retrievedAt=day+'T07:03:00.000Z';
+  const identity={day,generation,asOf,sourceId:'tickflow-free-forward-v1'};
+  const published=join(directory,'generations',generation),desk=join(directory,'stock-desk-v1');
+  await mkdir(published,{recursive:true});
+  await mkdir(desk);
+  await writeFile(join(desk,'current.json'),JSON.stringify({schema:'books.a-share.desk.v1',...identity}));
+  const complete={...identity,completed:true,total:2,universePolicy:{retrievedAt}};
+  await writeFile(join(published,'complete.json'),JSON.stringify(complete));
+  const db=new DatabaseSync(join(directory,'collector.sqlite'));
+  db.exec('CREATE TABLE batches_v2(source_id TEXT,day TEXT,as_of TEXT,snapshot_json TEXT)');
+  db.prepare('INSERT INTO batches_v2 VALUES(?,?,?,?)').run(identity.sourceId,day,asOf,
+    JSON.stringify({schema:'books.a-share.universe.v1',day,retrievedAt,universe:[
+      {code:'600029.SH',name:'南方航空',sector:'private field'},
+      {code:'600519.SH',name:'旧冻结简称'}
+    ]}));
+  db.close();
+  const fetchBefore=globalThis.fetch;
+  let online,offline;
+  try{
+    const beijing={code:'833171.BJ',name:'国航远洋',exchange:'BJ'};
+    globalThis.fetch=async()=>ok({...lookupRaw,stocks:lookupRaw.stocks.slice(1).concat(beijing)});
+    online=createApp({siteDir,aShareDir:directory,avatarDirectory:directory});
+    globalThis.fetch=async()=>new Response(null,{status:503});
+    offline=createApp({siteDir,aShareDir:directory,avatarDirectory:directory});
+  }finally{globalThis.fetch=fetchBefore;}
+  t.after(async()=>{online.close();offline.close();await rm(directory,{recursive:true,force:true});});
+  async function request(query,app=online){
+    const output={};
+    await app.handle({url:'/api/a-share-daily/symbol-search?'+new URLSearchParams({q:query}),method:'GET',headers:{host:'localhost'}},{
+      writeHead(status){output.status=status;},
+      end(body){output.body=JSON.parse(body);}
+    });
+    return output;
+  }
+  const expected={status:200,body:{schema:'books.a-share.symbol-search.v1',status:'ready',scope:'sh_sz_mainboard_frozen',
+    collectedAt:retrievedAt,rows:[{code:'600029.SH',name:'南方航空'}]}};
+  assert.deepEqual(await request('ＳＨ６０００２９'),expected);
+  assert.deepEqual(await request('南方航空',offline),expected);
+  assert.deepEqual((await request('600519')).body.rows,[{code:'600519.SH',name:'贵州茅台'}]);
+  assert.deepEqual((await request('833171.BJ')).body.rows,[{code:'833171.BJ',name:'国航远洋'}]);
+  assert.deepEqual(await request('833171.BJ',offline),{...expected,body:{...expected.body,rows:[]}});
+  assert.equal((await request('不在名册')).body.scope,undefined);
+  await writeFile(join(published,'complete.json'),JSON.stringify({...complete,asOf:day+'T07:00:01.000Z'}));
+  assert.equal((await request('600029',offline)).status,503);
 });
