@@ -29,6 +29,41 @@ fills=trader/hyperliquid-fills.json
 if [[ $scope == --hyperliquid-positions ]] && git -C "$root" cat-file -e "$revision:$fills"; then
   files+=("$fills")
 fi
+if [[ $scope == --period-bundle ]]; then
+  probes=$(python3 - "$root" "$revision" <<'PY'
+import json
+import re
+import subprocess
+import sys
+
+root, revision = sys.argv[1:]
+def read(file):
+    return json.loads(subprocess.check_output(["git", "-C", root, "show", f"{revision}:trader/{file}"]))
+
+manifest = read("position-history/hyperliquid-manifest.json")
+pattern = r"position-history/hyperliquid/0x[0-9a-f]{40}/(?:index|[0-9]{4}-(?:0[1-9]|1[0-2]))\.json"
+if manifest.get("schemaVersion") != 1 or manifest.get("exchange") != "Hyperliquid":
+    raise SystemExit("Invalid committed Hyperliquid archive manifest")
+paths = set()
+for entry in manifest.get("files", []):
+    file = entry["file"]
+    if file != "hyperliquid-fills.json" and not re.fullmatch(pattern, file):
+        raise SystemExit("Invalid path in committed Hyperliquid archive manifest")
+    paths.add(file)
+for index in sorted(file for file in paths if file.endswith("/index.json")):
+    folder = index.rsplit("/", 1)[0]
+    months = [f"{folder}/{month}.json" for month in read(index)["months"]]
+    referenced = [month for month in months if month in paths and re.fullmatch(pattern, month) and month != index]
+    if referenced:
+        print("trader/" + index)
+        print("trader/" + max(referenced))
+        break
+else:
+    raise SystemExit("No committed Hyperliquid archive index with a referenced month")
+PY
+  )
+  while IFS= read -r probe; do files+=("$probe"); done <<< "$probes"
+fi
 expected=()
 for file in "${files[@]}"; do
   digest=$(git -C "$root" show "$revision:$file" | sha256sum)
