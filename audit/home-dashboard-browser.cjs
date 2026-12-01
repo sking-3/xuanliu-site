@@ -282,12 +282,16 @@ async function inspect(browser, viewport) {
 
     const geometry = await page.evaluate(() => {
       const box = el => {const {x,y,width,height} = el.getBoundingClientRect(); return {x,y,width,height};};
+      const overflow = el => ({mode:getComputedStyle(el).overflowY, extra:el.scrollHeight-el.clientHeight});
       return {width:innerWidth,scrollWidth:document.documentElement.scrollWidth,cards:[...document.querySelectorAll('.market-card-grid > .feed-card')].map(box),
         footers:[...document.querySelectorAll('#market-insights > article')].map(card=>{
           const footer=card.querySelector('.insight-footer, .sentiment-meta');
+          const content=card.querySelector('.insight-content, [data-sentiment-market]:not([hidden]) .sentiment-content');
           const frame=box(card);
-          return {rowTop:frame.y,height:frame.height,cardBottom:frame.y+frame.height,bottom:footer.getBoundingClientRect().bottom,sourceY:box(footer.querySelector('a')).y};
+          return {rowTop:frame.y,cardBottom:frame.y+frame.height,bottom:box(footer).y+box(footer).height,sourceY:box(footer.querySelector('a')).y,
+            contentBottom:box(content).y+box(content).height,cardOverflow:overflow(card),contentOverflow:overflow(content)};
         }),
+        macroHeadline:overflow(document.querySelector('#insight-macro .insight-headline')),
         radar:['[data-mover-market=a]','.radar-crypto','[data-mover-market=us]','[data-equity-watch]'].map(selector=>box(document.querySelector('.radar-stocks > '+selector))),
         quoteStages:['[data-mover-market=us]','[data-equity-watch]'].map(selector=>box(document.querySelector('.radar-stocks > '+selector+' .radar-mover-stage'))),
         overview:box(document.querySelector('#market-insights')),entries:box(document.querySelector('.home-market-entries')),macro:document.querySelector('#insight-macro').innerText};
@@ -311,12 +315,19 @@ async function inspect(browser, viewport) {
     else assert.ok(geometry.cards.every(card=>Math.abs(card.y-geometry.cards[0].y)<=1),'desktop same row');
     assert.ok(geometry.entries.y < geometry.overview.y && geometry.overview.y < geometry.cards[0].y,'market entries are above research and quotes');
     assert.equal(geometry.footers.length,4);
-    if(!mobile){
-      assert.ok(geometry.footers.every(item=>Math.abs(item.height-400)<=2),'desktop research cards use the equal 400px design');
-      assert.ok(geometry.footers.every(item=>Math.abs(item.cardBottom-geometry.footers[0].cardBottom)<=2),'desktop research cards align at the bottom');
+    if(!mobile) assert.ok(geometry.footers.every(item=>Math.abs(item.rowTop-geometry.footers[0].rowTop)<=2),'desktop research cards share one row');
+    for(const item of geometry.footers){
+      assert.ok(item.contentBottom<=item.bottom && item.bottom<=item.cardBottom,'research content and source stay inside the card');
+      for(const area of [item.cardOverflow,item.contentOverflow]) {
+        assert.equal(area.mode,'visible','research cards and their bodies do not create scroll regions');
+        assert.ok(area.extra<=2,'research content fits its natural height: '+JSON.stringify(area));
+      }
     }
+    assert.equal(geometry.macroHeadline.mode,'visible','the official macro headline is not clipped');
+    assert.ok(geometry.macroHeadline.extra<=2,'the full macro headline fits');
     for(const a of geometry.footers)for(const b of geometry.footers){
       if(Math.abs(a.rowTop-b.rowTop)>1)continue;
+      assert.ok(Math.abs(a.cardBottom-b.cardBottom)<=2,'research cards align at the height of the tallest card in the row');
       assert.ok(Math.abs(a.bottom-b.bottom)<=2,'source footers align across the row');
       if(!mobile)assert.ok(Math.abs(a.sourceY-b.sourceY)<=2,'desktop source labels align');
     }

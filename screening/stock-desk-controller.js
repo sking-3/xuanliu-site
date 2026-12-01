@@ -491,19 +491,20 @@
     put(prefix+'-detail',item.detail||'');
    }
   }
-  function boundLiveQuotes(report){
+  function boundLiveQuotes(report,local=calendar.clock('CN',now())){
    const {snapshot,byCode}=state.live;
-   const localDay=calendar.clock('CN',now())?.date;
-   return state.tab==='candidates'&&state.phase==='close'&&snapshot?.day===localDay&&
+   return calendar.inSession('CN',local)&&state.tab==='candidates'&&state.phase==='close'&&snapshot?.day===local?.date&&
     report?.generation===snapshot.generation&&report.day===snapshot.basisDay&&byCode.size>0?byCode:null;
   }
   function quoteView(report){
    const {status,snapshot,readAt,enabled,byCode}=state.live;
-   const localDay=calendar.clock('CN',now())?.date,quotes=boundLiveQuotes(report);
-   const viewStatus=snapshot&&(snapshot.day!==localDay||now()-Date.parse(snapshot.capturedAt)>8*60000)&&status==='ready'?'stale':status;
+   const local=calendar.clock('CN',now()),quotes=boundLiveQuotes(report,local);
+   const outsideSession=snapshot&&snapshot.day===local?.date&&!calendar.inSession('CN',local);
+   const delayed=snapshot&&(snapshot.day!==local?.date||now()-Date.parse(snapshot.capturedAt)>8*60000);
+   const viewStatus=outsideSession&&['ready','partial','reserved','stale'].includes(status)?'closed':delayed&&status==='ready'?'stale':status;
    const sourceAt=snapshot?.quotes.reduce((oldest,quote)=>!oldest||quote.sourceAt<oldest?quote.sourceAt:oldest,null);
    const detail=snapshot?' · '+snapshot.day+' · '+byCode.size+'/'+snapshot.total+' 只候选（请求 '+snapshot.requested+' 只） · 行情自 '+stamp(sourceAt)+' · 本站采集 '+stamp(snapshot.capturedAt):'';
-   el('live-status').textContent='盘中行情 · 腾讯 · '+liveLabels[viewStatus]+detail+(readAt?' · 页面读取 '+stamp(readAt):'');
+   el('live-status').textContent=(outsideSession?'末次盘中快照':'盘中行情')+' · 腾讯 · '+liveLabels[viewStatus]+detail+(readAt?' · 页面读取 '+stamp(readAt):'');
    el('live-basis').hidden=!quotes;
    el('live-toggle').checked=enabled;
    return quotes;
@@ -614,7 +615,9 @@
    el('past').hidden=!hasPast;
    el('past').setAttribute('aria-pressed',String(state.showPast));
    el('past').textContent=state.showPast?'只看有效候选':'查看已过期候选';
-   el('count').textContent=report?(state.showPast?'已过期 · ':intraday?'当前显示 ':'')+stockCount+' 只 · '+rows.length+' 条条件':pendingResults();
+   const count=stockCount+' 只 · '+rows.length+' 条条件';
+   const archive=report&&state.showPast?report.day+(intraday?' 14:00':' 收盘')+'归档 · 条件已过期 · ':null;
+   el('count').textContent=report?(archive??(intraday?'当前显示 ':''))+count:pendingResults();
    const quotes=state.live.enabled?live:null;
    const page=pageRows('candidates',desktop?.matches?tableView.sortCandidates(groups,state.sort.key,state.sort.direction,quotes):groups);
    const selected=desktop?.matches?page.find(group=>group.row.code===state.detailCode):null;

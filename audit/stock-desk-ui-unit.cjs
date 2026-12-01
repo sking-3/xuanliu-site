@@ -738,6 +738,16 @@ test('same-batch intraday quotes update table metrics without promoting the expi
  f.el('live-toggle').checked=false;f.el('live-toggle').dispatchEvent({type:'change'});
  assert.equal(f.el('live-price').hidden,true);
  assert.equal(f.el('table-rows').children[0].children.length,5);
+ f.el('live-toggle').checked=true;f.el('live-toggle').dispatchEvent({type:'change'});
+ assert.equal(f.el('live-price').hidden,false);
+ f.setNow('2026-11-26T07:00:00Z');await f.component.refresh();
+ assert.match(f.el('live-status').textContent,/末次盘中快照.*非交易时段.*1\/2/);
+ assert.equal(f.el('live-basis').hidden,true);
+ assert.equal(f.el('live-price').hidden,true);
+ assert.equal(f.el('table-rows').children[0].children.length,5);
+ assert.ok(f.el('table-rows').children.every(row=>row.children[2].dataset.value!=='42141'));
+ assert.match(f.el('count').textContent,/2026-11-25 收盘归档 · 条件已过期/);
+ assert.equal(f.el('live-toggle').checked,true);
  f.setNow('2026-11-27T05:11:00Z');await f.component.refresh();
  assert.equal(f.el('live-basis').hidden,true);
 });

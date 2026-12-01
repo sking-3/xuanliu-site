@@ -223,13 +223,13 @@
       "change": "Use shared warm paper tokens and a dark teal desktop masthead with quiet navigation."
     },
     "home-polish.css": {
-      "sha256": "a664c19b2e607160122db989d8802c7667a71423fb7e95bcd223b27a901eaaf2",
-      "bytes": 15760,
+      "sha256": "5206b18879580ced55ab06eef3fb126e50fcd6e8dceaaa0d3ef7cf2bb4a76fd2",
+      "bytes": 15170,
       "versions": [
-        "a664c19b"
+        "5206b188"
       ],
-      "previousSha256": "cfccd143ba5690188e47a971fd747352d2469d0db884e9d2ea39c1e859f9aeb6",
-      "change": "Improve type and color hierarchy on the research sheet while retaining equal card heights."
+      "previousSha256": "a664c19b2e607160122db989d8802c7667a71423fb7e95bcd223b27a901eaaf2",
+      "change": "Size homepage research panels to the longest content in each row and remove internal scrolling."
     },
     "home-watch-quotes.html": {
       "sha256": "e583edb27728048716199bb7dc9f42b574134425ee756e03fd73699b0b06aa19",
@@ -251,12 +251,12 @@
       ]
     },
     "index.html": {
-      "sha256": "9bd5422a897e0a3f07395bc628304b9e02cff4deca84ca9b15365ff515996548",
+      "sha256": "d30e3acc672401ee6d4c8b9c79231b00b4f7193c2e3a86580ffbd7436d313717",
       "bytes": 24778,
       "versions": [],
       "sourceSha256": "49736af6f530bd4b5b46719e756302a8f0d7972d31e2414af8ed6d5415cabd7c",
-      "change": "Update Home style reference and keep existing entry links and research data sources.",
-      "previousSha256": "d21e1d6e1238d3eb2848bccfe4d3a10cb304e58ffd7d8a91466e1c04873fbb87",
+      "change": "Load the natural-height research panel stylesheet while preserving the existing homepage data and links.",
+      "previousSha256": "9bd5422a897e0a3f07395bc628304b9e02cff4deca84ca9b15365ff515996548",
       "linkMigration": {
         "previousSha256": "74625945478c22b34b276fce9c1d83c38fdc197b0d58b3d50336dfa8da9f62d7",
         "previousBytes": 25202,

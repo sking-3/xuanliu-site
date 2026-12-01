@@ -1,4 +1,4 @@
-/* Homepage widgets use stable viewports; content scrolls inside each card. */
+/* Research cards stretch to the longest content in each row. */
 #home { max-width: 1360px; margin-inline: auto; }
 #home > .books-page-heading {
   display: grid;
@@ -74,7 +74,6 @@
 .books-shell .market-insights {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   align-items: stretch;
-  --signal-card-height: 400px;
   gap: 1px;
   background: var(--content-edge);
   border: 0;
@@ -87,38 +86,29 @@
 #home .market-insights > .market-insight { border: 0; border-radius: 0; }
 .books-shell .market-insights > .market-insight {
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto 1fr auto;
   box-sizing: border-box;
   grid-column: auto;
-  height: var(--signal-card-height);
-  min-height: 0;
   padding: 16px clamp(14px, 1.6vw, 24px);
-  overflow: hidden;
 }
 .books-shell .market-insights > .market-insight > :is(.insight-heading, .insight-macro-heading) { min-height: 40px; }
 .books-shell .market-insights .insight-content,
 .books-shell .market-insights .sentiment-content {
-  min-height: 0;
   min-width: 0;
-  overflow: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: var(--content-edge) transparent;
 }
 .books-shell .market-insights :is(.insight-content, .sentiment-content):focus-visible {
   outline: 2px solid var(--content-accent);
   outline-offset: -2px;
 }
-.books-shell .market-insights > #market-sentiment { display: block; }
-.books-shell #market-sentiment > .sentiment-panel { height: 100%; grid-template-rows: 40px minmax(0, 1fr); }
+.books-shell .market-insights > #market-sentiment { grid-template-rows: 1fr; }
+.books-shell #market-sentiment > .sentiment-panel { grid-template-rows: minmax(40px, auto) 1fr; }
 .books-shell #market-sentiment .sentiment-panel > [role=tabpanel] {
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  min-height: 0;
+  grid-template-rows: auto 1fr;
 }
-.books-shell #market-sentiment .sentiment-body { display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: 0; min-height: 0; }
-.books-shell #market-sentiment .sentiment-content { display: grid; align-content: start; gap: 6px; padding-right: 4px; }
-.books-shell .market-insights > .pulse-card { grid-template-rows: auto auto minmax(0, 1fr); }
+.books-shell #market-sentiment .sentiment-body { display: grid; grid-template-rows: 1fr auto; gap: 0; }
+.books-shell #market-sentiment .sentiment-content { display: grid; align-content: start; gap: 6px; }
+.books-shell .market-insights > .pulse-card { grid-template-rows: auto auto 1fr; }
 .books-shell .market-insights > .pulse-card > .insight-macro-heading { grid-row: 1; }
 .books-shell .market-insights > .pulse-card > .pulse-failure { grid-row: 2; margin: 0; }
 .books-shell .market-insights > .pulse-card > :is(.pulse-saved, .pulse-live) { grid-row: 3; }
@@ -193,9 +183,9 @@
   font-size: 11px;
   line-height: 1.45;
 }
-.books-shell .market-insight :is(.pulse-saved, .pulse-live) { display: grid; min-width: 0; min-height: 0; }
-.books-shell .market-insight .pulse-saved { grid-template-rows: auto minmax(0, 1fr) auto; }
-.books-shell .market-insight .pulse-live { grid-template-rows: minmax(0, 1fr) auto; }
+.books-shell .market-insight :is(.pulse-saved, .pulse-live) { display: grid; min-width: 0; }
+.books-shell .market-insight .pulse-saved { grid-template-rows: auto 1fr auto; }
+.books-shell .market-insight .pulse-live { grid-template-rows: 1fr auto; }
 .books-shell .market-insight [hidden] { display: none !important; }
 .books-shell .pulse-switch { margin: 4px 0; }
 .books-shell .pulse-saved .insight-heading { min-height: 0; }
@@ -241,8 +231,7 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.insight-release .insight-headline { color: var(--content-ink); font-size: 17px; font-weight: 650; line-height: 1.45; }
-.books-shell .market-insight .pulse-host,
+.insight-release .insight-headline { display: block; overflow: visible; color: var(--content-ink); font-size: 17px; font-weight: 650; line-height: 1.45; }
 .books-shell .market-insight .pulse-host > .tradingview-widget-container,
 .books-shell .market-insight .pulse-host .tradingview-widget-container__widget,
 .books-shell .market-insight .pulse-host iframe {
@@ -335,10 +324,8 @@
   }
   .home-research-fold[open] > summary { margin-bottom: 8px; }
   .books-shell .market-insights { grid-template-columns: minmax(0, 1fr); }
-  .books-shell .market-insights > .market-insight { height: auto; overflow: visible; }
-  .books-shell #market-sentiment > .sentiment-panel { height: auto; grid-template-rows: 52px auto; }
+  .books-shell #market-sentiment > .sentiment-panel { grid-template-rows: minmax(52px, auto) 1fr; }
   .books-shell .market-insights > .market-insight > :is(.insight-heading, .insight-macro-heading) { min-height: 52px; }
-  .books-shell .market-insights :is(.insight-content, .sentiment-content) { overflow: visible; }
   .books-shell .market-insights :is(.insight-footer, .sentiment-meta, .pulse-source) { min-height: 0; }
   .books-shell .market-insights :is(.insight-footer, .pulse-source) > a { display: inline-flex; align-items: center; min-height: 44px; }
   .books-shell > main { padding: 14px 12px 20px; }
