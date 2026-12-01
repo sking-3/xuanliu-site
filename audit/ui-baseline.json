@@ -198,15 +198,15 @@
       "versions": []
     },
     "content-materials.css": {
-      "sha256": "1204513525fb6c906cb16bb02a8b33fb67299f43defd1104b5e4faf6b2cbe535",
-      "bytes": 13770,
+      "sha256": "3de2e45f635ae78b3dbaf537b99c124d5e3324b68f58173720fe474421bbbe86",
+      "bytes": 14064,
       "versions": [
         "content-20261123-2",
         "directory-flow-20261124-1",
         "natural-layout-20261123-1"
       ],
-      "previousSha256": "950b11a8809a2f818dc530e5c8a18f25427082b61afe015303ff93d923e0c59c",
-      "change": "Use neutral solid surfaces and compact shared controls, retaining mobile target sizes."
+      "previousSha256": "1204513525fb6c906cb16bb02a8b33fb67299f43defd1104b5e4faf6b2cbe535",
+      "change": "Resolve display colors from the shared palette and retain fallbacks for standalone material pages."
     },
     "crypto.html": {
       "sha256": "566c5bd2231ebb679e64220c3fabbf1df0210168a6071ce191453b5cf13da30f",
@@ -214,22 +214,22 @@
       "versions": []
     },
     "desk-skin.css": {
-      "sha256": "e808e1a234e39fad5fc9266320d70d450b9cd9631198ce46ff329c79f3ffa56d",
-      "bytes": 16614,
+      "sha256": "2e2b268e72327ffae5fad4b345665ff9079b87f9d7549fb5a4b8d6d5dde5b4cf",
+      "bytes": 17597,
       "versions": [
         "ui-motion-20261124-1"
       ],
-      "previousSha256": "0bfe23788f4accbf5e530adcd9e0b7bfe151ae62f94bde0c575b326abf97a15b",
-      "change": "Use a solid navigation bar and compact state controls with shared shell behavior."
+      "previousSha256": "e808e1a234e39fad5fc9266320d70d450b9cd9631198ce46ff329c79f3ffa56d",
+      "change": "Use shared warm paper tokens and a dark teal desktop masthead with quiet navigation."
     },
     "home-polish.css": {
-      "sha256": "cfccd143ba5690188e47a971fd747352d2469d0db884e9d2ea39c1e859f9aeb6",
-      "bytes": 14354,
+      "sha256": "a664c19b2e607160122db989d8802c7667a71423fb7e95bcd223b27a901eaaf2",
+      "bytes": 15760,
       "versions": [
-        "cfccd143"
+        "a664c19b"
       ],
-      "previousSha256": "fda9230b69ef5a055c5035401a429bd515b3b656f505c43db7ca5359ce97dc84",
-      "change": "Prioritize the A-share action and preserve the four equal-height research panels within one surface."
+      "previousSha256": "cfccd143ba5690188e47a971fd747352d2469d0db884e9d2ea39c1e859f9aeb6",
+      "change": "Improve type and color hierarchy on the research sheet while retaining equal card heights."
     },
     "home-watch-quotes.html": {
       "sha256": "e583edb27728048716199bb7dc9f42b574134425ee756e03fd73699b0b06aa19",
@@ -251,12 +251,12 @@
       ]
     },
     "index.html": {
-      "sha256": "d21e1d6e1238d3eb2848bccfe4d3a10cb304e58ffd7d8a91466e1c04873fbb87",
-      "bytes": 24814,
+      "sha256": "9bd5422a897e0a3f07395bc628304b9e02cff4deca84ca9b15365ff515996548",
+      "bytes": 24778,
       "versions": [],
       "sourceSha256": "49736af6f530bd4b5b46719e756302a8f0d7972d31e2414af8ed6d5415cabd7c",
-      "change": "Give the homepage a distinct header and group research signals without changing the data sources.",
-      "previousSha256": "79383ea793eceb61abf3ff0651997e65188461ccca4edd5949dee103aca9e469",
+      "change": "Update Home style reference and keep existing entry links and research data sources.",
+      "previousSha256": "d21e1d6e1238d3eb2848bccfe4d3a10cb304e58ffd7d8a91466e1c04873fbb87",
       "linkMigration": {
         "previousSha256": "74625945478c22b34b276fce9c1d83c38fdc197b0d58b3d50336dfa8da9f62d7",
         "previousBytes": 25202,
@@ -278,19 +278,23 @@
       ]
     },
     "market-strip.css": {
-      "sha256": "d6eb12dc725056a5e4eb2faa56f0648ff7ff594e26d863dba01db6430a812aa7",
-      "bytes": 2831,
+      "sha256": "8ed0bb5a1424fb348558ab3df34dd07bbb63b2feb6ec77a5c41591084e5eb54d",
+      "bytes": 3088,
       "versions": [
-        "d6eb12dc"
-      ]
+        "8ed0bb5a"
+      ],
+      "previousSha256": "d6eb12dc725056a5e4eb2faa56f0648ff7ff594e26d863dba01db6430a812aa7",
+      "change": "Use warm paper, quiet values and teal focus states without changing market directions or motion."
     },
     "market-strip.html": {
-      "sha256": "1b6ac4264b98fb579c856d9e1f637a751eea9b780b3e49b55d91324795022e37",
+      "sha256": "4523f492a90a81a786648f49f856d1deb07b8f1831b7b82171442e2e76d4ac78",
       "bytes": 5559,
       "versions": [
         "compact-20261123-1",
         "home-20261130-1"
-      ]
+      ],
+      "previousSha256": "1b6ac4264b98fb579c856d9e1f637a751eea9b780b3e49b55d91324795022e37",
+      "change": "Bind the updated quote strip stylesheet while keeping data, timestamps and pause behavior."
     },
     "research.html": {
       "sha256": "15e1c8c91b97b2c4cc60adbaa1d2cf73b238c3a21a0eedbdf0daf49b1a5cd11e",

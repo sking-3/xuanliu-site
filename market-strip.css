@@ -2,8 +2,13 @@
   color-scheme: light;
   font: 13px/1.25 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
   font-variant-numeric: tabular-nums;
-  color: #182033;
-  background: #f9f9fc;
+  --tape-paper: #f2f0e9;
+  --tape-rule: #d8d7ce;
+  --tape-muted: #4e605d;
+  --tape-focus: #15545b;
+  --tape-selected: #e4efed;
+  color: #182a2b;
+  background: var(--tape-paper);
 }
 * { box-sizing: border-box; }
 body { margin: 0; }
@@ -23,38 +28,38 @@ body { margin: 0; }
   row-gap: 1px;
   height: 100%;
   padding: 2px 17px;
-  border-inline-end: 1px solid #e0e3ec;
+  border-inline-end: 1px solid var(--tape-rule);
   white-space: nowrap;
   color: inherit;
   text-decoration: none;
   touch-action: manipulation;
 }
-.tape-name { font-weight: 670; }
-.tape-price { font-weight: 620; }
+.tape-name { font-weight: 550; }
+.tape-price { font-weight: 650; }
 .tape-change { font-size: 12px; font-weight: 600; }
 .tape-change[data-direction=up] { color: #176146; }
 .tape-change[data-direction=down] { color: #a1263a; }
-.tape-stamp { grid-column: 1 / -1; color: #525c70; font-size: 11px; }
-.tape-item:focus-visible { outline: 2px solid #1455b4; outline-offset: -2px; background: #e9effb; }
-.tape-item:active { background: #e9effb; }
+.tape-stamp { grid-column: 1 / -1; color: var(--tape-muted); font-size: 11px; }
+.tape-item:focus-visible { outline: 2px solid var(--tape-focus); outline-offset: -2px; background: var(--tape-selected); }
+.tape-item:active { background: var(--tape-selected); }
 @media (hover: hover) {
   .tape-window:hover .tape-track { animation-play-state: paused; }
-  .tape-item:hover { background: #eef1f8; }
+  .tape-item:hover { background: var(--tape-selected); }
   .tape-item:hover .tape-name { text-decoration: underline; text-underline-offset: .17em; }
 }
 .tape-toggle:not([hidden]) {
   flex: none;
   padding: 0 9px;
   border: 0;
-  border-inline-start: 1px solid #d7dde6;
-  background: #f9f9fc;
-  color: #37465b;
+  border-inline-start: 1px solid var(--tape-rule);
+  background: var(--tape-paper);
+  color: var(--tape-muted);
   cursor: pointer;
   font: inherit;
   font-size: 11px;
 }
-.tape-toggle:hover, .tape-toggle[aria-pressed=true] { background: #e9eff8; }
-.tape-toggle:focus-visible { outline: 2px solid #1455b4; outline-offset: -2px; }
+.tape-toggle:hover, .tape-toggle[aria-pressed=true] { background: var(--tape-selected); }
+.tape-toggle:focus-visible { outline: 2px solid var(--tape-focus); outline-offset: -2px; }
 .tape:not([data-loop]) .tape-window,
 .tape[data-paused] .tape-window,
 .tape-window:has(a:focus-visible) { overflow-x: auto; }

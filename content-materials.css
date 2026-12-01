@@ -1,22 +1,23 @@
 /* Shared content materials. Navigation layout and behavior are page-owned. */
 :is(body.books-shell, body.books-materials) {
-  --content-paper: #fff;
-  --content-solid: #fff;
-  --content-fill: #edf0ed;
-  --content-edge: #d7dcd8;
-  --content-divider: #e1e5e1;
-  --content-control: #f4f5f2;
-  --content-ink: #232a2d;
-  --content-muted: #525c62;
-  --content-accent: #244c67;
-  --content-selected: #e9eff1;
+  --content-paper: var(--desk-paper, #fff);
+  --content-solid: var(--content-paper);
+  --content-fill: var(--desk-fill, #f2f0e9);
+  --content-edge: var(--desk-border, #d8d7ce);
+  --content-divider: var(--desk-divider, #e7e4dc);
+  --content-control: var(--desk-canvas, #f8f6f1);
+  --content-ink: var(--desk-ink, #182a2b);
+  --content-muted: var(--desk-muted, #4e605d);
+  --content-accent: var(--desk-accent, #15545b);
+  --content-accent-hover: var(--desk-accent-hover, #0f4046);
+  --content-selected: var(--desk-selected, #e4efed);
   --content-radius: 8px;
   color: var(--content-ink);
   font-variant-numeric: tabular-nums;
 }
 
 :is(body.books-shell, body.books-materials) ::selection {
-  background: #dce6ea;
+  background: var(--desk-pressed, #d7e7e4);
   color: var(--content-ink);
 }
 
@@ -183,7 +184,7 @@ body.books-shell :is(.icon-button, .modal-close) {
     background-color: var(--content-fill);
   }
   :is(body.books-shell, body.books-materials) :is(.primary, .agent-primary, .btn.primary, .auth-submit, #outlook-choose-file, .chart-symbol-form button, .dossier button):not(:disabled, [aria-disabled=true]):hover {
-    background-color: #1b3e56;
+    background-color: var(--content-accent-hover);
   }
   :is(body.books-shell, body.books-materials) :is(.review-table, .table-wrap, .table-scroll, .desk-table-wrap, .terminal-scroll, .ta-table-wrap, .research-source-table-wrap, .pick-table-wrap, .trend-scheme-table-wrap, .live-table-wrap) tbody tr:hover { background-color: var(--content-control); }
 }

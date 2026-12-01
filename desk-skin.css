@@ -1,15 +1,17 @@
 /* Grouped surfaces and shared controls for the Books research workspace. */
 :root {
   --desk-paper: #fff;
-  --desk-canvas: #f4f5f2;
-  --desk-ink: #232a2d;
-  --desk-muted: #525c62;
-  --desk-border: #d7dcd8;
-  --desk-accent: #244c67;
-  --desk-fill: #edf0ed;
-  --desk-selected: #e9eff1;
-  --desk-pressed: #dce6ea;
-  --desk-navigation: #fff;
+  --desk-canvas: #f8f6f1;
+  --desk-ink: #182a2b;
+  --desk-muted: #4e605d;
+  --desk-border: #d8d7ce;
+  --desk-divider: #e7e4dc;
+  --desk-accent: #15545b;
+  --desk-accent-hover: #0f4046;
+  --desk-fill: #f2f0e9;
+  --desk-selected: #e4efed;
+  --desk-pressed: #d7e7e4;
+  --desk-navigation: var(--desk-paper);
   --desk-pad: clamp(12px, 1.25vw, 20px);
 }
 body.books-shell {
@@ -245,24 +247,47 @@ body.books-shell {
 }
 /* Align the wide navigation and its scroll offset to the ticker. */
 @media (min-width:1100px) {
-  html { --desk-nav-height: 54px; scroll-padding-top: calc(var(--books-ticker-height, 44px) + var(--desk-nav-height) + 12px); }
+  html { --desk-nav-height: 58px; scroll-padding-top: calc(var(--books-ticker-height, 44px) + var(--desk-nav-height) + 12px); }
   body.books-shell {
     padding-left: 0;
     padding-top: calc(var(--books-ticker-height, 44px) + var(--desk-nav-height));
   }
   .books-shell .books-sidebar {
+    --nav-background: #182e32;
+    --nav-foreground: #f8f6f1;
+    --nav-secondary: #bfd0cb;
+    --nav-active: #c3ddd5;
+    --nav-divider: #3b5153;
+    --nav-hover: #284144;
     inset: var(--books-ticker-height, 44px) 0 auto;
-    width: auto; height: var(--desk-nav-height); padding: 0 clamp(14px,2vw,28px);
-    flex-direction: row; align-items: center; gap: 12px; overflow: visible;
-    border: 0; border-bottom: 1px solid var(--desk-border); border-radius: 0;
+    width: auto; height: var(--desk-nav-height); padding: 0 max(28px, calc((100vw - 1344px) / 2));
+    flex-direction: row; align-items: center; gap: 24px; overflow: visible;
+    border: 0; border-radius: 0; background: var(--nav-background);
   }
-  .books-shell .books-brand { flex: 0 0 auto; padding: 0 4px 0 0; font-size: 22px; }
+  .books-shell .books-brand {
+    flex: 0 0 auto; padding: 0; color: var(--nav-foreground);
+    font: 600 29px/1.05 Georgia, "Times New Roman", serif; letter-spacing: -.03em;
+  }
   .books-shell .books-nav { display: flex; flex: 1; align-items: center; gap: 2px; margin: 0; }
-  .books-shell .books-nav a { flex-direction: row; min-width: 0; width: auto; min-height: 44px; padding: 4px 8px; gap: 5px; border-block-end: 1px solid transparent; border-radius: 4px 4px 0 0; font-size: 12px; }
-  .books-shell .books-nav a:is([aria-current=page],[aria-current=location]) { border-block-end: 1px solid var(--desk-accent); }
-  .books-shell .books-nav-icon { width: 15px; height: 15px; }
-  .books-shell .books-shortcuts { display: flex; flex: 0 0 auto; gap: 2px; margin: 0; padding: 0 0 0 10px; border-top: 0; border-left: 1px solid var(--desk-border); }
-  .books-shell .books-shortcuts a { min-height: 44px; padding: 6px; border-radius: 4px; }
+  .books-shell .books-nav a {
+    flex-direction: row; width: auto; min-width: 0; min-height: 42px; padding: 5px 8px;
+    border-block-end: 2px solid transparent; border-radius: 0; background: transparent;
+    color: var(--nav-secondary); font-size: 13px; font-weight: 550;
+  }
+  .books-shell .books-sidebar :is(.books-nav a,.books-shortcuts a):hover {
+    background: var(--nav-hover); color: var(--nav-foreground);
+  }
+  .books-shell .books-sidebar :is(.books-nav a,.books-shortcuts a):active { background: var(--nav-divider); }
+  .books-shell .books-sidebar :is(.books-nav a,.books-shortcuts a):is([aria-current=page],[aria-current=location]) {
+    border-block-end: 2px solid var(--nav-active); background: transparent; color: var(--nav-foreground); font-weight: 650;
+  }
+  .books-shell .books-sidebar a:focus-visible { outline-color: var(--nav-active); outline-offset: -2px; }
+  .books-shell .books-nav-icon { display: none; }
+  .books-shell .books-shortcuts {
+    display: flex; flex: 0 0 auto; gap: 4px; margin: 0; padding: 0 0 0 14px;
+    border-top: 0; border-inline-start: 1px solid var(--nav-divider);
+  }
+  .books-shell .books-shortcuts a { min-height: 42px; padding: 5px 7px; border-block-end: 2px solid transparent; border-radius: 0; color: var(--nav-secondary); font-size: 12px; }
 }
 @media print {body.books-shell{padding:0}.books-shell .books-sidebar{display:none}}
 
