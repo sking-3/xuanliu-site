@@ -86,7 +86,9 @@ export async function readLimitSeals({day, fetch = globalThis.fetch}) {
         lastClock = null;
         complete = false;
       }
-      byCode[`${row.c}.${sh ? 'SH' : 'SZ'}`] = {result, closePrice, firstClock, lastClock, openCount};
+      const event = {result, closePrice, firstClock, lastClock, openCount};
+      if (result === 'sealed' && Number.isSafeInteger(row.lbc) && row.lbc > 0) event.sourceBoards = row.lbc;
+      byCode[`${row.c}.${sh ? 'SH' : 'SZ'}`] = event;
     }
   }
   return {byCode, complete};
@@ -105,9 +107,9 @@ export function parseLimitSealSnapshot(html, day) {
   const tbody = /<tbody\b[^>]*\bid="ztBody"[^>]*>([\s\S]*?)<\/tbody>/.exec(section)?.[1];
   const expected = Number(/封板\s+(\d+)\s+只/.exec(section)?.[1]);
   if (!tbody || !(expected > 0 && expected <= 400)) return empty;
-  const byCode = {}, rows = [...tbody.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/g)];
+  const byCode = {}, rows = [...tbody.matchAll(/<tr\b([^>]*)>([\s\S]*?)<\/tr>/g)];
   if (rows.length !== expected) return empty;
-  for (const [, row] of rows) {
+  for (const [, attributes, row] of rows) {
     const cells = [...row.matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/g)].map(match => match[1].trim());
     if (cells.length !== 11) return empty;
     const [, market, digits] = /<span class="zt-code">(sh|sz)(\d{6})<\/span>/.exec(cells[1]) || [];
@@ -121,7 +123,12 @@ export function parseLimitSealSnapshot(html, day) {
     if (!(closePrice > 0) || !firstClock || !Number.isSafeInteger(openCount)) continue;
     const lastClock = finalClock && finalClock >= firstClock && (openCount === 0) === (finalClock === firstClock)
       ? finalClock : null;
-    byCode[code] = {result:'sealed', closePrice, firstClock, lastClock, openCount};
+    const event = {result:'sealed', closePrice, firstClock, lastClock, openCount};
+    const boardAttribute = /(?:^|\s)data-b="([1-9]\d*)"/.exec(attributes)?.[1];
+    const boardBadge = /<span class="zt-badge(?:\s+[^"]*)?">([1-9]\d*)板<\/span>/.exec(cells[0])?.[1];
+    const sourceBoards = Number(boardAttribute);
+    if (boardAttribute === boardBadge && Number.isSafeInteger(sourceBoards)) event.sourceBoards = sourceBoards;
+    byCode[code] = event;
   }
   return {byCode, complete:false, sourceAt:new Date(capture).toISOString()};
 }

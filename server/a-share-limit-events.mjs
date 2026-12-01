@@ -24,7 +24,9 @@ function publicSeal(row, stock) {
   const { firstClock, lastClock, openCount } = row;
   if (lastClock !== null && (!sealClock.test(lastClock) || lastClock < firstClock)) return null;
   if (stock.result === 'sealed' && lastClock !== null && (openCount === 0) !== (lastClock === firstClock)) return null;
-  return { result: row.result, closePrice: row.closePrice, firstClock, lastClock, openCount };
+  const seal = { result: row.result, closePrice: row.closePrice, firstClock, lastClock, openCount };
+  if (row.result === 'sealed' && count(row.sourceBoards) && row.sourceBoards > 0) seal.sourceBoards = row.sourceBoards;
+  return seal;
 }
 
 function publicAuction(row) {

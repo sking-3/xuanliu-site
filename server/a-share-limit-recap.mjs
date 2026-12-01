@@ -209,8 +209,10 @@ function exactSummary(exact){
     if(stock.result!=='sealed')continue;
     sealed++;
     highestObservedBoards=Math.max(highestObservedBoards??0,stock.observedBoards);
-    if(stock.boards===null)boardCountIncomplete=true;
-    else highestKnownBoards=Math.max(highestKnownBoards??0,stock.boards);
+    const reported=exact.events?.seal?.byCode[stock.code]?.sourceBoards;
+    const boards=stock.boards??(Number.isSafeInteger(reported)&&reported>=stock.observedBoards?reported:null);
+    if(boards===null)boardCountIncomplete=true;
+    else highestKnownBoards=Math.max(highestKnownBoards??0,boards);
   }
   return {day:exact.day,status:exact.status,sealed,touchedUnsealed:exact.stocks.length-sealed,
     highestKnownBoards,highestObservedBoards,boardCountIncomplete};
@@ -261,6 +263,11 @@ export async function readLimitRecap({dir,day=null,now=Date.now()}={}){
     exact.progression=publicProgression(exact,prior,observedCodes);
     exact.observations=await readObservedLimitTouches({dir,siteDir:dirname(calendarPath),day:selected,stocks:exact.stocks,now});
     exact.events=await readLimitEvents({dir,exact,now});
+    summaries.set(selected,exactSummary(exact));
+    if(prior){
+      prior.events=await readLimitEvents({dir,exact:prior,now});
+      summaries.set(prior.day,exactSummary(prior));
+    }
     for(let date=selected;recent.length<5&&summaries.has(date);date=previousTradingDate('CN',date))recent.push(summaries.get(date));
   }
   const response={schema,status:exact?'ready':'not_collected',day:selected,availableDays,dateInfo,expectedDay,expectedClosed,recent,exact,proxy:null};

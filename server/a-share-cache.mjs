@@ -16,6 +16,8 @@ import {readLiveSnapshot} from './a-share-live.mjs';
 import {readFilterEvidence} from './a-share-filter-evidence.mjs';
 import {readReplay} from './a-share-replay.mjs';
 import {readLimitRecap,validLimitRecapDay} from './a-share-limit-recap.mjs';
+import {readThemeResearch} from './a-share-theme-research.mjs';
+import {readMarketResearch} from './a-share-market-research.mjs';
 
 const compress=promisify(gzip);
 const prefix='/api/a-share-daily/';
@@ -94,6 +96,20 @@ export function createAShareCache({directory,siteDir}){
       if(!validQuery(params,['day'])||day!==null&&!validLimitRecapDay(day)){reply(400,{error:'invalid_query'});return true;}
       try{reply(200,await readLimitRecap({dir:directory,day}));}
       catch{reply(503,{error:'limit_recap_read_failed'});}
+      return true;
+    }
+    if(route==='theme-research'||route==='market-research'){
+      const theme=route==='theme-research',day=params.get('day'),kind=params.get('kind'),page=params.get('page');
+      if(!validQuery(params,theme?['day']:['day','kind','page'])||
+        day!==null&&!validLimitRecapDay(day)||
+        !theme&&(!['highs','pool'].includes(kind)||page!==null&&!/^[1-9]\d{0,2}$/.test(page))){
+        reply(400,{error:'invalid_query'});return true;
+      }
+      try{
+        const value=theme?await readThemeResearch({dir:directory,day}):
+          await readMarketResearch({dir:directory,kind,day,page:page===null?1:Number(page)});
+        reply(200,value);
+      }catch{reply(503,{error:'market_research_read_failed'});}
       return true;
     }
     if(route==='selection-evidence'){

@@ -27,7 +27,6 @@
   const ladder = field('ladder');
   const progression = field('progression');
   const progressionTable = field('progression-table');
-  const boardGroups = [['first-board', '首板'], ['second-board', '二板'], ['higher-board', '三板及以上'], ['unknown-board', '板数待确认']];
   const outcomeLabels = {advanced: '晋级', touched_unsealed: '触板未封', not_touched: '未触板', unavailable: '无可比报价'};
   const dateLabels = {ready:'已归档', partial:'已归档 · 覆盖不全', candidate:'日线估算待核', estimate:'仅估算', waiting:'待更新', unavailable:'归档不可用'};
   const number = new Intl.NumberFormat('zh-CN');
@@ -71,31 +70,31 @@
   }
 
   function boardGroup(boards) {
-    if (boards === 1) return 'first-board';
-    if (boards === 2) return 'second-board';
-    return boards > 2 ? 'higher-board' : 'unknown-board';
+    return Number.isSafeInteger(boards) && boards > 0 ? 'board-' + boards : 'unknown-board';
   }
 
   function showLadder(data, estimate) {
     field('ladder-title').textContent = estimate ? '收盘近涨停梯队（估算）' : '收盘梯队';
-    const groups = boardGroups.map(([key, label]) => [key, label, data.filter(stock => stock.boardGroup === key).length]);
-    const unknown = groups[3][2];
+    const counts = new Map();
+    for (const stock of data) {
+      if (stock.boardGroup) counts.set(stock.boardGroup, (counts.get(stock.boardGroup) || 0) + 1);
+    }
+    const groups = [...counts].sort(([a],[b]) =>
+      (Number(a.slice(6)) || Infinity) - (Number(b.slice(6)) || Infinity)).map(([key,count]) => [
+      key, key === 'unknown-board' ? '板数待确认' : ladderLabel(Number(key.slice(6))), count
+    ]);
     const cells = groups.map(([key, label, count]) => {
       const cell = document.createElement('div');
       const term = document.createElement('dt');
       const value = document.createElement('dd');
       term.textContent = label;
-      if (count) {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.textContent = `${number.format(count)} 只`;
-        button.setAttribute('aria-label', `${label}，${number.format(count)} 只`);
-        button.addEventListener('click', () => chooseGroup(key));
-        quickFilters.set(button, key);
-        value.append(button);
-      } else {
-        value.textContent = key !== 'unknown-board' && unknown > 0 ? '—' : '0 只';
-      }
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = `${number.format(count)} 只`;
+      button.setAttribute('aria-label', `${label}，${number.format(count)} 只`);
+      button.addEventListener('click', () => chooseGroup(key));
+      quickFilters.set(button, key);
+      value.append(button);
       cell.append(term, value);
       return cell;
     });
@@ -232,25 +231,35 @@
     const report = exact.progression;
     const advanced = report?.status === 'ready'
       ? new Set(report.groups.flatMap(item => item.stocks.filter(stock => stock.result === 'advanced').map(stock => stock.code))) : null;
-    const highest = exact.stocks.reduce((max, stock) => Math.max(max, stock.boards || stock.observedBoards || 0), 0);
-    const incomplete = exact.status === 'partial' || exact.stocks.some(stock => stock.result === 'sealed' && stock.boards === null);
+    const seal = exact.events?.seal;
+    let sourceMatched = 0;
     const data = exact.stocks.map(stock => {
       const isSealed = stock.result === 'sealed';
-      const board = isSealed ? boardGroup(stock.boards) : null;
+      const sourceBoards = isSealed ? eventDetailsFor(seal, stock.code)?.row?.sourceBoards : null;
+      const sourceKnown = stock.boards === null && Number.isSafeInteger(sourceBoards) && sourceBoards >= stock.observedBoards;
+      const displayBoards = isSealed ? stock.boards ?? (sourceKnown ? sourceBoards : null) : null;
+      if (sourceKnown) sourceMatched++;
+      const board = isSealed ? boardGroup(displayBoards) : null;
       const filters = [stock.result, board];
-      if (isSealed && highest && (stock.boards || stock.observedBoards) === highest) filters.push('highest');
       if (advanced?.has(stock.code)) filters.push('advanced');
-      return {...stock, boardGroup:board, filters, observedTouch:exact.observations?.byCode?.[stock.code],
+      return {...stock, displayBoards, boardGroup:board, filters, observedTouch:exact.observations?.byCode?.[stock.code],
         label:isSealed ? stock.onePrice ? '收盘封板 · 一字' : '收盘封板' : '触板未封',
-        ladder:isSealed ? ladderLabel(stock.boards, stock.observedBoards) : '—'};
+        ladder:isSealed ? ladderLabel(displayBoards, stock.observedBoards) : '—'};
     });
+    const known = data.filter(stock => stock.displayBoards > 0);
+    const highest = known.reduce((max, stock) => Math.max(max, stock.displayBoards), 0);
+    for (const stock of known) if (stock.displayBoards === highest) stock.filters.push('highest');
+    const ladderSource = field('ladder-source');
+    ladderSource.hidden = false;
+    const sealSource = sourceMatched ? eventDetailsFor(seal)?.source : null;
+    ladderSource.textContent = `已核连板 ${number.format(known.length)}/${number.format(sealed)} 只封板股${sourceMatched ? ' · ' + number.format(sourceMatched) + ' 只由同日涨停池补足 · ' + sealSource : ''}`;
     data.sort((a, b) => Number(b.result === 'sealed') - Number(a.result === 'sealed') ||
-      (b.boards || b.observedBoards || 0) - (a.boards || a.observedBoards || 0) || a.code.localeCompare(b.code));
+      (b.displayBoards || b.observedBoards || 0) - (a.displayBoards || a.observedBoards || 0) || a.code.localeCompare(b.code));
     const groups = showLadder(data, false);
     showProgression(report, exact.previousDay, new Map(data.map(stock => [stock.code, stock])));
     setSummary('sealed', '收盘封板', `${number.format(sealed)} 只`, sealed && 'sealed');
     setSummary('opened', '触板未封', `${number.format(opened)} 只`, opened && 'touched_unsealed');
-    setSummary('highest', '最高连板', highestLabel(highest, highest, incomplete), highest && 'highest');
+    setSummary('highest', '最高已核连板', highestLabel(highest, highest, false), highest && 'highest');
     setSummary('advanced', '前日封板后晋级', advanced ? `${number.format(advanced.size)} 只` : '—', advanced?.size && 'advanced');
     overview.hidden = false;
     return {rows: data, groups: [['sealed', '收盘封板', sealed], ['touched_unsealed', '触板未封', opened],
@@ -259,6 +268,7 @@
   }
 
   function showProxy(proxy) {
+    field('ladder-source').hidden = true;
     const coverage = proxy.coverage;
     status.textContent = `${wantedDay} · 仅估算 · 收盘近涨停 ${number.format(proxy.proxyCount)} 只`;
     source.textContent = `TickFlow 前复权日线 · 沪深主板 · 收盘 ${timestamp(proxy.asOf)} · 计算 ${timestamp(proxy.computedAt)} · 页面读取 ${timestamp(new Date().toISOString())}（北京） · 可比 ${number.format(coverage.currentComparable)}/${number.format(coverage.total)} 只 · 当日缺少涨停价和触板记录`;

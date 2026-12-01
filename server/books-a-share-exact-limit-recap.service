@@ -12,5 +12,7 @@ Environment=BOOKS_SITE_DIR=/opt/books/site
 Environment=BOOKS_A_SHARE_DIR=/var/lib/books/a-share-daily
 ExecStart=/usr/bin/node /opt/books/app/a-share-exact-limit-recap.mjs
 ExecStart=/usr/bin/node /opt/books/app/a-share-limit-events.mjs
+ExecStart=/usr/bin/node /opt/books/app/a-share-market-research.mjs
+ExecStart=-/usr/bin/node /opt/books/app/a-share-theme-research.mjs
 TimeoutStartSec=15min
 Nice=10
