@@ -1,0 +1,85 @@
+{
+  "schema": "books.a-share.free-research.v1",
+  "replay": {
+    "day": "2026-11-26",
+    "previousDay": "2026-11-25",
+    "source": "东方财富分钟趋势 · 历史归档",
+    "sourceUrl": "https://quote.eastmoney.com/",
+    "dataAsOf": "2026-11-26T15:00:00+08:00",
+    "generatedAt": "2026-12-01T07:04:28.750585+00:00",
+    "intervalMinutes": 1,
+    "universe": "前一交易日已知的关键 K 条件",
+    "targetCount": 8,
+    "stockCount": 8,
+    "hitCount": 1,
+    "crossCheck": {
+      "engine": "Hikyuu",
+      "version": "3.0.2",
+      "comparisons": 1920,
+      "scope": "逐分钟核对行情收盘价是否严格高于突破观察价"
+    },
+    "rows": [
+      {
+        "code": "000166.SZ",
+        "name": "申万宏源",
+        "bars": 240,
+        "firstObservedAt": null
+      },
+      {
+        "code": "000888.SZ",
+        "name": "峨眉山Ａ",
+        "bars": 240,
+        "firstObservedAt": null
+      },
+      {
+        "code": "002077.SZ",
+        "name": "大港股份",
+        "bars": 240,
+        "firstObservedAt": null
+      },
+      {
+        "code": "003013.SZ",
+        "name": "地铁设计",
+        "bars": 240,
+        "firstObservedAt": null
+      },
+      {
+        "code": "600089.SH",
+        "name": "特变电工",
+        "bars": 240,
+        "firstObservedAt": null
+      },
+      {
+        "code": "600150.SH",
+        "name": "中国船舶",
+        "bars": 240,
+        "firstObservedAt": null
+      },
+      {
+        "code": "601728.SH",
+        "name": "中国电信",
+        "bars": 240,
+        "firstObservedAt": "2026-11-26T10:06:00+08:00"
+      },
+      {
+        "code": "603175.SH",
+        "name": "超颖电子",
+        "bars": 240,
+        "firstObservedAt": null
+      }
+    ]
+  },
+  "etf": {
+    "code": "510050",
+    "name": "华夏上证50ETF",
+    "day": "2026-12-01",
+    "sourceUrl": "https://www.sse.com.cn/disclosure/fund/etflist/detail.shtml?fundid=510050",
+    "readAt": "2026-12-01T07:04:28Z",
+    "creationAllowed": true,
+    "redemptionAllowed": true,
+    "minimumShares": 900000,
+    "componentCount": 50,
+    "cashSubstitutionLimitPercent": 50.0,
+    "status": "pcf_only"
+  }
+}
