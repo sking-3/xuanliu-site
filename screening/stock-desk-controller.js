@@ -13,6 +13,7 @@
  const progressView=typeof module==='object'&&module.exports?require('./stock-desk-progress.js'):globalThis.BooksStockDeskProgress;
  const tableView=typeof module==='object'&&module.exports?require('./stock-desk-table.js'):globalThis.BooksStockDeskTable;
  const sortKeys=['distance','amount','change','state'];
+ const liveLabels={waiting:'等待首轮行情',ready:'已更新',partial:'部分股票缺报价',unavailable:'读取失败',restricted:'来源暂停',closed:'非交易时段',reserved:'14:00 复核进行中',stale:'报价已陈旧'};
  const contextKinds=['trend-pullback','trend-continuation','range-support','support-reclaim'];
  const eventKinds={repurchase:'回购',shareholder_increase:'股东增持',shareholder_decrease:'股东减持',research_visit:'机构调研'};
  const finite=Number.isFinite,time=value=>typeof value==='string'&&finite(Date.parse(value));
@@ -26,6 +27,8 @@
  const stamp=value=>time(value)?formatter.format(new Date(value))+' 北京':'未提供';
  const number=value=>finite(value)?value.toLocaleString('zh-CN',{maximumFractionDigits:4}):'—';
  const percent=value=>finite(value)?(value>0?'+':'')+value.toLocaleString('zh-CN',{maximumFractionDigits:2})+'%':'—';
+ const amountText=value=>!finite(value)?'—':value>=10000?number(value/10000)+' 亿':number(value)+' 万';
+ const liveQuoteText=quote=>'盘中价 '+number(quote.price)+' · 涨幅 '+percent(quote.changePercent)+' · 成交额 '+amountText(quote.amountWan)+' · 行情 '+stamp(quote.sourceAt);
  const activeAt=(row,now)=>row.active!==false&&row.displayState!=='expired'&&Date.parse(row.activeUntil)>now;
  const conditionLabel=row=>row.state==='triggered_B'&&row.phase==='a14'?'价格已越过 B':states[row.state];
  const stateLabel=row=>conditionLabel(row)+(row.qualified?' · 验证通过':row.state==='watch'?'':' · 未验证');
@@ -213,15 +216,32 @@
   return a14&&now>=Date.parse(a14.day+'T14:00:00+08:00')&&now<intradayClose(a14)&&(!close||a14.day>close.day)?'a14':'close';
  }
  function observationLabel(value){return value?.status==='ready'?percent(value.returnPercent):value?.status==='unavailable'?'— / 缺资料':value?.status==='not_observable'?'— / 发现较晚':'— / 待满';}
+ function validateLive(payload,now){
+  if(payload?.schema!=='books.a-share.live.v1'||!Object.hasOwn(liveLabels,payload.status))throw Error('行情状态格式异常');
+  const snapshot=payload.snapshot;
+  if(!snapshot)return {status:payload.status,snapshot:null,byCode:new Map()};
+  const {day:quoteDay,basisDay,capturedAt,sourceId,total,requested,quotes}=snapshot;
+  if(sourceId!=='tencent-public-stock-quotes-v1'||!day(quoteDay)||!day(basisDay)||basisDay>=quoteDay||!time(capturedAt)||Date.parse(capturedAt)>now||
+     !count(total)||!count(requested)||requested>total||!Array.isArray(quotes)||quotes.length>requested||requested>1000)throw Error('行情批次格式异常');
+  const byCode=new Map();
+  for(const quote of quotes){
+   if(!mainBoardCode.test(quote?.code)||byCode.has(quote.code)||!finite(quote.price)||quote.price<=0||!finite(quote.prevClose)||quote.prevClose<=0||
+      !finite(quote.changePercent)||(quote.amountWan!==null&&(!count(quote.amountWan)||quote.amountWan===0))||
+      !time(quote.sourceAt)||Date.parse(quote.sourceAt)>Date.parse(capturedAt)||calendar.clock('CN',Date.parse(quote.sourceAt))?.date!==quoteDay)throw Error('单股行情格式异常');
+   byCode.set(quote.code,quote);
+  }
+  return {status:payload.status,snapshot,byCode};
+ }
  function mount(doc,options={}){
   const el=id=>doc.getElementById('stock-desk'+(id?'-'+id:'')),env=doc.defaultView||globalThis;
   if(!el(''))return null;
   const now=options.now||Date.now,listeners=[];
   const desktop=env.matchMedia?.('(min-width:1051px)');
   const state={reports:{close:null,a14:null},slots:{close:{status:'unavailable'},a14:{status:'not_collected'}},institutions:{status:'not_collected',byCode:{}},phase:'close',phaseExplicit:false,tab:'candidates',pages:{candidates:1,tracking:1},strategy:'all',shape:'all',query:'',lookup:null,showPast:false,pastMode:'auto',sort:{key:'state',direction:'descending'},detailCode:null,progress:null,loading:false,error:null,readAt:null,a14Tracks:new Map(),cards:new Map(),expanded:new Map(),windows:new Map(),chartErrors:new Set()};
+  state.live={status:'waiting',snapshot:null,byCode:new Map(),readAt:null,enabled:true};
   let rowFocus=null;
   let composing=false;
-  let sequence=0,controller=null,poll=null,deadline=null,expiry=null,destroyed=false,suspended=false;
+  let sequence=0,controller=null,liveController=null,poll=null,deadline=null,expiry=null,destroyed=false,suspended=false;
   function text(tag,value,className){const node=doc.createElement(tag);node.textContent=value;if(className)node.className=className;return node;}
   function listen(node,event,fn){node.addEventListener(event,fn);listeners.push(()=>node.removeEventListener(event,fn));}
   function reasonFor(phase){const slot=state.slots[phase];return slot.reason||(phase==='a14'?'14:00候选尚未采集。':'收盘批次尚未完成。');}
@@ -464,8 +484,24 @@
     put(prefix+'-detail',item.detail||'');
    }
   }
-  function renderTable(page,hasRows){
+  function quoteView(report){
+   const {status,snapshot,readAt,enabled,byCode}=state.live;
+   const localDay=calendar.clock('CN',now())?.date;
+   const usable=state.tab==='candidates'&&state.phase==='close'&&snapshot?.day===localDay&&
+    report?.generation===snapshot.generation&&report.day===snapshot.basisDay&&byCode.size>0;
+   const viewStatus=snapshot&&(snapshot.day!==localDay||now()-Date.parse(snapshot.capturedAt)>8*60000)&&status==='ready'?'stale':status;
+   const sourceAt=snapshot?.quotes.reduce((oldest,quote)=>!oldest||quote.sourceAt<oldest?quote.sourceAt:oldest,null);
+   const detail=snapshot?' · '+snapshot.day+' · '+byCode.size+'/'+snapshot.total+' 只候选（请求 '+snapshot.requested+' 只） · 行情自 '+stamp(sourceAt)+' · 本站采集 '+stamp(snapshot.capturedAt):'';
+   el('live-status').textContent='盘中行情 · 腾讯 · '+liveLabels[viewStatus]+detail+(readAt?' · 页面读取 '+stamp(readAt):'');
+   el('live-basis').hidden=!usable;
+   el('live-toggle').checked=enabled;
+   return usable?byCode:null;
+  }
+  function renderTable(page,hasRows,quotes){
    const table=el('table'),tbody=el('table-rows');
+   if(el('live-price'))el('live-price').hidden=!quotes;
+   const basis=el('table-basis');
+   if(basis)basis.textContent=(quotes?'距离、成交额和涨幅采用本次盘中报价，状态沿用批次。':'距离、成交额、涨幅和状态采用所选批次。')+'距离按绝对值排序，正号表示已越过观察价。缺资料排在最后。';
    table.hidden=!desktop?.matches||!hasRows;
    if(table.hidden){if(tbody.firstElementChild)tbody.replaceChildren();return;}
    const {key,direction}=state.sort;
@@ -483,31 +519,39 @@
     action.setAttribute('aria-expanded',String(expanded));action.setAttribute('aria-controls','stock-desk-results');
     action.append(text('span',row.code));action.addEventListener('click',()=>dispatch({type:'detail',value:row.code}));
     buttons.set(row.code,action);stock.append(action);tr.append(stock);
-    const {distance,amount,change}=tableView.candidateMetrics(row);
-    const formatAmount=amount===null?'—':amount>=10000?number(amount/10000)+' 亿':number(amount)+' 万';
-    const values=[[distance,percent(distance)],[amount,formatAmount],[change,percent(change)]];
+    const quote=quotes?.get(row.code);
+    const {distance,amount,change}=tableView.candidateMetrics(row,quotes?quote||null:undefined);
+    const values=[[distance,percent(distance)],[amount,amountText(amount)],[change,percent(change)]];
     for(const [index,[value,label]] of values.entries()){
      const td=text('td',label);td.dataset.value=value===null?'':String(value);
-     if(value===null)td.title='本记录缺少可核验资料';
+     if(value===null)td.title=quotes?'缺报价或前收基准不同':'本记录缺少可核验资料';
+     else if(quote)td.title='腾讯行情 '+stamp(quote.sourceAt);
      else if(index===1&&time(row.quoteMetrics?.amountReadAt))td.title='交易日 '+row.day+' · 读取 '+stamp(row.quoteMetrics.amountReadAt);
      tr.append(td);
     }
     tr.append(text('td',(state.showPast?'已过期 · ':'')+stateLabel(row)));
+    if(quotes){
+     const cell=text('td',quote?number(quote.price):'—');
+     if(quote)cell.title=liveQuoteText(quote);
+     tr.append(cell);
+    }
     return tr;
    });
    tbody.replaceChildren(...rows);
    buttons.get(focused)?.focus({preventScroll:true});
   }
-  function renderCandidateCards(groups,report){
+  function renderCandidateCards(groups,report,live){
    const host=el('results');
    const cards=groups.map(group=>{
     const node=card(group.row,report,group.alternatives);
+    const line=node.querySelector('[data-stock-desk-live]'),quote=live?.get(group.row.code);
+    if(line){line.hidden=!quote;line.textContent=quote?liveQuoteText(quote):'';}
     if(state.showPast){const stage=node.querySelector('[data-stock-desk-stage]');stage.textContent='已过期 · '+stage.textContent;}
     return node;
    });
    if(host.children.length!==cards.length||cards.some((node,index)=>host.children[index]!==node))host.replaceChildren(...cards);
   }
-  function renderCandidates(report,rows,stockCount,expired,hasPast){
+  function renderCandidates(report,rows,stockCount,expired,hasPast,live){
    const groups=groupRows(rows);
    const intraday=state.phase==='a14';
    renderIntradayBatch(intraday?report:null);
@@ -515,14 +559,15 @@
    el('past').setAttribute('aria-pressed',String(state.showPast));
    el('past').textContent=state.showPast?'只看有效候选':'查看已过期候选';
    el('count').textContent=report?(state.showPast?'已过期 · ':intraday?'当前显示 ':'')+stockCount+' 只 · '+rows.length+' 条条件':pendingResults();
-   const page=pageRows('candidates',desktop?.matches?tableView.sortCandidates(groups,state.sort.key,state.sort.direction):groups);
+   const quotes=state.live.enabled?live:null;
+   const page=pageRows('candidates',desktop?.matches?tableView.sortCandidates(groups,state.sort.key,state.sort.direction,quotes):groups);
    const selected=desktop?.matches?page.find(group=>group.row.code===state.detailCode):null;
    if(!selected)state.detailCode=null;
    el('candidate-layout').dataset.detailOpen=String(!!selected);
    el('details').hidden=!!desktop?.matches&&!selected;
    el('close-detail').hidden=!selected;
-   renderTable(page,groups.length>0);
-   renderCandidateCards(desktop?.matches?(selected?[selected]:[]):page,report);
+   renderTable(page,groups.length>0,quotes);
+   renderCandidateCards(desktop?.matches?(selected?[selected]:[]):page,report,live);
    while(state.cards.size>pageSizes.candidates*2)state.cards.delete(state.cards.keys().next().value);
    el('empty').hidden=groups.length>0;
    const empty=intraday&&report?.current.length===0?'本批 14:00 没有通过复核的候选，可切换到收盘查看。':'暂无符合当前筛选条件的股票。';
@@ -665,6 +710,7 @@
   function render(resetUnavailableShape=false){
    if(!state.phaseExplicit){const next=defaultPhase(state.reports,now());if(next!==state.phase){state.phase=next;state.shape='all';state.pastMode='auto';state.detailCode=null;state.pages={candidates:1,tracking:1};}}
    const report=state.reports[state.phase],slot=state.slots[state.phase],intraday=state.phase==='a14';
+   const live=el('live-status')?quoteView(report):null;
    const sourceRows=report?.current||[],checked=now(),activeRows=[],pastRows=[];
    for(const row of sourceRows)(activeAt(row,checked)?activeRows:pastRows).push(row);
    state.showPast=pastRows.length>0&&(state.pastMode==='past'||state.pastMode==='auto'&&!activeRows.length);
@@ -698,7 +744,7 @@
    if(state.tab==='candidates'){
     const rows=candidateRows.filter(rowMatcher(state,state.institutions)),stockCount=new Set(rows.map(row=>row.code)).size;
     el('tracking-rows').replaceChildren();
-    renderCandidates(report,rows,stockCount,!!pastRows.length&&!activeRows.length,!!pastRows.length);
+    renderCandidates(report,rows,stockCount,!!pastRows.length&&!activeRows.length,!!pastRows.length,live);
     lookupMissing(rows.length>0);
    }else{
     const matches=rowMatcher(state,state.institutions),visible=tracks.filter(track=>matches(track.original));
@@ -720,6 +766,7 @@
    if(action.type==='tab'&&['candidates','tracking'].includes(action.value))state.tab=action.value;
    if(action.type==='phase'&&phases.includes(action.value)){state.phase=action.value;state.phaseExplicit=true;state.shape='all';state.pastMode='auto';state.detailCode=null;}
    if(action.type==='past'){state.pastMode=state.showPast?'current':'past';state.shape='all';state.detailCode=null;state.pages.candidates=1;}
+   if(action.type==='live'){state.live.enabled=action.value===true;state.pages.candidates=1;}
    if(action.type==='sort'&&sortKeys.includes(action.value)){
     const key=action.value;
     const direction=state.sort.key===key?(state.sort.direction==='ascending'?'descending':'ascending'):key==='distance'?'ascending':'descending';
@@ -761,8 +808,24 @@
     state.readAt=new Date(now()).toISOString();state.error=null;
    }catch(error){if(!destroyed&&token===sequence)state.error=error.name==='AbortError'?'选股读取超时，保留上次结果。':error.message;}
    finally{if(token===sequence){env.clearTimeout(deadline);deadline=null;controller=null;state.loading=false;if(!destroyed)render();}}
+   if(token===sequence&&el('live-status'))await refreshLive();
   }
-  function stop(){env.clearInterval(poll);poll=null;env.clearTimeout(deadline);deadline=null;env.clearTimeout(expiry);expiry=null;controller?.abort();controller=null;cancelLookup();sequence++;state.loading=false;}
+  async function refreshLive(){
+   liveController?.abort();
+   const active=new AbortController();liveController=active;
+   const timeout=env.setTimeout(()=>active.abort(),7000);
+   try{
+    const response=await env.fetch('/api/a-share-daily/intraday-live',{credentials:'same-origin',cache:'no-store',redirect:'error',signal:active.signal});
+    if(!response.ok)throw Error('行情读取失败');
+    const data=validateLive(await response.json(),now());
+    if(liveController===active)Object.assign(state.live,data,{readAt:new Date(now()).toISOString()});
+   }catch{if(liveController===active)state.live.status='unavailable';}
+   finally{
+    env.clearTimeout(timeout);
+    if(liveController===active){liveController=null;if(!destroyed)render();}
+   }
+  }
+  function stop(){env.clearInterval(poll);poll=null;env.clearTimeout(deadline);deadline=null;env.clearTimeout(expiry);expiry=null;controller?.abort();controller=null;liveController?.abort();liveController=null;cancelLookup();sequence++;state.loading=false;}
   function start(){if(!destroyed&&!suspended&&!doc.hidden&&poll===null)poll=env.setInterval(()=>refresh(),60000);}
   for(const key of ['phase','strategy','shape'])listen(el(key),'change',()=>dispatch({type:key,value:el(key).value}));
   listen(el('query'),'compositionstart',()=>{composing=true;cancelLookup();renderLookup();});
@@ -770,6 +833,7 @@
   listen(el('query'),'input',event=>{if(!composing&&!event.isComposing)dispatch({type:'query',value:el('query').value});});
   listen(el('reset-filters'),'click',()=>{dispatch({type:'reset-filters'});el('query').focus();});
   listen(el('past'),'click',()=>dispatch({type:'past'}));
+  if(el('live-toggle'))listen(el('live-toggle'),'change',()=>dispatch({type:'live',value:el('live-toggle').checked}));
   for(const key of sortKeys)listen(el('sort-'+key),'click',()=>dispatch({type:'sort',value:key}));
   listen(el('close-detail'),'click',()=>dispatch({type:'detail',value:null}));
   listen(el('details'),'keydown',event=>{if(event.key==='Escape'&&state.detailCode){event.preventDefault();dispatch({type:'detail',value:null});}});

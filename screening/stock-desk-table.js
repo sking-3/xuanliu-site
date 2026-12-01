@@ -8,9 +8,10 @@
  const keys=['distance','amount','change','state'];
  const finite=Number.isFinite;
 
- function candidateMetrics(row){
-  const {close,trigger}=row.reference||{};
-  const {amountWan,changePercent}=row.quoteMetrics||{};
+ function candidateMetrics(row,quote){
+  const {close:reference,trigger}=row.reference||{};
+  const close=quote===undefined?reference:quote&&Math.abs(quote.prevClose-reference)<=.011?quote.price:null;
+  const {amountWan,changePercent}=(quote===undefined?row.quoteMetrics:quote)||{};
   const distance=finite(close)&&close>0&&finite(trigger)&&trigger>0?(close-trigger)/trigger*100:null;
   return {
    distance:finite(distance)?distance:null,
@@ -20,11 +21,11 @@
   };
  }
 
- function sortCandidates(groups,key,direction){
+ function sortCandidates(groups,key,direction,quotes){
   if(!keys.includes(key)||!['ascending','descending'].includes(direction))return groups.slice();
   const order=direction==='ascending'?1:-1;
   return groups.map(group=>{
-   const value=candidateMetrics(group.row)[key];
+   const value=candidateMetrics(group.row,quotes?(quotes.get(group.row.code)||null):undefined)[key];
    return {group,value:key==='distance'&&value!==null?Math.abs(value):value};
   }).sort((a,b)=>{
    if((a.value===null)!==(b.value===null))return a.value===null?1:-1;

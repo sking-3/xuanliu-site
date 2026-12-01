@@ -11,6 +11,7 @@ import {entryValidationVersion} from './a-share-entry-validation.mjs';
 import {version as viprasolStudyVersion,familyId as viprasolFamilyId,definitions as viprasolRules,sourceCommit as viprasolSourceCommit} from './a-share-viprasol-study.mjs';
 import {readStockDesk,readA14Chart,readWorkbenchChart,readContextChart} from './a-share-desk.mjs';
 import {readSelectionEvidence} from './a-share-symbol-evidence.mjs';
+import {readLiveSnapshot} from './a-share-live.mjs';
 
 const compress=promisify(gzip);
 const prefix='/api/a-share-daily/';
@@ -65,6 +66,12 @@ export function createAShareCache({directory,siteDir}){
     const reply=(status,value)=>json(res,status,value,{'cache-control':'no-cache'});
     if(req.method!=='GET'){reply(405,{error:'method_not_allowed'});return true;}
     const route=path.slice(prefix.length),params=url.searchParams;
+    if(route==='intraday-live'){
+      if(!validQuery(params,[])){reply(400,{error:'invalid_query'});return true;}
+      try{reply(200,await readLiveSnapshot({dir:directory,siteDir}));}
+      catch{reply(503,{error:'live_snapshot_read_failed'});}
+      return true;
+    }
     if(route==='selection-evidence'){
       const code=params.get('code'),generation=params.get('generation');
       if(!validQuery(params,['code','generation'])||!/^\d{6}\.(SH|SZ|BJ)$/.test(code||'')||!/^\d{4}-\d{2}-\d{2}-\d{1,60}$/.test(generation||'')){

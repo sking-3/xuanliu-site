@@ -1,0 +1,15 @@
+[Unit]
+Description=Books A-share candidate quotes every five minutes during trading
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 09:30/5:00 Asia/Shanghai
+OnCalendar=Mon..Fri *-*-* 10:00/5:00 Asia/Shanghai
+OnCalendar=Mon..Fri *-*-* 11:00,05,10,15,20,25:00 Asia/Shanghai
+OnCalendar=Mon..Fri *-*-* 13:00,05,10,15,20,25,30,35,40,45,50:00 Asia/Shanghai
+OnCalendar=Mon..Fri *-*-* 14:15/5:00 Asia/Shanghai
+AccuracySec=1s
+Persistent=false
+Unit=books-a-share-live.service
+
+[Install]
+WantedBy=timers.target

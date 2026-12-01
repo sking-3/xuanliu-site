@@ -24,6 +24,10 @@
 .stock-desk-filters { display:grid; grid-template-columns:minmax(110px,.8fr) minmax(140px,1fr) minmax(140px,1fr) minmax(170px,1.3fr); gap:12px; min-width:0; margin:0; padding:0; border:0; }
 .stock-desk-filters label { display:flex; flex-direction:column; gap:6px; min-width:0; color:var(--content-muted); font-size:12px; font-weight:600; }
 .stock-desk-source { margin:14px 0 0; color:var(--content-muted); font-size:11px; line-height:1.6; overflow-wrap:anywhere; }
+.stock-desk-live-bar { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 14px; font-variant-numeric:tabular-nums; }
+.stock-desk-live-bar label { color:var(--content-ink); font-size:12px; white-space:nowrap; }
+.stock-desk-live-bar input { width:auto; min-height:0; vertical-align:middle; accent-color:var(--content-accent); }
+.stock-desk-live-bar .stock-desk-source { margin-top:8px; }
 .stock-desk-market-position { margin:10px 0 0; color:var(--content-ink); font-size:12px; line-height:1.7; }
 .stock-desk-error { margin:12px 0 0; color:#a43b42; font-size:13px; line-height:1.6; }
 .stock-desk-panel { min-width:0; margin-top:18px; padding-top:16px; border-top:1px solid var(--content-divider); }
@@ -41,6 +45,8 @@
 .stock-desk-candidate-table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
 .stock-desk-candidate-table :is(th,td) { padding:4px 8px; border-bottom:1px solid var(--content-divider); text-align:right; }
 .stock-desk-candidate-table :is(th,td):first-child,.stock-desk-candidate-table :is(th,td):last-child { text-align:left; }
+.stock-desk-candidate-table :is(th,td):nth-child(5) { text-align:left; }
+.stock-desk-candidate-table :is(th,td):nth-child(6) { text-align:right; }
 .stock-desk-candidate-table thead th { color:var(--content-muted); font-size:12px; white-space:nowrap; }
 .stock-desk-candidate-table tbody th { font-weight:600; }
 .stock-desk-candidate-table button { padding:5px; border-color:transparent; background:transparent; }

@@ -43,18 +43,19 @@ function template(){
  const fragment=new Element();fragment.append(root);return {content:fragment};
 }
 function fixture(options={}){
- const env=new Target(),doc=new Target(),ids=new Map(),calls=[],intervals=new Map(),timeouts=new Map();let sequence=0,data=envelope(),response=null,clock=Date.parse('2026-11-25T09:00:00Z');
+ const env=new Target(),doc=new Target(),ids=new Map(),calls=[],intervals=new Map(),timeouts=new Map();let sequence=0,data=envelope(),response=null,live=options.live,clock=Date.parse('2026-11-25T09:00:00Z');
  const media=new Target();media.matches=!!options.desktop;env.matchMedia=()=>media;
  for(const id of ['','date','status','source','market-position','error','tabs','candidates-tab','tracking-tab','filter-form','filters','phase','strategy','shape','query','reset-filters','symbol-lookup','candidates','tracking','count','refresh','a14-report','a14-counts','a14-reasons','results','empty','tracking-count','tracking-rows','tracking-empty','past','today-date','today-close','today-close-detail','today-a14','today-a14-detail','table','table-rows','table-basis','candidate-layout','details','close-detail',...['amount','state','distance','change'].flatMap(key=>['sort','th','arrow'].map(prefix=>prefix+'-'+key)),...['candidates','tracking'].flatMap(tab=>['pages','page','prev','next'].map(name=>tab+'-'+name))])ids.set('stock-desk'+(id?'-'+id:''),new Element());
  const table=new Element('table'),head=new Element('thead');table.append(head,ids.get('stock-desk-tracking-rows'));
+ if(options.live)for(const id of ['live-status','live-basis','live-toggle','live-price'])ids.set('stock-desk-'+id,new Element());
  for(const value of ['close','a14']){const option=new Element('option');option.value=value;ids.get('stock-desk-phase').append(option);}
  ids.set('stock-desk-card-template',template());
  env.setInterval=fn=>{const id=++sequence;intervals.set(id,fn);return id;};env.clearInterval=id=>intervals.delete(id);env.setTimeout=(fn,ms)=>{const id=++sequence;timeouts.set(id,{fn:()=>{timeouts.delete(id);fn();},ms});return id;};env.clearTimeout=id=>timeouts.delete(id);
- env.fetch=async(path,init)=>{calls.push({path,init});return response?response(path,init):{ok:true,json:async()=>clone(data)};};
+ env.fetch=async(path,init)=>{calls.push({path,init});if(path.endsWith('/intraday-live'))return {ok:!!live,json:async()=>clone(live)};return response?response(path,init):{ok:true,json:async()=>clone(data)};};
  doc.hidden=false;doc.defaultView=env;doc.getElementById=id=>ids.get(id);doc.createElement=tag=>new Element(tag);doc.createElementNS=(ns,tag)=>new Element(tag);
  const component=ui.mount(doc,{autoLoad:options.autoLoad??false,now:()=>clock});
  const el=id=>ids.get('stock-desk'+(id?'-'+id:''));
- return {env,doc,component,calls,intervals,timeouts,el,table,setDesktop:matches=>{media.matches=matches;media.dispatchEvent({type:'change'});},setPayload:value=>data=value,setResponse:fn=>response=fn,setNow:value=>clock=Date.parse(value),change:(id,value)=>{el(id).value=value;el(id).dispatchEvent({type:id==='query'?'input':'change'});},click:id=>el(id).dispatchEvent({type:'click'}),tick:async()=>{for(const fn of intervals.values())fn();await settle();}};
+ return {env,doc,component,calls,intervals,timeouts,el,table,setDesktop:matches=>{media.matches=matches;media.dispatchEvent({type:'change'});},setPayload:value=>data=value,setLive:value=>live=value,setResponse:fn=>response=fn,setNow:value=>clock=Date.parse(value),change:(id,value)=>{el(id).value=value;el(id).dispatchEvent({type:id==='query'?'input':'change'});},click:id=>el(id).dispatchEvent({type:'click'}),tick:async()=>{for(const fn of intervals.values())fn();await settle();}};
 }
 const cards=f=>all(f.el('results'),node=>node.tagName==='article');
 const part=(card,name)=>card.querySelector('[data-stock-desk-'+name+']');
@@ -610,6 +611,32 @@ test('same-day worker progress is separate from the last published dated batch',
  assert.equal(f.el('today-close').dataset.status,'running');
  assert.equal(f.el('today-a14').dataset.status,'failed');
  assert.equal(f.calls.length,1);
+});
+test('same-batch intraday quotes update table metrics without promoting the expired condition',async t=>{
+ const live={schema:'books.a-share.live.v1',status:'partial',snapshot:{day:'2026-11-26',basisDay:'2026-11-25',generation:batch().generation,sourceId:'tencent-public-stock-quotes-v1',capturedAt:'2026-11-26T05:10:10Z',total:2,requested:2,quotes:[{code:'600000.SH',price:10.3,prevClose:10,changePercent:3,amountWan:42141,sourceAt:'2026-11-26T05:10:00Z'}]}};
+ const f=fixture({desktop:true,live});t.after(()=>f.component.destroy());
+ f.setNow('2026-11-26T05:11:00Z');await f.component.refresh();
+ assert.deepEqual(f.calls.map(x=>x.path),['/api/a-share-daily/workbench','/api/a-share-daily/intraday-live']);
+ assert.match(f.el('live-status').textContent,/部分股票缺报价.*1\/2/);
+ assert.equal(f.el('live-basis').hidden,false);
+ f.click('sort-amount');
+ let [quoted,missing]=f.el('table-rows').children;
+ assert.equal(quoted.dataset.code,'600000.SH');
+ assert.equal(quoted.children[2].dataset.value,'42141');
+ assert.equal(quoted.children[3].dataset.value,'3');
+ assert.match(quoted.children[4].textContent,/已过期/);
+ assert.equal(quoted.children[5].textContent,'10.3');
+ assert.equal(missing.children[2].dataset.value,'');
+ live.snapshot.quotes[0].prevClose=10.15;
+ await f.component.refresh();
+ [quoted]=f.el('table-rows').children;
+ assert.equal(quoted.children[1].dataset.value,'');
+ assert.equal(quoted.children[2].dataset.value,'42141');
+ f.el('live-toggle').checked=false;f.el('live-toggle').dispatchEvent({type:'change'});
+ assert.equal(f.el('live-price').hidden,true);
+ assert.equal(f.el('table-rows').children[0].children.length,5);
+ f.setNow('2026-11-27T05:11:00Z');await f.component.refresh();
+ assert.equal(f.el('live-basis').hidden,true);
 });
 test('expiry timer removes B at the exact deadline even while the next report request is still pending',async t=>{
  const f=fixture();t.after(()=>f.component.destroy());await f.component.refresh();let release;f.setResponse(()=>new Promise(resolve=>release=resolve));const pending=f.component.refresh();const timer=[...f.timeouts.values()].find(timer=>timer.ms>10000);assert.ok(timer);assert.equal(f.component.getState().loading,true);f.setNow('2026-11-26T01:30:00Z');timer.fn();assert.equal(cards(f).length,2);assert.ok(cards(f).every(card=>part(card,'stage').textContent.startsWith('已过期')));assert.equal(f.calls.length,2);f.click('past');assert.equal(cards(f).length,0);assert.match(f.el('empty').textContent,/已过期/);release({ok:false,status:503});await pending;assert.equal(cards(f).length,0);assert.equal(f.component.getState().reports.close.current.length,2);
