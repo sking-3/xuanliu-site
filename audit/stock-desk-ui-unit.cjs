@@ -39,6 +39,7 @@ function find(root,fn){if(fn(root))return root;for(const child of root.children)
 function all(root,fn){const nodes=fn(root)?[root]:[];for(const child of root.children)nodes.push(...all(child,fn));return nodes;}
 function template(){
  const root=new Element('article');root.setAttribute('data-stock-desk-card','');
+ const watch=new Element('button');watch.setAttribute('data-stock-desk-watch','');root.append(watch);
  for(const name of ['name','code','stage','reason','position','plan','chart','source','research','institution']){const node=new Element(['research','institution'].includes(name)?'details':'div');node.setAttribute('data-stock-desk-'+name,'');if(['research','institution'].includes(name)){const summary=new Element('summary');summary.textContent=name==='research'?'个股研究':'机构披露';const body=new Element();body.setAttribute('data-stock-desk-'+name+'-body','');node.append(summary,body);for(const key of name==='research'?['ladder','analogue']:['event-review']){const detail=new Element();detail.setAttribute('data-stock-desk-'+key,'');node.append(detail);}}if(name==='plan')for(const key of ['title','levels','note']){const child=new Element(key==='title'?'h3':key==='levels'?'dl':'p');child.setAttribute('data-stock-desk-plan-'+key,'');node.append(child);}root.append(node);}
  const fragment=new Element();fragment.append(root);return {content:fragment};
 }
@@ -241,6 +242,10 @@ test('candidate combinations use the same turnover basis, board, industry, risk 
  assert.equal(f.component.getCombinationFilters().minAmountWan,150000);
  assert.equal(f.component.applyCombinationFilters({minAmountWan:-1}),false);
  assert.equal(f.component.getCombinationFilters().minAmountWan,150000);
+ f.el('min-roe').value='13';f.el('min-roe').dispatchEvent({type:'input'});
+ assert.equal(f.el('table-rows').children.length,0);
+ f.el('min-roe').value='12';f.el('min-roe').dispatchEvent({type:'input'});
+ assert.equal(f.el('table-rows').children.length,1);
  f.click('tracking-tab');assert.equal(f.el('combination').hidden,true);assert.equal(f.el('tracking-rows').children.length,2);
  f.click('candidates-tab');assert.deepEqual(f.el('table-rows').children.map(node=>node.dataset.code),['600000.SH']);
  await f.component.refresh();assert.equal(combinationCalls(f).length,1);
@@ -693,6 +698,22 @@ test('same-day worker progress is separate from the last published dated batch',
  assert.equal(f.el('today-close').dataset.status,'running');
  assert.equal(f.el('today-a14').dataset.status,'failed');
  assert.equal(f.calls.length,1);
+});
+test('restoring a preset keeps saved search local until an explicit watchlist lookup',async t=>{
+ const f=fixture();t.after(()=>f.component.destroy());await f.component.refresh();
+ const prefs={phase:'close',strategy:'trend',shape:'all',query:'999999',sort:{key:'amount',direction:'ascending'},liveEnabled:false,combination:{board:'SH'}};
+ assert.equal(f.component.dispatch({type:'restore-filters',value:prefs}),true);
+ assert.equal(f.el('query').value,'999999');
+ assert.equal(f.component.getState().sort.key,'amount');
+ assert.equal(f.component.getCombinationFilters().board,'SH');
+ assert.equal([...f.timeouts.values()].some(timer=>timer.ms===250),false);
+ assert.equal(f.component.dispatch({type:'watchlist',value:['600000.SH']}),true);
+ assert.equal(f.component.dispatch({type:'lookup-watch',value:'600000.SH'}),true);
+ assert.equal(cards(f).length,1);
+ assert.equal(part(cards(f)[0],'watch').dataset.watchCode,'600000.SH');
+ assert.equal(part(cards(f)[0],'watch').getAttribute('aria-pressed'),'true');
+ assert.equal(f.component.getCombinationFilters().board,'all');
+ assert.equal(f.component.dispatch({type:'restore-filters',value:{...prefs,sort:{key:'invalid'}}}),false);
 });
 test('same-batch intraday quotes update table metrics without promoting the expired condition',async t=>{
  const live={schema:'books.a-share.live.v1',status:'partial',snapshot:{day:'2026-11-26',basisDay:'2026-11-25',generation:batch().generation,sourceId:'tencent-public-stock-quotes-v1',capturedAt:'2026-11-26T05:10:10Z',total:2,requested:2,quotes:[{code:'600000.SH',price:10.3,prevClose:10,changePercent:3,amountWan:42141,sourceAt:'2026-11-26T05:10:00Z'}]}};

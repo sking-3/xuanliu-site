@@ -239,6 +239,8 @@
   const now=options.now||Date.now,listeners=[];
   const desktop=env.matchMedia?.('(min-width:1051px)');
   const state={reports:{close:null,a14:null},slots:{close:{status:'unavailable'},a14:{status:'not_collected'}},institutions:{status:'not_collected',byCode:{}},phase:'close',phaseExplicit:false,tab:'candidates',pages:{candidates:1,tracking:1},strategy:'all',shape:'all',query:'',lookup:null,showPast:false,pastMode:'auto',sort:{key:'state',direction:'descending'},detailCode:null,progress:null,loading:false,error:null,readAt:null,a14Tracks:new Map(),cards:new Map(),expanded:new Map(),windows:new Map(),chartErrors:new Set()};
+  state.watched=new Set();
+  state.lookupEnabled=true;
   state.live={status:'waiting',snapshot:null,byCode:new Map(),readAt:null,enabled:true};
   state.combination={...filterView.defaults};
   state.filterEvidence={generation:null,status:'waiting',snapshot:null,nextRead:0};
@@ -592,6 +594,12 @@
    const host=el('results');
    const cards=groups.map(group=>{
     const node=card(group.row,report,group.alternatives);
+    const watch=node.querySelector('[data-stock-desk-watch]');
+    if(watch){
+     const watched=state.watched.has(group.row.code);
+     watch.hidden=false;watch.dataset.watchCode=group.row.code;watch.dataset.watchName=group.row.name;
+     watch.textContent=watched?'移除自选':'加入自选';watch.setAttribute('aria-pressed',String(watched));
+    }
     const line=node.querySelector('[data-stock-desk-live]'),quote=live?.get(group.row.code);
     if(line){line.hidden=!quote;line.textContent=quote?liveQuoteText(quote):'';}
     if(state.showPast){const stage=node.querySelector('[data-stock-desk-stage]');stage.textContent='已过期 · '+stage.textContent;}
@@ -741,7 +749,7 @@
   }
   function lookupMissing(hasMatch){
    const query=searchText(state.query);
-   if(hasMatch||composing||query.length<2||query.length>48||doc.hidden){cancelLookup();renderLookup();return;}
+   if(!state.lookupEnabled||hasMatch||composing||query.length<2||query.length>48||doc.hidden){cancelLookup();renderLookup();return;}
    const known=new Map();
    const match=stockMatcher(query);
    for(const row of state.reports[state.phase]?.current||[])if(match(row)&&known.size<8)known.set(row.code,{code:row.code,name:row.name});
@@ -831,6 +839,25 @@
    if(deadlines.length)expiry=env.setTimeout(()=>{expiry=null;render();},Math.min(2147483647,Math.max(1,Math.min(...deadlines)-now())));
   }
   function dispatch(action){
+   if(action.type==='restore-filters'){
+    const value=action.value,filters=filterView.normalize(value?.combination),sort=value?.sort;
+    if(!filters||!phases.includes(value.phase)||!strategies.includes(value.strategy)||typeof value.shape!=='string'||value.shape.length>220||
+      typeof value.query!=='string'||value.query.length>48||!sortKeys.includes(sort?.key)||!['ascending','descending'].includes(sort.direction)||
+      typeof value.liveEnabled!=='boolean')return false;
+    const {phase,strategy,shape,query}=value;
+    Object.assign(state,{phase,strategy,shape,query,phaseExplicit:true,tab:'candidates',combination:filters,sort:{...sort},pastMode:'auto',detailCode:null,lookupEnabled:false,pages:{candidates:1,tracking:1}});
+    state.live.enabled=value.liveEnabled;
+    if(filterView.hasFilters(filters)&&el('combination'))el('combination').open=true;
+   }
+   if(action.type==='watchlist'){
+    if(!Array.isArray(action.value)||action.value.some(code=>!mainBoardCode.test(code)))return false;
+    state.watched=new Set(action.value);
+   }
+   if(action.type==='lookup-watch'){
+    if(!mainBoardCode.test(action.value))return false;
+    Object.assign(state,{tab:'candidates',phase:'close',phaseExplicit:true,strategy:'all',shape:'all',query:action.value,
+     combination:{...filterView.defaults},pastMode:'auto',detailCode:null,lookupEnabled:true,pages:{candidates:1,tracking:1}});
+   }
    if(action.type==='tab'&&['candidates','tracking'].includes(action.value))state.tab=action.value;
    if(action.type==='phase'&&phases.includes(action.value)){state.phase=action.value;state.phaseExplicit=true;state.shape='all';state.pastMode='auto';state.detailCode=null;}
    if(action.type==='past'){state.pastMode=state.showPast?'current':'past';state.shape='all';state.detailCode=null;state.pages.candidates=1;}
@@ -847,7 +874,7 @@
    }
    if(action.type==='strategy'&&strategies.includes(action.value))state.strategy=action.value;
    if(action.type==='shape')state.shape=action.value;
-   if(action.type==='query')state.query=String(action.value);
+   if(action.type==='query'){state.query=String(action.value);state.lookupEnabled=true;}
    if(action.type==='combination'){
     const filters=filterView.normalize(action.value);
     if(!filters)return false;
@@ -857,7 +884,7 @@
    if(['phase','strategy','shape','query','reset-filters'].includes(action.type))state.pages={candidates:1,tracking:1};
    if(action.type==='page'&&[1,-1].includes(action.value))state.pages[state.tab]+=action.value;
    render(action.type==='strategy'||action.type==='tab');
-   if(['combination','phase','tab'].includes(action.type))void refreshFilterEvidence();
+   if(['combination','phase','tab','restore-filters'].includes(action.type))void refreshFilterEvidence();
    return true;
   }
   async function refresh(){
@@ -931,12 +958,18 @@
   function start(){if(!destroyed&&!suspended&&!doc.hidden&&poll===null)poll=env.setInterval(()=>refresh(),60000);}
   for(const key of ['phase','strategy','shape'])listen(el(key),'change',()=>dispatch({type:key,value:el(key).value}));
   listen(el('combination'),'toggle',()=>{if(el('combination').open)void refreshFilterEvidence();});
-  for(const [id,key] of Object.entries(combinationFields))listen(el(id),'change',()=>{
-   const field=el(id),value=field.value;
-   const numeric=['minAmountWan','maxMa20Deviation','minRoe'].includes(key);
-   const selected=numeric?(field.validity?.badInput?NaN:value===''?null:Number(value)*(key==='minAmountWan'?10000:1)):key==='positiveProfit'?value==='positive':value;
-   if(!dispatch({type:'combination',value:{...state.combination,[key]:selected}})){field.reportValidity?.();render();}
-  });
+  for(const [id,key] of Object.entries(combinationFields)){
+   const field=el(id),numeric=['minAmountWan','maxMa20Deviation','minRoe'].includes(key);
+   function applyField(event){
+    const value=field.value;
+    if(numeric&&field.validity?.badInput)return;
+    const selected=numeric?(value===''?null:Number(value)*(key==='minAmountWan'?10000:1)):key==='positiveProfit'?value==='positive':value;
+    if(selected===state.combination[key])return;
+    if(!dispatch({type:'combination',value:{...state.combination,[key]:selected}})&&event.type==='change'){field.reportValidity?.();render();}
+   }
+   listen(field,'change',applyField);
+   if(numeric)listen(field,'input',applyField);
+  }
   listen(el('query'),'compositionstart',()=>{composing=true;cancelLookup();renderLookup();});
   listen(el('query'),'compositionend',()=>{composing=false;dispatch({type:'query',value:el('query').value});});
   listen(el('query'),'input',event=>{if(!composing&&!event.isComposing)dispatch({type:'query',value:el('query').value});});

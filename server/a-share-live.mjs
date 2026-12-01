@@ -91,7 +91,18 @@ async function atomic(path,content){
   try{await rename(temporary,path);}finally{await unlink(temporary).catch(error=>{if(error.code!=='ENOENT')throw error;});}
 }
 
-function candidateScope(batch,day,time){
+function keepCondition(conditions,row,close,time,computedAt=null){
+  const {code,reference,familyId,setupId}=row,records=conditions[code]||[];
+  const known=[row.conditionKnownAfter,row.actualDiscoveryAt,...(row.firstSeenAt==null?[]:[row.firstSeenAt]),...(computedAt===null?[]:[computedAt])];
+  const knownAt=Math.max(...known.map(value=>Date.parse(value))),activeUntil=Date.parse(row.activeUntil);
+  if(records.length>=8||!Number.isFinite(knownAt)||knownAt>time||!Number.isFinite(activeUntil)||
+     typeof familyId!=='string'||!familyId||familyId.length>80||typeof setupId!=='string'||!setupId||setupId.length>160||
+     !positive(close)||!positive(reference?.trigger)||!positive(reference?.invalidation)||reference.trigger<=reference.invalidation)return;
+  records.push({familyId,setupId,close,trigger:reference.trigger,invalidation:reference.invalidation,knownAt:stamp(knownAt),activeUntil:stamp(activeUntil)});
+  conditions[code]=records;
+}
+
+function candidateScope(batch,a14,day,time){
   if(!batch||batch.completed!==true||batch.datasetBound!==true||!marketDay(batch.day)||batch.day>=day||
      !generationPattern.test(batch.generation||'')||!batch.generation.startsWith(batch.day+'-')||
      !Array.isArray(batch.current)||batch.current.length>16384)return null;
@@ -100,17 +111,19 @@ function candidateScope(batch,day,time){
     const {code,reference}=row;
     if(row.phase!=='close'||!binding.every(key=>row[key]===batch[key])||!codePattern.test(code))continue;
     codes.add(code);
-    if(codes.size>1000&&!Object.hasOwn(conditions,code))continue;
-    const records=conditions[code]||=[];
-    const known=row.firstSeenAt==null?[row.conditionKnownAfter,row.actualDiscoveryAt]:[row.conditionKnownAfter,row.actualDiscoveryAt,row.firstSeenAt];
-    const knownAt=Math.max(...known.map(value=>Date.parse(value)));
-    const {familyId,setupId,activeUntil}=row;
-    if(records.length>=8||!Number.isFinite(knownAt)||knownAt>time||!iso(activeUntil)&&!Number.isFinite(Date.parse(activeUntil))||
-       typeof familyId!=='string'||!familyId||familyId.length>80||typeof setupId!=='string'||!setupId||setupId.length>160||
-       !positive(reference?.close)||!positive(reference.trigger)||!positive(reference.invalidation)||reference.trigger<=reference.invalidation)continue;
-    records.push({familyId,setupId,close:reference.close,trigger:reference.trigger,invalidation:reference.invalidation,knownAt:stamp(knownAt),activeUntil:stamp(Date.parse(activeUntil))});
+    if(codes.size<=1000||Object.hasOwn(conditions,code))keepCondition(conditions,row,reference?.close,time);
   }
-  return {codes:[...codes].slice(0,1000),total:codes.size,conditions};
+  const requested=new Set([...codes].slice(0,1000));
+  if(a14?.completed===true&&a14.datasetBound===true&&a14.day===day&&a14.sourceId===sourceId&&
+     a14.historyGeneration===batch.generation&&a14.historySourceId===batch.sourceId&&iso(a14.computedAt)&&
+     Array.isArray(a14.current)&&a14.current.length<=20){
+    for(const row of a14.current){
+      if(row.phase!=='a14'||!requested.has(row.code)||row.day!==day||row.generation!==a14.generation||row.sourceId!==sourceId||
+         row.basisDay!==batch.day||row.historyGeneration!==batch.generation||row.historySourceId!==batch.sourceId||Date.parse(row.activeUntil)<=time)continue;
+      keepCondition(conditions,row,row.basisClose,time,a14.computedAt);
+    }
+  }
+  return {codes:[...requested],total:codes.size,conditions};
 }
 
 async function quotePayload(response){
@@ -139,7 +152,7 @@ export async function collectLive({dir,siteDir,fetch=globalThis.fetch,now=Date.n
     let db;
     try{
       const read=readDesk||(await import('./a-share-desk.mjs')).readStockDesk;
-      const batch=(await read({dir,now:started})).close?.data,scope=candidateScope(batch,day,started);
+      const desk=await read({dir,now:started}),batch=desk.close?.data,scope=candidateScope(batch,desk.a14?.data,day,started);
       if(!scope?.codes.length)return publish('waiting');
       db=openStore(join(dir,'collector.sqlite'));
       const guarded=createGuard({db,now,wait,sourceId,interval:6500,signal,fetch:(url,options)=>{

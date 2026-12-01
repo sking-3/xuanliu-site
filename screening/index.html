@@ -87,6 +87,34 @@
         </details>
         <button id="stock-desk-reset-filters" type="button" hidden>清除筛选</button>
       </form>
+      <details id="stock-desk-saved" class="stock-desk-combination">
+        <summary>保存筛选与自选</summary>
+        <fieldset class="stock-desk-combination-fields">
+          <legend class="stock-desk-sr-only">本机筛选方案</legend>
+          <label for="stock-desk-preset-name">方案名称
+            <input id="stock-desk-preset-name" type="text" maxlength="36" autocomplete="off">
+          </label>
+          <button id="stock-desk-save-preset" type="button">保存当前筛选</button>
+          <label for="stock-desk-preset-list">已保存方案
+            <select id="stock-desk-preset-list"><option value="">暂无保存</option></select>
+          </label>
+          <button id="stock-desk-load-preset" type="button" disabled>应用方案</button>
+          <button id="stock-desk-delete-preset" type="button" disabled>删除方案</button>
+        </fieldset>
+        <fieldset class="stock-desk-combination-fields">
+          <legend class="stock-desk-sr-only">本机自选股票</legend>
+          <label for="stock-desk-watch-code">股票代码
+            <input id="stock-desk-watch-code" type="text" maxlength="9" autocomplete="off" placeholder="000792.SZ">
+          </label>
+          <button id="stock-desk-add-watch" type="button">加入自选</button>
+          <label for="stock-desk-watch-list">自选列表
+            <select id="stock-desk-watch-list"><option value="">暂无自选</option></select>
+          </label>
+          <button id="stock-desk-open-watch" type="button" disabled>查找自选股</button>
+          <button id="stock-desk-delete-watch" type="button" disabled>移除自选</button>
+        </fieldset>
+        <p id="stock-desk-saved-status" class="stock-desk-source" role="status">方案与自选保存在当前浏览器。</p>
+      </details>
       <div id="stock-desk-symbol-lookup" class="stock-desk-empty" role="status" aria-atomic="true" hidden></div>
 
       <p id="stock-desk-source" class="stock-desk-source">来源日期与读取时间待核验</p>
@@ -153,6 +181,28 @@
         </table>
         <p id="stock-desk-tracking-empty" class="stock-desk-empty">等待载入已确认记录</p>
       </section>
+      <details id="stock-desk-replay" class="stock-desk-combination">
+        <summary>盘中复盘</summary>
+        <form id="stock-desk-replay-form">
+          <fieldset class="stock-desk-combination-fields">
+            <legend class="stock-desk-sr-only">复盘日期和范围</legend>
+            <label for="stock-desk-replay-day">复盘日期
+              <input id="stock-desk-replay-day" type="date" required>
+            </label>
+            <label for="stock-desk-replay-until">截至时间（北京）
+              <input id="stock-desk-replay-until" type="time" value="15:00" required>
+            </label>
+            <label for="stock-desk-replay-code">股票代码（可选）
+              <input id="stock-desk-replay-code" type="text" maxlength="9" autocomplete="off" placeholder="000792.SZ">
+            </label>
+            <label for="stock-desk-replay-simulate"><input id="stock-desk-replay-simulate" type="checkbox"> 模拟做多</label>
+            <button type="submit">读取复盘</button>
+          </fieldset>
+        </form>
+        <p id="stock-desk-replay-days" class="stock-desk-source"></p>
+        <p id="stock-desk-replay-status" class="stock-desk-source" role="status"></p>
+        <div id="stock-desk-replay-result"></div>
+      </details>
       <noscript><p class="stock-desk-empty">启用JavaScript后可读取选股结果。</p></noscript>
     </section>
 
@@ -165,6 +215,7 @@
           </div>
           <span class="stock-desk-stage" data-stock-desk-stage></span>
         </header>
+        <button type="button" data-stock-desk-watch hidden>加入自选</button>
         <p class="stock-desk-reason" data-stock-desk-reason></p>
         <p class="stock-desk-position" data-stock-desk-live hidden></p>
         <p class="stock-desk-position" data-stock-desk-position hidden></p>
@@ -196,6 +247,7 @@
 <script defer src="stock-desk-progress.js?v=desk-batch-20261201-1"></script>
 <script defer src="stock-desk-table.js?v=desk-live-20261201-1"></script>
 <script defer src="stock-desk-filters.js?v=desk-filters-20261201-1"></script>
-<script defer src="stock-desk-controller.js?v=desk-filters-20261201-1"></script>
+<script defer src="stock-desk-controller.js?v=desk-research-20261201-1"></script>
+<script defer src="stock-desk-research.js?v=desk-research-20261201-1"></script>
 </body>
 </html>

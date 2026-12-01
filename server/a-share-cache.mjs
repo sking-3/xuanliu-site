@@ -13,6 +13,7 @@ import {readStockDesk,readA14Chart,readWorkbenchChart,readContextChart} from './
 import {readSelectionEvidence} from './a-share-symbol-evidence.mjs';
 import {readLiveSnapshot} from './a-share-live.mjs';
 import {readFilterEvidence} from './a-share-filter-evidence.mjs';
+import {readReplay} from './a-share-replay.mjs';
 
 const compress=promisify(gzip);
 const prefix='/api/a-share-daily/';
@@ -77,6 +78,13 @@ export function createAShareCache({directory,siteDir}){
       if(!validQuery(params,[])){reply(400,{error:'invalid_query'});return true;}
       try{reply(200,await readFilterEvidence({dir:directory}));}
       catch{reply(503,{error:'filter_evidence_read_failed'});}
+      return true;
+    }
+    if(route==='replay'){
+      const simulate=params.get('simulate');
+      if(!validQuery(params,['day','code','until','simulate'])||![null,'1'].includes(simulate)){reply(400,{error:'invalid_query'});return true;}
+      const value=await readReplay({dir:directory,siteDir,day:params.get('day'),code:params.get('code'),until:params.get('until'),simulate:simulate==='1'});
+      reply(value.status==='invalid_query'?400:200,value);
       return true;
     }
     if(route==='selection-evidence'){

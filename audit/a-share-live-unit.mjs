@@ -94,3 +94,26 @@ test('priority order is stable and a larger candidate batch exposes its real pop
   assert.equal(f.calls.length,20);assert.equal(value.snapshot.quotes[999].code,f.rows[999].code);
   assert.ok(f.calls.every(symbols=>symbols.length===50));
 });
+
+test('archive joins same-day 14:00 conditions only after publication against the matching close batch',async t=>{
+  const f=await fixture(t),code=f.rows[0].code,phaseSource='tencent-public-stock-quotes-v1',generation=day+'-1796104848000';
+  const active={code,day,generation,sourceId:phaseSource,phase:'a14',familyId:'entry-confirmation-16',setupId:'14:00',
+    basisDay,basisClose:10,historyGeneration:binding.generation,historySourceId:binding.sourceId,
+    conditionKnownAfter:day+'T14:00:36+08:00',actualDiscoveryAt:day+'T14:00:36+08:00',
+    activeUntil:day+'T15:00:00+08:00',reference:{close:10.15,trigger:10.2,invalidation:9}};
+  const a14={completed:true,datasetBound:true,day,generation,sourceId:phaseSource,historyGeneration:binding.generation,
+    historySourceId:binding.sourceId,computedAt:day+'T06:17:00.000Z',current:[active,{...active,code:'600099.SH'}]};
+  const readDesk=async()=>({...await f.options.readDesk(),a14:{data:a14}});
+  const capture=async time=>{
+    f.set(day+'T'+time+'+08:00');
+    const value=await collectLive({...f.options,readDesk});
+    const path=join(f.dir,liveDirectory,'days',day,Date.parse(value.snapshot.capturedAt)+'.json.gz');
+    return JSON.parse(gunzipSync(await readFile(path)));
+  };
+  assert.equal((await capture('14:16:00')).conditions[code].length,1);
+  const archive=await capture('14:20:00');
+  assert.equal(archive.snapshot.quotes.length,1);
+  assert.equal(archive.conditions[code].length,2);
+  assert.deepEqual(archive.conditions[code][1],{familyId:'entry-confirmation-16',setupId:'14:00',close:10,trigger:10.2,invalidation:9,
+    knownAt:day+'T06:17:00.000Z',activeUntil:day+'T07:00:00.000Z'});
+});
