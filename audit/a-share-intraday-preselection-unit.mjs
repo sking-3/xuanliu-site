@@ -34,6 +34,18 @@ test('accepts omitted symbols but rejects malformed, wrong and duplicate public 
  assert.throws(()=>parseTencentQuotes(line('sh600001',undefined,{2:'600002'}),['sh600001']),/格式/);
  assert.throws(()=>parseTencentQuotes('globalThis.compromised=true',['sh600001']),/格式/);assert.equal(globalThis.compromised,undefined);
 });
+test('Tencent cumulative amount requires matching integer yuan, lots, price, and display units',()=>{
+ const sampleA={3:'22.79',4:'22.9',5:'23',33:'23.01',34:'22.79',35:'22.79/252557/576449759',36:'252557',37:'57645'};
+ const sampleB={3:'1471.17',4:'1465.5',5:'1470',33:'1475',34:'1460',35:'1471.17/17351/2538052956',36:'17351',37:'253805'};
+ const read=overrides=>parseTencentQuotes(line('sh600001',undefined,overrides),['sh600001']).get('sh600001');
+ assert.equal(read(sampleA).quoteAmountWan,57645);
+ assert.equal(read(sampleB).quoteAmountWan,253805);
+ assert.equal(read({...sampleA,37:'57644'}).quoteAmountWan,57645);
+ for(const changes of [{35:''},{35:'22.80/252557/576449759'},{35:'22.79/252557/576449759.1'},
+   {35:'22.79/252557/0'},{36:'252558'},{37:'57647'},{37:''}]){
+  const row=read({...sampleA,...changes});assert.equal(row.price,22.79);assert.equal(row.quoteAmountWan,undefined);
+ }
+});
 test('fresh current-day trigger is a distinct unvalidated observation with real quote and receipt timestamps',()=>{
  const result=recheckIntradayCandidate(input());assert.equal(result.accepted,true);assert.equal(result.row.state,'triggered_B');assert.equal(result.row.qualified,false);assert.equal(result.row.phase,'a14');assert.equal(result.row.sourceId,sourceId);assert.equal(result.row.historySourceId,historySource);assert.equal(result.row.anchorDay,day);assert.equal(result.row.basisDay,historyDay);assert.equal(result.row.firstSeenAt,receivedAt);assert.equal(result.bars.at(-1).volume,null);assert.equal(result.bars.at(-1).close,10.25);
 });
@@ -68,6 +80,21 @@ async function legacyCapture(fixture,filename){
  await appendParents(fixture,...fixture.parents.map(row=>({...row,setupId:row.code+':2026-11-24',trigger:{above:10.1},invalidation:{below:9.7},distanceToTriggerPct:-.99})));
  return report;
 }
+
+test('a verified amount is frozen with the original quote, while refetching a completed batch makes no request',async t=>{
+ const f=await fixture(t,1),target=join(f.dir,'intraday-preselection-v1/days',day);
+ const fetch=async()=>new Response(line('sh600001',undefined,{35:'10.25/252557/258449759',36:'252557',37:'25845'}));
+ const {attempt,lastSuccess}=await collectIntradayPreselection({...f.options,fetch});
+ assert.equal(attempt.status,'complete');assert.equal(attempt.requests,1);
+ assert.equal(lastSuccess.current[0].quoteAmountWan,25845);
+ assert.equal(lastSuccess.tracks[0].original.quoteAmountWan,25845);
+ const raw=JSON.parse(await readFile(join(target,'private-quotes-'+Date.parse(receivedAt)+'-0.json'),'utf8'));
+ assert.equal(raw.quotes[0].quoteAmountWan,25845);
+ const frozen=await readFile(join(target,'report.json'),'utf8');
+ const next=await collectIntradayPreselection(f.options);
+ assert.equal(next.attempt.status,'no_new_snapshot');assert.equal(next.attempt.requests,0);
+ assert.equal(await readFile(join(target,'report.json'),'utf8'),frozen);
+});
 
 test('a new shortlist keeps the nearest setup per stock, the previous tie choice and the 20-stock limit',async t=>{
  const f=await fixture(t,21),[nearest,tied]=f.parents;

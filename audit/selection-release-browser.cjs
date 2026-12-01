@@ -94,23 +94,55 @@ const deskFixture=require('./stock-desk-fixtures.cjs');
   record.checks.push({name:'in-flight 200 cannot override a newly persisted denial',requests,workspace:'restricted'});await c.close();
   // The new A-share page reads exactly one precomputed workbench endpoint.
   let desk=deskFixture(),deskMode='ready',deskRequests=0,retiredRequests=0;const chartRequests=[],pageErrors=[];
+  const [sampleAlpha,sampleBeta]=desk.close.data.current;
+  sampleAlpha.quoteMetrics={changePercent:0,amountWan:160,amountReadAt:sampleAlpha.sourceFetchedAt};
+  sampleBeta.quoteMetrics={changePercent:-3.2,amountWan:125,amountReadAt:sampleBeta.sourceFetchedAt};
+  sampleBeta.reference.close=10.7;
   c=await context(async(r,u)=>{
    if(u.pathname==='/api/a-share-daily/workbench'){deskRequests++;await r.fulfill(deskMode==='failed'?{status:503,json:{error:'synthetic_network_failure'}}:{json:desk});return true;}
    if(['/api/a-share-daily/entry-current-chart','/api/a-share-daily/viprasol-current-chart','/api/a-share-daily/a14-chart','/api/a-share-daily/workbench-chart','/api/a-share-daily/context-chart'].includes(u.pathname)){chartRequests.push(u.search);await r.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="600" height="240" viewBox="0 0 600 240"><title>Synthetic read-only dayK fixture</title><rect width="600" height="240" fill="#f7f9fb"/><text x="20" y="40" font-size="18">Synthetic dayK '+u.searchParams.get('window')+'</text><path d="M20 190L170 150L280 165L400 100L570 120" fill="none" stroke="#365a70"/></svg>'});return true;}
+   if(u.pathname==='/api/a-share-daily/symbol-search'){await r.fulfill({json:{schema:'books.a-share.symbol-search.v1',status:'ready',collectedAt:'2026-11-25T08:00:00Z',rows:[]}});return true;}
    if(u.origin===new URL(base).origin&&(u.pathname==='/research-data/snapshot.json'||u.pathname.startsWith('/api/a-share-daily/')||u.pathname==='/api/research-control/state')){retiredRequests++;await r.fulfill({status:404,json:{error:'retired_route_in_synthetic_fixture'}});return true;}
   },'2026-11-25T08:35:00Z');
   page=await c.newPage();page.on('pageerror',error=>pageErrors.push(error.message));await page.addInitScript(()=>{window.stockDeskStartup=[];addEventListener('pageshow',event=>window.stockDeskStartup.push({type:'pageshow',persisted:event.persisted,hidden:document.hidden}));document.addEventListener('visibilitychange',()=>window.stockDeskStartup.push({type:'visibilitychange',hidden:document.hidden}));});await page.goto(base+'screening/index.html',{waitUntil:'domcontentloaded'});
-  await page.locator('#stock-desk[data-state="ready"]').waitFor();await page.waitForFunction(()=>document.querySelectorAll('#stock-desk-results article').length===2);
+  const tableRows='#stock-desk-table-rows > tr',desktopRows=page.locator(tableRows),detail=page.locator('#stock-desk-results article');
+  const stockButton=name=>desktopRows.filter({hasText:name}).getByRole('button');
+  async function openStock(name){
+   const button=stockButton(name);
+   if(await button.getAttribute('aria-expanded')!=='true')await button.click();
+   assert.equal(await detail.count(),1);
+   assert.match(await detail.locator('[data-stock-desk-name]').innerText(),new RegExp(name));
+  }
+  await page.locator('#stock-desk[data-state="ready"]').waitFor();await page.waitForFunction(selector=>document.querySelectorAll(selector).length===2,tableRows);
   await page.waitForLoadState('load');await page.evaluate(()=>new Promise(requestAnimationFrame));const startup=await page.evaluate(()=>window.stockDeskStartup);
   assert.equal(deskRequests,1,'startup lifecycle '+JSON.stringify(startup));assert.equal(retiredRequests,0);assert.match(await page.locator('#stock-desk-count').innerText(),/2 只.*3 条条件/);assert.equal(await page.locator('#entry-opportunities,#viprasol-opportunities,#trend-research-view,#research-file,[data-stock-workspace]').count(),0);
   assert.equal(await page.locator('script[src*="entry-opportunities-controller"],script[src*="viprasol-opportunities-controller"],script[src*="trend-controller"]').count(),0);
-  assert.match(await page.locator('#stock-desk-results').innerText(),/截至2026-11-25 收盘：接近 B 突破位.*验证通过/);assert.match(await page.locator('#stock-desk-results').innerText(),/收盘条件已触发.*未通过验证/);
+  assert.equal(await detail.count(),0);
+  assert.equal(chartRequests.length,0);
+  const stateSort=page.locator('[data-stock-desk-sort="state"]'),stateHeading=page.locator('#stock-desk-th-state');
+  assert.equal(await stateHeading.getAttribute('aria-sort'),'descending');
+  assert.match(await desktopRows.first().innerText(),/Synthetic beta/);
+  await stateSort.click();
+  assert.equal(await stateHeading.getAttribute('aria-sort'),'ascending');
+  assert.match(await desktopRows.first().innerText(),/Synthetic alpha/);
+  for(const [key,direction] of [['distance','ascending'],['amount','descending'],['change','descending']]){
+   await page.locator(`[data-stock-desk-sort="${key}"]`).click();
+   assert.equal(await page.locator(`#stock-desk-th-${key}`).getAttribute('aria-sort'),direction);
+   assert.match(await desktopRows.first().innerText(),/Synthetic alpha/);
+  }
+  await openStock('Synthetic alpha');assert.match(await detail.innerText(),/截至2026-11-25 收盘：接近 B 突破位.*验证通过/);
+  await openStock('Synthetic beta');assert.match(await detail.innerText(),/收盘条件已触发.*未通过验证/);
+  await page.locator('#stock-desk-close-detail').click();
+  assert.equal(await detail.count(),0);
+  assert.equal(await stockButton('Synthetic beta').evaluate(node=>node===document.activeElement),true);
   record.checks.push({name:'unified current workbench replaces only requested retired page mounts',workbenchRequests:deskRequests,retiredRequests,startup});
-  await page.locator('#stock-desk-strategy').selectOption('short-term');assert.equal(await page.locator('#stock-desk-results article').count(),2);assert.match(await page.locator('#stock-desk-results').innerText(),/Synthetic beta/);
-  await page.locator('#stock-desk-shape').selectOption('close-limitup-watch:close-limitup');assert.equal(await page.locator('#stock-desk-results article').count(),1);assert.equal(await page.locator('[data-stock-desk-stage]').innerText(),'截至2026-11-25 收盘：收盘近涨停（次日待核验）');assert.doesNotMatch(await page.locator('[data-stock-desk-reason]').innerText(),/[<>] —/);assert.match(await page.locator('[data-stock-desk-chart] img').getAttribute('src'),/workbench-chart/);await page.locator('#stock-desk-shape').selectOption('all');
-  await page.locator('#stock-desk-strategy').selectOption('trend');assert.equal(await page.locator('#stock-desk-results article').count(),1);assert.match(await page.locator('#stock-desk-results').innerText(),/Synthetic alpha/);
-  await page.locator('#stock-desk-strategy').selectOption('institution');assert.equal(await page.locator('#stock-desk-results article').count(),1);
-  await page.locator('#stock-desk-query').fill('not-in-fixture');assert.equal(await page.locator('#stock-desk-results article').count(),0);await page.locator('#stock-desk-query').fill('');
+  record.checks.push({name:'desktop has zero initial charts, sorts real table rows and mounts only one selected detail'});
+  await page.locator('#stock-desk-strategy').selectOption('short-term');assert.equal(await desktopRows.count(),2);assert.match((await desktopRows.allTextContents()).join(' '),/Synthetic beta/);
+  await page.locator('#stock-desk-shape').selectOption('close-limitup-watch:close-limitup');assert.equal(await desktopRows.count(),1);await openStock('Synthetic alpha');assert.equal(await page.locator('[data-stock-desk-stage]').innerText(),'截至2026-11-25 收盘：收盘近涨停（次日待核验）');assert.doesNotMatch(await page.locator('[data-stock-desk-reason]').innerText(),/[<>] —/);assert.match(await page.locator('[data-stock-desk-chart] img').getAttribute('src'),/workbench-chart/);await page.locator('#stock-desk-shape').selectOption('all');
+  await page.locator('#stock-desk-strategy').selectOption('trend');assert.equal(await desktopRows.count(),1);assert.match((await desktopRows.allTextContents()).join(' '),/Synthetic alpha/);
+  await page.locator('#stock-desk-strategy').selectOption('institution');assert.equal(await desktopRows.count(),1);
+  await page.locator('#stock-desk-query').fill('not-in-fixture');assert.equal(await desktopRows.count(),0);assert.equal(await detail.count(),0);await page.locator('#stock-desk-query').fill('');
+  await openStock('Synthetic alpha');
   await page.locator('[data-stock-desk-institution] > summary').click();assert.match(await page.locator('[data-stock-desk-institution-body]').innerText(),/2026-11-24（日期精度）/);assert.equal(await page.locator('[data-stock-desk-institution-body] a').count(),1);
   await page.locator('[data-stock-desk-research] > summary').click();assert.match(await page.locator('[data-stock-desk-research-body]').innerText(),/样本 61.*15日平均变化.*最差回撤/s);assert.equal(await page.locator('[data-stock-desk-research-body] a').count(),0);
   const range=page.locator('[data-stock-desk-chart] select');await range.selectOption('120');await page.waitForFunction(()=>document.querySelector('[data-stock-desk-chart] img')?.complete&&document.querySelector('[data-stock-desk-chart] img').naturalWidth>0);
@@ -119,7 +151,7 @@ const deskFixture=require('./stock-desk-fixtures.cjs');
   record.checks.push({name:'strategy/query filters, inline research and official disclosure, mapped chart range and expanded poll state',retiredRequests,chartRequests:chartRequests.length});
   const accepted=await page.locator('#stock-desk-source').innerText();deskMode='failed';await page.evaluate(()=>BooksStockDeskApp.refresh());assert.match(await page.locator('#stock-desk-error').innerText(),/503.*保留上次结果/);assert.equal(await page.locator('#stock-desk-results article').count(),1);assert.equal(await page.locator('#stock-desk-source').innerText(),accepted);
   deskMode='ready';desk=deskFixture();desk.close.data.computedAt='2026-11-25T07:30:00Z';await page.evaluate(()=>BooksStockDeskApp.refresh());assert.match(await page.locator('#stock-desk-error').innerText(),/时间回退/);assert.equal(await page.locator('#stock-desk-results article').count(),1);
-  desk=deskFixture();await page.evaluate(()=>BooksStockDeskApp.refresh());await page.locator('#stock-desk-phase').selectOption('a14');assert.equal(await page.locator('#stock-desk-results article').count(),0);assert.match(await page.locator('#stock-desk-empty').innerText(),/14:00候选尚未采集/);
+  desk=deskFixture();await page.evaluate(()=>BooksStockDeskApp.refresh());await page.locator('#stock-desk-phase').selectOption('a14');assert.equal(await desktopRows.count(),0);assert.equal(await detail.count(),0);assert.match(await page.locator('#stock-desk-empty').innerText(),/14:00候选尚未采集/);
   assert.equal(await page.locator('#stock-desk-a14-report').isVisible(),false);
   desk.a14={status:'ready',data:{...desk.close.data,phase:'a14',asOf:'2026-11-25T06:01:00Z',computedAt:'2026-11-25T06:01:00Z',current:[],tracks:[],summary:{shortlistCount:2},missing:[
    {code:'600001.SH',reason:'条件失效、跳空追高或已明显拉升',retryable:false},
@@ -129,11 +161,11 @@ const deskFixture=require('./stock-desk-fixtures.cjs');
   assert.match(await page.locator('#stock-desk-a14-counts').innerText(),/候选 2 只.*保留观察 0 只.*通过入场验证 0 只/);
   assert.match(await page.locator('#stock-desk-a14-reasons').innerText(),/排除.*跳空追高.*600001\.SH、600002\.SH/);
   assert.match(await page.locator('#stock-desk-empty').innerText(),/没有通过复核的候选/);
-  await page.locator('#stock-desk-phase').selectOption('close');await page.locator('#stock-desk-strategy').selectOption('all');assert.equal(await page.locator('#stock-desk-results article').count(),2);
+  await page.locator('#stock-desk-phase').selectOption('close');await page.locator('#stock-desk-strategy').selectOption('all');assert.equal(await desktopRows.count(),2);
   record.checks.push({name:'503 and older results retain the last dated success; missing 14:00 never borrows close candidates'});
   await page.locator('#stock-desk-tracking-tab').click();assert.equal(await page.locator('#stock-desk-candidates').isVisible(),false);assert.equal(await page.locator('#stock-desk-tracking').isVisible(),true);assert.match(await page.locator('#stock-desk-tracking thead').innerText(),/\+1日.*\+2日.*\+3日/s);assert.match(await page.locator('#stock-desk-tracking-rows').innerText(),/待满/);assert.match(await page.locator('#stock-desk-tracking-rows').innerText(),/0%/);assert.match(await page.locator('#stock-desk-tracking-rows').innerText(),/缺资料/);
   record.checks.push({name:'frozen episodes display +1/+2/+3 observations, genuine zero and missing outcomes without fabricated returns'});
-  for(const width of [1440,390]){await page.setViewportSize({width,height:1000});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));await page.locator('#stock-desk').screenshot({path:path.join(output,'synthetic-desk-tracking-'+width+'.png')});await page.locator('#stock-desk-candidates-tab').click();assert.equal(await page.locator('#stock-desk-results article').count(),2);assert.ok(await page.locator('#stock-desk-phase').evaluate(node=>node.getBoundingClientRect().height)>=44);await page.locator('#stock-desk').screenshot({path:path.join(output,'synthetic-desk-candidates-'+width+'.png')});record.screens.push({surface:'stock-desk',width});await page.locator('#stock-desk-tracking-tab').click();}
+  for(const width of [1440,390]){await page.setViewportSize({width,height:1000});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));await page.locator('#stock-desk').screenshot({path:path.join(output,'synthetic-desk-tracking-'+width+'.png')});await page.locator('#stock-desk-candidates-tab').click();assert.equal(await (width>=1051?desktopRows:detail).count(),2);assert.equal(await page.locator('#stock-desk-table').isVisible(),width>=1051);assert.ok(await page.locator('#stock-desk-phase').evaluate(node=>node.getBoundingClientRect().height)>=44);await page.locator('#stock-desk').screenshot({path:path.join(output,'synthetic-desk-candidates-'+width+'.png')});record.screens.push({surface:'stock-desk',width});await page.locator('#stock-desk-tracking-tab').click();}
   // Synthetic contract coverage only: a daily T observation is never promoted to an original validated B.
   const contextual=structuredClone(desk.close.data.current[0]),historical={sampleCount:40,stockCount:12,signalDayCount:14,meanReturnPercent:1.2,medianReturnPercent:.8,worstDrawdownPercent:6,adequate:true,reasons:[]},pathValues=Array.from({length:16},(_,index)=>index*.2);
   Object.assign(contextual,{id:'synthetic:daily-T',code:'600002.SH',name:'Synthetic daily plan',familyId:'daily-setup-watch',setupId:'range-support:2026-11-25',ruleIds:['range-support'],state:'watch',qualified:false,strategy:'trend',reference:{close:10,trigger:10.5,invalidation:9.4}});
@@ -145,7 +177,12 @@ const deskFixture=require('./stock-desk-fixtures.cjs');
   const contextRange=page.locator('[data-stock-desk-chart] select');assert.deepEqual(await contextRange.locator('option').allTextContents(),['近60个交易日','近120个交易日']);await page.locator('[data-stock-desk-research] > summary').click();assert.match(await page.locator('[data-stock-desk-analogue]').innerText(),/历史收盘路径，非预测.*3交易日.*40.*15交易日.*40/s);assert.equal(await page.locator('[data-stock-desk-analogue] svg').count(),1);assert.equal(await page.locator('[data-stock-desk-analogue] a').count(),0);await contextRange.selectOption('120');await page.evaluate(()=>BooksStockDeskApp.refresh());assert.equal(await page.locator('[data-stock-desk-research]').evaluate(node=>node.open),true);assert.equal(await contextRange.inputValue(),'120');assert.match(await page.locator('[data-stock-desk-chart] img').getAttribute('src'),/kind=range-support.*window=120$/);
   for(const width of [1440,390]){await page.setViewportSize({width,height:1000});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));await page.locator('#stock-desk').screenshot({path:path.join(output,'synthetic-desk-plan-'+width+'.png')});}
   record.checks.push({name:'dated states, explicit trading-session window, phase-bound market denominators, existing-position T plan and inline historical distribution',contextChartRequests:chartRequests.filter(value=>value.includes('kind=range-support')).length});await page.locator('#stock-desk-strategy').selectOption('all');
-  await page.locator('#stock-desk-candidates-tab').click();await page.evaluate(()=>{window.testNow=Date.parse('2026-11-26T01:30:00Z');document.dispatchEvent(new Event('visibilitychange'));});await page.waitForFunction(()=>document.querySelectorAll('#stock-desk-results article').length===0);assert.match(await page.locator('#stock-desk-empty').innerText(),/已过期/);await page.locator('#stock-desk-tracking-tab').click();assert.equal(await page.locator('#stock-desk-tracking-rows tr').count(),2);
+  await page.locator('#stock-desk-candidates-tab').click();await page.evaluate(()=>{window.testNow=Date.parse('2026-11-26T01:30:00Z');document.dispatchEvent(new Event('visibilitychange'));});
+  await page.locator('#stock-desk-past[aria-pressed="true"]').waitFor();
+  assert.equal(await detail.count(),3);assert.match(await page.locator('#stock-desk-count').innerText(),/已过期/);
+  assert.ok((await page.locator('[data-stock-desk-stage]').allTextContents()).every(value=>value.startsWith('已过期')));
+  await page.locator('#stock-desk-past').click();assert.equal(await detail.count(),0);assert.match(await page.locator('#stock-desk-empty').innerText(),/已过期/);
+  await page.locator('#stock-desk-tracking-tab').click();assert.equal(await page.locator('#stock-desk-tracking-rows tr').count(),2);
   assert.deepEqual(pageErrors,[]);assert.equal(retiredRequests,0);assert.deepEqual(record.writeAttempts,[]);record.checks.push({name:'exact expiry removes current opportunity labels while retaining track episodes',retiredRequests,pageErrors,writeAttempts:0});await c.close();
   fs.writeFileSync(path.join(output,'selection.json'),JSON.stringify(record,null,2));console.log(JSON.stringify(record));
  }finally{await browser.close();}

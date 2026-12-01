@@ -85,14 +85,34 @@ export async function precomputeDecisionContext({dir,historyFile,target,batch,po
  }finally{await rm(stage,{recursive:true,force:true});}
 }
 
+function candidateQuoteMetrics(row,value,batch,turnover,now){
+ const result={changePercent:null,amountWan:null,amountReadAt:null},metrics=value?.metrics;
+ const asOf=Date.parse(batch.asOf),readAt=Date.parse(value?.sourceFetchedAt);
+ if(!same(row,batch)||metrics?.day!==row.day||metrics.valid?.current!==true||!finite(metrics.close)||metrics.close<=0||metrics.close!==row.reference?.close||
+    value.sourceFetchedAt!==row.sourceFetchedAt||!finite(asOf)||!finite(readAt)||readAt<asOf||readAt>now)return result;
+ const change=metrics.valid.previous===true&&finite(metrics.prevClose)&&metrics.prevClose>0?(metrics.close/metrics.prevClose-1)*100:null;
+ if(finite(change))result.changePercent=change;
+ if(Number.isSafeInteger(value.sessionAmountWan)&&value.sessionAmountWan>0){
+  result.amountWan=value.sessionAmountWan;
+  result.amountReadAt=value.sourceFetchedAt;
+ }else{
+  const amount=turnover?.byCode?.[row.code],amountTime=Date.parse(turnover?.readAt);
+  if(Number.isSafeInteger(amount)&&amount>0&&finite(amountTime)&&amountTime>=asOf&&amountTime<=now){
+   result.amountWan=amount;
+   result.amountReadAt=turnover.readAt;
+  }
+ }
+ return result;
+}
+
 /** Public projection contains selected derived metrics only, never the private market bar records. */
-export function enrichDecisionContext(view,context,position,analogues,now=Date.now()){
+export function enrichDecisionContext(view,context,position,analogues,now=Date.now(),turnover=null){
  validateDecisionContext(context,view,now);if(!same(position,view)||!same(analogues,view))throw Error('Decision context presentation cannot mix source batches');
  const keys=['day','historySize','availableBarCount','historyStart','historyEnd','ma5','ma20','ma60','ma20Slope5Percent','ma60Slope5Percent','atr14','atrMethod','return5','return20','return60','ma20Deviation','volumeRatio20','prior20High','prior20Low','rangePosition60Percent','benchmarkReturn20','excess20'];
  const current=[...view.current,...context.current].map(row=>{
   const value=position.byCode[row.code],metrics=value?Object.fromEntries(keys.map(key=>[key,value.metrics[key]??null])):null;
   const analogue=row.familyId==='daily-setup-watch'?analogues.bySetup?.[row.code]?.[row.research.plan.kind]||null:row.familyId==='close-limitup-watch'?analogues.byCode?.[row.code]?.primary||null:null;
-  return {...row,active:Date.parse(row.activeUntil)>now,displayState:Date.parse(row.activeUntil)>now?row.state:'expired',research:{...row.research,position:value?{...identity(position),metrics,strength:value.strength,limitUp:value.limitUp}:null,analogue,analogueReason:analogue?null:'该条件当前尚无同类完整路径统计；未借用其他形态结果'}};
+  return {...row,quoteMetrics:candidateQuoteMetrics(row,value,view,turnover,now),active:Date.parse(row.activeUntil)>now,displayState:Date.parse(row.activeUntil)>now?row.state:'expired',research:{...row.research,position:value?{...identity(position),metrics,strength:value.strength,limitUp:value.limitUp}:null,analogue,analogueReason:analogue?null:'该条件当前尚无同类完整路径统计；未借用其他形态结果'}};
  });
  const tracks=[...view.tracks,...context.tracks];
  const computedAt=new Date(Math.max(...[view,context,position,analogues].map(value=>Date.parse(value.computedAt)).filter(finite))).toISOString();

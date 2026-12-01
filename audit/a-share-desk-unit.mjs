@@ -158,6 +158,29 @@ test('wrong source roster or source changed during production cannot silently pu
 test('14:00 snapshot date and per-cohort times remain independent of the completed close batch',async t=>{
   const f=await fixture(t);await f.publish();const intraday=await publishA14(f.dir),later=Date.parse('2026-11-23T08:00:00Z'),view=await readStockDesk({dir:f.dir,now:later});assert.equal(view.a14.status,'ready');assert.equal(view.a14.data.day,'2026-11-23');assert.equal(view.close.data.day,day);assert.notEqual(view.a14.data.current[0].asOf,view.a14.data.current[1].asOf);assert.deepEqual(view.a14.data.tracks,intraday.tracks);assert.equal(view.a14.data.current[0].active,false);assert.equal(view.a14.data.current[0].displayState,'expired');assert.equal(view.a14.data.liveCandidateCount,0);
 });
+test('rounded turnover and day change cannot leak between the closing and frozen intraday prices',async t=>{
+  const f=await fixture(t);
+  f.records[0].source={...f.records[0].source,sessionAmountWan:12567};
+  f.records[1].source={...f.records[1].source,sessionAmountWan:0};
+  await f.saveHistory();await f.publish();
+  const a14=await publishA14(f.dir),capture=a14.current[0],old=a14.current[1];
+  capture.quoteAmountWan=2345.55;
+  a14.tracks[0].original.quoteAmountWan=capture.quoteAmountWan;
+  old.quotePrevClose=9;
+  a14.tracks[1].original.quotePrevClose=old.quotePrevClose;
+  const root=join(f.dir,'intraday-preselection-v1'),pointer=join(root,'current.json'),frozen=join(root,'days',a14.day,'report.json');
+  await save(pointer,a14);await save(frozen,a14);
+  const original=await readFile(frozen,'utf8');
+  const view=await readStockDesk({dir:f.dir,now:Date.parse(a14.day+'T08:00:00Z')});
+  const close=view.close.data.current.find(row=>row.code===capture.code);
+  assert.deepEqual(close.quoteMetrics,{changePercent:0,amountWan:12567,amountReadAt:close.sourceFetchedAt});
+  assert.equal(close.research.position.sessionAmountWan,undefined);
+  assert.deepEqual(view.a14.data.current[0].quoteMetrics,{changePercent:(capture.reference.close/capture.quotePrevClose-1)*100,amountWan:2346,amountReadAt:capture.receivedAt});
+  assert.deepEqual(view.a14.data.current[1].quoteMetrics,{changePercent:null,amountWan:null,amountReadAt:null});
+  assert.equal(view.a14.data.current[0].quoteAmountWan,undefined);
+  assert.equal(view.a14.data.tracks[0].original.quoteAmountWan,undefined);
+  assert.equal(await readFile(frozen,'utf8'),original);
+});
 test('newer intraday wait and final failure retain the old marked snapshot and expose the reason',async t=>{
   const f=await fixture(t);await f.publish();const published=await publishA14(f.dir);
   const status=join(f.dir,'intraday-preselection-v1','status.json'),requestedDay='2026-11-24',checked=Date.parse(requestedDay+'T06:08:00Z');

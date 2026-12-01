@@ -47,10 +47,10 @@ function targetEnd(day){
   if(!Number.isFinite(midnight)||new Date(midnight).toISOString().slice(0,10)!==day)throw new TypeError('目标交易日无效');
   return midnight-offset+24*60*60*1000;
 }
-function readSeries(series,day){
+function readSeries(series,day,limit=count){
   if(!object(series)||fields.some(field=>!Array.isArray(series[field])))throw transport('日线数组格式异常');
   const size=series.timestamp.length;
-  if(size>count||fields.some(field=>series[field].length!==size))throw transport('日线数组长度异常');
+  if(size>limit||fields.some(field=>series[field].length!==size))throw transport('日线数组长度异常');
   const bars=[];let previous='';
   for(let i=0;i<size;i++){
     const timestamp=series.timestamp[i];
@@ -71,35 +71,67 @@ function readSeries(series,day){
   return {bars};
 }
 
+function sessionAmount(series,bar,day){
+  if(bar?.date!==day||bar.low<=0||bar.volume<=0||!Array.isArray(series.amount)||series.amount.length!==series.timestamp.length)return null;
+  const amount=series.amount.at(-1),wan=Math.round(amount/10000);
+  return Number.isFinite(amount)&&Number.isSafeInteger(wan)&&wan>0?wan:null;
+}
+
+async function shortResponse(response){
+  if(!response.body)return '';
+  const chunks=[];let size=0;
+  for await(const chunk of response.body){
+    size+=chunk.byteLength;
+    if(size>512*1024)throw transport('成交额响应超出范围');
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks,size).toString('utf8');
+}
+
 /** The caller supplies the shared rate-limited fetch; this adapter never retries. */
 export function createTickflowSource({fetch,now=Date.now}){
   if(typeof fetch!=='function')throw new TypeError('需要注入限速请求函数');
-  async function historyBatch(stocks,day,{index=false}={}){
+  async function batch(stocks,day,index,requestedCount){
     const endTime=targetEnd(day);
     if(!Array.isArray(stocks)||stocks.length>50||typeof index!=='boolean')throw new TypeError('每批最多50个标的，指数选项须明确');
     const codes=stocks.map(stock=>stock?.code);
     if(codes.some(code=>typeof code!=='string'||!/^\d{6}\.(SH|SZ)$/.test(code)||(index&&!indices.has(code)))||new Set(codes).size!==codes.length)throw new TypeError('证券代码或批次重复');
-    if(!codes.length)return new Map();
+    if(!codes.length)return {codes,data:{},fetchedAt:null};
     const url=new URL(endpoint);
-    url.searchParams.set('symbols',codes.join(','));url.searchParams.set('period','1d');url.searchParams.set('count',String(count));
+    url.searchParams.set('symbols',codes.join(','));url.searchParams.set('period','1d');url.searchParams.set('count',String(requestedCount));
     url.searchParams.set('end_time',String(endTime));url.searchParams.set('adjust',index?'none':'forward');
     let response;
     try{response=await fetch(url.href,{method:'GET',redirect:'error'});}
     catch(error){if(error instanceof Error){error.transportError=true;throw error;}throw transport('连接未完成');}
     let body;
-    try{body=await response.text();}catch{throw responseError(response,url.href,'响应体读取失败',response.ok?'响应体读取失败':'HTTP '+response.status);}
+    try{body=requestedCount===count?await response.text():await shortResponse(response);}catch{throw responseError(response,url.href,'响应体读取失败',response.ok?'响应体读取失败':'HTTP '+response.status);}
     if(!response.ok)throw responseError(response,url.href,body,'HTTP '+response.status);
     let payload;
     try{payload=JSON.parse(body);}catch{throw responseError(response,url.href,body,'响应不是有效JSON');}
     if(!object(payload)||!object(payload.data))throw transport('批次数据格式异常');
-    const fetchedAt=new Date(now()).toISOString(),result=new Map();
+    return {codes,data:payload.data,fetchedAt:new Date(now()).toISOString()};
+  }
+
+  async function historyBatch(stocks,day,{index=false}={}){
+    const {codes,data,fetchedAt}=await batch(stocks,day,index,count),result=new Map();
     for(const code of codes){
-      const series=payload.data[code];
+      const series=data[code];
       const parsed=series==null?{reason:absentReason}:readSeries(series,day);
       const record={status:parsed.reason?'unavailable':'ready',day,adjustment:index?'index':'qfq',bars:parsed.bars||[],historyRequested:count,fetchedAt,reason:parsed.reason||null,sourceId,adjustmentMethod:index?'指数不复权':'比例前复权',volumeUnit:'手'};
+      const amount=!index&&series&&sessionAmount(series,record.bars.at(-1),day);
+      if(amount)record.sessionAmountWan=amount;
       result.set(code,{...record,diagnostic:diagnoseHistory(record)});
     }
     return result;
   }
-  return {historyBatch};
+  async function sessionTurnoverBatch(stocks,day){
+    const {codes,data}=await batch(stocks,day,false,2),result=new Map();
+    for(const code of codes){
+      const series=data[code];if(series==null)continue;
+      const bar=readSeries(series,day,2).bars.at(-1),amountWan=sessionAmount(series,bar,day);
+      if(amountWan)result.set(code,{close:bar.close,amountWan});
+    }
+    return result;
+  }
+  return {historyBatch,sessionTurnoverBatch};
 }

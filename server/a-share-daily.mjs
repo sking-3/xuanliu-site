@@ -368,6 +368,7 @@ export async function collect({ dir, siteDir, fetch: request = globalThis.fetch,
       if(!['ready','unavailable'].includes(record.status)||!technicalFactory&&(record.sourceId!==sourceId||record.day!==latest.date||record.status==='ready'&&record.adjustment!==(index?'index':'qfq')))throw Error('日线来源身份、日期或复权口径不符：'+stock.code);
       if(!technicalFactory&&record.status==='ready'&&!hasOHLC(record.bars))throw Error('日线开高低收不完整或无效：'+stock.code+'；未发布本轮结果。');
       const clean={status:record.status,sourceId,day:latest.date,adjustment:record.adjustment||null,adjustmentMethod:record.adjustmentMethod||null,volumeUnit:record.volumeUnit||null,historyRequested:record.historyRequested||0,bars:record.bars?.slice(-historyCount)||[],fetchedAt:record.fetchedAt||null,reason:record.reason||null};
+      if(!technicalFactory&&!index&&Number.isSafeInteger(record.sessionAmountWan)&&record.sessionAmountWan>0)clean.sessionAmountWan=record.sessionAmountWan;
       if(!technicalFactory)clean.diagnostic=diagnoseHistory(clean);
       if(!cached)save.run(sourceId,latest.date,stock.code,asOf,JSON.stringify(clean));
       else attempt.resumed++;

@@ -41,6 +41,34 @@ test('public projection never leaks private raw bar metrics or lends one model a
  assert.equal(result.current.length,2);assert.equal(result.current[0].research.analogue.key,'range');assert.equal(result.current[1].research.analogue,null);for(const row of result.current){assert.equal(row.research.position.metrics.open,undefined);assert.equal(row.research.position.metrics.high,undefined);assert.equal(row.research.position.metrics.low,undefined);assert.equal(row.research.position.metrics.close,undefined);assert.equal(row.reference.trigger,row.research.plan.trigger);assert.equal(row.research.position.metrics.return20,1);}
  const expired=enrichDecisionContext(view,context,options.position,options.analogues,Date.parse(context.current[0].activeUntil)+1);assert.equal(expired.current[0].displayState,'expired');assert.equal(context.current[0].displayState,undefined);
 });
+test('current rows project only the bound day change and a rounded archived or independently read turnover',async t=>{
+ const f=await fixture(t),options=await f.prepare(),value=options.position.byCode[code];
+ const metrics=value.metrics;
+ Object.assign(metrics,{day:options.batch.day,prevClose:metrics.close-.01,valid:{current:true,previous:true}});
+ value.sessionAmountWan=12345;
+ const context=await precomputeDecisionContext(options),view={...options.batch,computedAt:options.batch.asOf,current:[],tracks:[],marketContext:{},summary:{}};
+ const readAt=options.batch.day+'T08:15:00Z',turnover={byCode:{[code]:99999},readAt};
+ const render=(candidateTurnover=turnover)=>enrichDecisionContext(view,context,options.position,options.analogues,options.now(),candidateTurnover).current[0];
+ const archived=render();
+ assert.deepEqual(archived.quoteMetrics,{changePercent:(metrics.close/metrics.prevClose-1)*100,amountWan:12345,amountReadAt:value.sourceFetchedAt});
+ assert.equal(archived.sessionAmountWan,undefined);
+ assert.equal(archived.research.position.metrics.prevClose,undefined);
+ assert.equal(context.current[0].quoteMetrics,undefined);
+ delete value.sessionAmountWan;
+ const recovered=render();
+ assert.equal(recovered.quoteMetrics.amountWan,99999);
+ assert.equal(recovered.quoteMetrics.amountReadAt,readAt);
+ assert.equal(render({...turnover,readAt:options.batch.day+'T20:00:00Z'}).quoteMetrics.amountWan,null);
+ metrics.valid.previous=false;
+ assert.equal(render().quoteMetrics.changePercent,null);
+ metrics.valid.previous=true;
+ const close=metrics.close;
+ metrics.close+=.01;
+ assert.deepEqual(render().quoteMetrics,{changePercent:null,amountWan:null,amountReadAt:null});
+ metrics.close=close;
+ metrics.prevClose=close;
+ assert.equal(render(null).quoteMetrics.changePercent,0);
+});
 test('mismatched context inputs or failed chart cannot publish over last success',async t=>{
  const f=await fixture(t),options=await f.prepare(),first=await precomputeDecisionContext(options),pointer=await readFile(join(f.dir,filename,'current.json'),'utf8');const next=await f.prepare(83);
  await assert.rejects(precomputeDecisionContext({...next,position:{...next.position,day:'2000-01-01'}}),/same-batch/);

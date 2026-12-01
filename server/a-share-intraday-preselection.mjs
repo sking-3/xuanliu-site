@@ -15,6 +15,7 @@ export const sourceId='tencent-public-stock-quotes-v1',version='books.a-share.a1
 export const schedule='交易日14:00:30采集小名单，14:03与14:07补查；拒绝访问后停止，最多20只，不扫描全市场';
 const closestShortlistPolicy='closest-b-per-symbol-v1',inclusiveNearBPolicy='inclusive-2-percent-v1';
 const stamp=now=>new Date(now()).toISOString(),finite=value=>Number.isFinite(value)&&value>0;
+const positiveInteger=value=>Number.isSafeInteger(value)&&value>0;
 const same=(a,b)=>['generation','sourceId','day','asOf'].every(key=>a?.[key]===b?.[key]);
 async function optional(file){
  try{
@@ -50,6 +51,7 @@ function validateCapture(report,{day,batch,parents,checked,completed}){
   if(!parent||seen.has(row.code)||row.id!==id||row.familyId!=='entry-confirmation-16'||row.ruleVersion!==version||row.setupId!==parent.setupId||!isDeepStrictEqual(row.ruleIds,parent.patternIds)||!['generation','sourceId','day'].every(key=>row[key]===report[key])||row.historyGeneration!==batch.generation||row.historySourceId!==batch.sourceId||row.phase!=='a14'||row.anchorDay!==day||row.basisDay!==batch.day||!['watch','near_B','triggered_B'].includes(row.state)||row.qualified!==false||row.qualification!=='unqualified_observation'||row.actualFillVerified!==false||!Number.isFinite(quoted)||!Number.isFinite(received)||quoted<from||quoted>until||received<quoted||received>until||received-quoted>120000||received>computed||Date.parse(row.asOf)!==quoted||row.sourceFetchedAt!==row.receivedAt||row.actualDiscoveryAt!==row.receivedAt||row.conditionKnownAfter!==row.receivedAt||row.firstSeenAt!==row.receivedAt||Date.parse(row.activeUntil)!==Date.parse(day+'T15:00:00+08:00')||!finite(row.basisClose)||!finite(row.quotePrevClose)||Math.abs(row.basisClose-row.quotePrevClose)>.011||!finite(row.reference?.close)||row.reference.trigger!==parent.trigger.above||row.reference.invalidation!==parent.invalidation.below)throw Error('14:00归档证券、报价时点或参考位绑定无效');
   const {distanceToTriggerPct:distance,state}=priceState(row.reference.close,row.reference.trigger,report.method?.nearBPolicy===undefined);
   if(row.state!==state||row.distanceToTriggerPct!==distance||row.reference.close<row.reference.invalidation||row.reference.close>row.reference.trigger*1.02)throw Error('14:00归档状态与原价格条件不符');
+  if(row.quoteAmountWan!==undefined&&!positiveInteger(row.quoteAmountWan))throw Error('14:00归档成交额无效');
   for(const window of [60,120])if(row.chartUrls?.[window]!=='/api/a-share-daily/a14-chart?'+new URLSearchParams({day,code:row.code,window:String(window)}))throw Error('14:00归档图表身份无效');
   const track=report.tracks.find(track=>track.id===row.id);if(!track||track.firstSeenAt!==row.firstSeenAt||!isDeepStrictEqual(track.original,row)||!isDeepStrictEqual(track.observations,row.observations))throw Error('14:00归档首次观察记录已改变');seen.add(row.code);
  }
@@ -70,6 +72,15 @@ function captureReport({day,batch,generation,current,missing,parents,now,complet
  return {schema:'books.a-share.opportunity-workbench.v1',version:'books.a-share.opportunity-tracking.2026-11-25.v1',phase:'a14',completed,datasetBound:true,generation,sourceId,historyGeneration:batch.generation,historySourceId:batch.sourceId,day,asOf:current.length?current.reduce((min,row)=>row.asOf<min?row.asOf:min,current[0].asOf):computedAt,computedAt,current,tracks:current.map(row=>({id:row.id,firstSeenAt:row.firstSeenAt,original:structuredClone(row),observations:structuredClone(row.observations)})),summary:{candidateCount:current.length,shortlistCount:parents.length,missingCount:missing.length,qualifiedCount:0},missing,marketContext:{status:'not_recomputed_intraday',historyDay:batch.day},method};
 }
 
+function quoteAmount(fields,price){
+ const parts=fields[35]?.split('/');
+ if(parts?.length!==3||!/^\d+(?:\.\d+)?$/.test(parts[0])||Number(parts[0])!==price||
+    ![parts[1],parts[2],fields[36],fields[37]].every(value=>/^\d+$/.test(value||'')))return null;
+ const lots=Number(parts[1]),yuan=Number(parts[2]),displayWan=Number(fields[37]),amountWan=Math.round(yuan/10000);
+ return positiveInteger(lots)&&lots===Number(fields[36])&&positiveInteger(yuan)&&positiveInteger(displayWan)&&
+   positiveInteger(amountWan)&&Math.abs(amountWan-displayWan)<=1?amountWan:null;
+}
+
 export function parseTencentQuotes(body,requested){
  const rows=new Map(),payload=body.trim(),pattern=/\s*v_((?:sh|sz)\d{6})="([^"\r\n]*)";/y;
  while(pattern.lastIndex<payload.length){
@@ -79,7 +90,9 @@ export function parseTencentQuotes(body,requested){
   const fields=match[2].split('~'),symbol=match[1],code=symbol.slice(2)+'.'+(symbol.startsWith('sh')?'SH':'SZ'),clock=fields[30];
   if(fields.length<35||fields[2]!==symbol.slice(2)||!/^\d{14}$/.test(clock||''))throw Error('报价格式或时刻无效');
   const quote={code,name:fields[1],price:Number(fields[3]),prevClose:Number(fields[4]),open:Number(fields[5]),high:Number(fields[33]),low:Number(fields[34]),sourceAt:clock.slice(0,4)+'-'+clock.slice(4,6)+'-'+clock.slice(6,8)+'T'+clock.slice(8,10)+':'+clock.slice(10,12)+':'+clock.slice(12,14)+'+08:00'};
-  if(!['price','prevClose','open','high','low'].every(key=>finite(quote[key]))||quote.high<Math.max(quote.price,quote.open)||quote.low>Math.min(quote.price,quote.open))throw Error('报价开高低收无效');rows.set(symbol,quote);
+  if(!['price','prevClose','open','high','low'].every(key=>finite(quote[key]))||quote.high<Math.max(quote.price,quote.open)||quote.low>Math.min(quote.price,quote.open))throw Error('报价开高低收无效');
+  const amountWan=quoteAmount(fields,quote.price);if(amountWan!==null)quote.quoteAmountWan=amountWan;
+  rows.set(symbol,quote);
  }
  return rows;
 }
@@ -95,11 +108,12 @@ export function recheckIntradayCandidate({parent,source,reference,quote,day,rece
  if(aligned.length<21)return {accepted:false,reason:'最近20个真实交易日有缺失、停牌或无有效成交'};
  const trigger=parent.trigger.above,invalidation=parent.invalidation.below,prices=aligned.map(bar=>bar.close).concat(quote.price),last=prices.length-1,mean20=prices.slice(-20).reduce((sum,value)=>sum+value,0)/20;
  if(quote.low<invalidation||quote.open>trigger*1.02||quote.price>trigger*1.02||(quote.price/prices[last-5]-1)*100>8||(quote.price/prices[last-20]-1)*100>15||(quote.price/mean20-1)*100>8)return {accepted:false,reason:'条件失效、跳空追高或已明显拉升'};
- const {distanceToTriggerPct,state}=priceState(quote.price,trigger,legacyNearB);
+ const {distanceToTriggerPct,state}=priceState(quote.price,trigger,legacyNearB),hasAmount=positiveInteger(quote.quoteAmountWan);
  const row={code:parent.code,name:parent.name,familyId:'entry-confirmation-16',ruleVersion:version,setupId:parent.setupId,ruleIds:parent.patternIds.slice(),anchorDay:day,phase:'a14',state,qualified:false,qualification:'unqualified_observation',
   generation:day+'-'+received,sourceId,historySourceId:source.sourceId,historyGeneration,day,asOf:new Date(quoted).toISOString(),sourceFetchedAt:receivedAt,actualDiscoveryAt:receivedAt,conditionKnownAfter:receivedAt,activeUntil:day+'T15:00:00+08:00',firstSeenAt:receivedAt,
   basisDay:source.day,basisClose:source.bars.at(-1).close,quotePrevClose:quote.prevClose,quoteSourceAt:new Date(quoted).toISOString(),receivedAt,
-  reference:{close:quote.price,trigger,invalidation},distanceToTriggerPct,strategy:'trend',chartUrls:{},observations:{},reasons:['14:00时段真实报价重新核验，最后一根日K未收盘','盘中量尚未核实；仅确认价格条件，不提升原有验证资格'],research:{rules:[],institutionalEvidence:null},actualFillVerified:false};
+  reference:{close:quote.price,trigger,invalidation},distanceToTriggerPct,strategy:'trend',chartUrls:{},observations:{},reasons:['14:00时段真实报价重新核验，最后一根日K未收盘',hasAmount?'累计成交额仅供查看；本轮仍只复核价格条件':'盘中量尚未核实；仅确认价格条件，不提升原有验证资格'],research:{rules:[],institutionalEvidence:null},actualFillVerified:false};
+ if(hasAmount)row.quoteAmountWan=quote.quoteAmountWan;
  row.id=JSON.stringify([row.sourceId,row.ruleVersion,row.familyId,row.setupId,row.code,row.anchorDay]);return {accepted:true,row,bars:aligned.concat({date:day,open:quote.open,high:quote.high,low:quote.low,close:quote.price,volume:null})};
 }
 

@@ -57,16 +57,25 @@ async function main(){
     }
     if(route==='screening/index.html'){
      await page.locator('#stock-desk[data-state="ready"]').waitFor();
-     await page.waitForFunction(()=>document.querySelectorAll('#stock-desk-results article').length===2);
+     const resultsSelector=width>=1051?'#stock-desk-table-rows > tr':'#stock-desk-results article';
+     const waitForResults=count=>page.waitForFunction(({selector,count})=>document.querySelectorAll(selector).length===count,{selector:resultsSelector,count});
+     await waitForResults(2);
      const cached=await page.evaluate(()=>BooksStockDeskApp.getState());
      assert.equal(cached.phase,'close');assert.equal(cached.reports.close.generation,'2026-11-25-123');
      assert.match(await page.locator('#stock-desk-count').innerText(),/2 只.*3 条条件/);assert.equal(directDailyRequests,0);
      assert.ok(cacheReads.some(path=>path==='/api/a-share-daily/workbench'));
      assert.equal(await page.locator('#trend-screen,#research-file,#entry-opportunities,#viprasol-opportunities').count(),0);
      report.interactions.push({width,test:'unified stock desk reads completed same-source report without per-stock market requests or retired mounts'});
-     await page.locator('#stock-desk-query').fill('600000');await page.waitForFunction(()=>document.querySelectorAll('#stock-desk-results article').length===1);
-     await page.locator('#stock-desk-query').fill('NO-MATCH-TEST');await page.waitForFunction(()=>document.querySelectorAll('#stock-desk-results article').length===0);
-     await page.locator('#stock-desk-query').fill('');await page.waitForFunction(()=>document.querySelectorAll('#stock-desk-results article').length===2);
+     await page.locator('#stock-desk-query').fill('600000');await waitForResults(1);
+     if(width>=1051){
+      assert.equal(await page.locator('#stock-desk-results img').count(),0);
+      await page.locator(resultsSelector).getByRole('button').click();
+      assert.equal(await page.locator('#stock-desk-results article').count(),1);
+      await page.locator('#stock-desk-close-detail').click();
+      assert.equal(await page.locator('#stock-desk-results article').count(),0);
+     }
+     await page.locator('#stock-desk-query').fill('NO-MATCH-TEST');await waitForResults(0);
+     await page.locator('#stock-desk-query').fill('');await waitForResults(2);
      report.interactions.push({width,test:'synthetic workbench search, stock-level deduplication and honest empty state'});
     }
     if(route==='quant-research/index.html'){

@@ -30,6 +30,7 @@ class Element extends Target{
  replaceChildren(...nodes){for(const node of this.children)node.parentNode=null;this.children=[];this.own='';this.append(...nodes);}
  setAttribute(name,value){this.attrs[name]=String(value);}
  getAttribute(name){return this.attrs[name]??null;}
+ removeAttribute(name){delete this.attrs[name];}
  querySelector(selector){return find(this,node=>{if(['thead','summary'].includes(selector))return node.tagName===selector;const attr=selector.match(/^\[([^\]]+)\]$/);if(attr)return Object.hasOwn(node.attrs,attr[1]);const option=selector.match(/^option\[value="([^"]+)"\]$/);return option&&node.tagName==='option'&&node.value===option[1];});}
  cloneNode(deep){const node=new Element(this.tagName);node.dataset={...this.dataset};node.attrs={...this.attrs};node.own=this.own;node.value=this.value;if(deep)for(const child of this.children)node.append(child.cloneNode(true));return node;}
  focus(){this.focused=true;}
@@ -43,7 +44,8 @@ function template(){
 }
 function fixture(options={}){
  const env=new Target(),doc=new Target(),ids=new Map(),calls=[],intervals=new Map(),timeouts=new Map();let sequence=0,data=envelope(),response=null,clock=Date.parse('2026-11-25T09:00:00Z');
- for(const id of ['','date','status','source','market-position','error','tabs','candidates-tab','tracking-tab','filter-form','filters','phase','strategy','shape','query','reset-filters','symbol-lookup','candidates','tracking','count','refresh','a14-report','a14-counts','a14-reasons','results','empty','tracking-count','tracking-rows','tracking-empty','past','today-date','today-close','today-close-detail','today-a14','today-a14-detail',...['candidates','tracking'].flatMap(tab=>['pages','page','prev','next'].map(name=>tab+'-'+name))])ids.set('stock-desk'+(id?'-'+id:''),new Element());
+ const media=new Target();media.matches=!!options.desktop;env.matchMedia=()=>media;
+ for(const id of ['','date','status','source','market-position','error','tabs','candidates-tab','tracking-tab','filter-form','filters','phase','strategy','shape','query','reset-filters','symbol-lookup','candidates','tracking','count','refresh','a14-report','a14-counts','a14-reasons','results','empty','tracking-count','tracking-rows','tracking-empty','past','today-date','today-close','today-close-detail','today-a14','today-a14-detail','table','table-rows','table-basis','candidate-layout','details','close-detail',...['amount','state','distance','change'].flatMap(key=>['sort','th','arrow'].map(prefix=>prefix+'-'+key)),...['candidates','tracking'].flatMap(tab=>['pages','page','prev','next'].map(name=>tab+'-'+name))])ids.set('stock-desk'+(id?'-'+id:''),new Element());
  const table=new Element('table'),head=new Element('thead');table.append(head,ids.get('stock-desk-tracking-rows'));
  for(const value of ['close','a14']){const option=new Element('option');option.value=value;ids.get('stock-desk-phase').append(option);}
  ids.set('stock-desk-card-template',template());
@@ -52,7 +54,7 @@ function fixture(options={}){
  doc.hidden=false;doc.defaultView=env;doc.getElementById=id=>ids.get(id);doc.createElement=tag=>new Element(tag);doc.createElementNS=(ns,tag)=>new Element(tag);
  const component=ui.mount(doc,{autoLoad:options.autoLoad??false,now:()=>clock});
  const el=id=>ids.get('stock-desk'+(id?'-'+id:''));
- return {env,doc,component,calls,intervals,timeouts,el,table,setPayload:value=>data=value,setResponse:fn=>response=fn,setNow:value=>clock=Date.parse(value),change:(id,value)=>{el(id).value=value;el(id).dispatchEvent({type:id==='query'?'input':'change'});},click:id=>el(id).dispatchEvent({type:'click'}),tick:async()=>{for(const fn of intervals.values())fn();await settle();}};
+ return {env,doc,component,calls,intervals,timeouts,el,table,setDesktop:matches=>{media.matches=matches;media.dispatchEvent({type:'change'});},setPayload:value=>data=value,setResponse:fn=>response=fn,setNow:value=>clock=Date.parse(value),change:(id,value)=>{el(id).value=value;el(id).dispatchEvent({type:id==='query'?'input':'change'});},click:id=>el(id).dispatchEvent({type:'click'}),tick:async()=>{for(const fn of intervals.values())fn();await settle();}};
 }
 const cards=f=>all(f.el('results'),node=>node.tagName==='article');
 const part=(card,name)=>card.querySelector('[data-stock-desk-'+name+']');
@@ -383,6 +385,9 @@ test('14 batch counts and distinct missing or rejected reasons survive filters, 
  assert.match(f.el('status').textContent,/报价覆盖不完整.*来源暂停.*保留上次数据/);
  f.setNow('2026-11-25T07:05:00Z');await f.component.refresh();
  assert.equal(f.el('a14-counts').textContent,counts);
+ assert.match(f.el('count').textContent,/已过期/);
+ assert.match(f.el('empty').textContent,/筛选条件/);
+ f.click('past');
  assert.match(f.el('empty').textContent,/已过期.*3日跟踪/);
  f.change('query','');f.click('tracking-tab');
  assert.equal(f.el('tracking-rows').children.length,2);
@@ -424,7 +429,7 @@ test('an empty 14 batch opens automatically and returns to close at 15:00 withou
 });
 test('automatic phase prefers the newer live 14 snapshot then the published same-day close, while explicit phase stays chosen',async t=>{
  const f=fixture();t.after(()=>f.component.destroy());const data=envelope();data.close.data=priorClose();data.a14={status:'ready',data:report('a14')};f.setNow('2026-11-25T06:05:00Z');f.setPayload(data);await f.component.refresh();assert.equal(f.component.getState().phase,'a14',f.el('error').textContent);assert.equal(f.component.getState().phaseExplicit,false);assert.match(f.el('results').textContent,/14:00/);
- f.setNow('2026-11-25T08:35:00Z');data.close.data=report();f.setPayload(data);await f.component.refresh();assert.equal(f.el('phase').value,'close');assert.equal(cards(f).length,2);f.change('phase','a14');await f.component.refresh();assert.equal(f.el('phase').value,'a14');assert.equal(f.component.getState().phaseExplicit,true);assert.equal(cards(f).length,0);assert.match(f.el('empty').textContent,/已过期/);
+ f.setNow('2026-11-25T08:35:00Z');data.close.data=report();f.setPayload(data);await f.component.refresh();assert.equal(f.el('phase').value,'close');assert.equal(cards(f).length,2);f.change('phase','a14');await f.component.refresh();assert.equal(f.el('phase').value,'a14');assert.equal(f.component.getState().phaseExplicit,true);assert.equal(cards(f).length,2);assert.match(part(cards(f)[0],'stage').textContent,/已过期/);
  const g=fixture();t.after(()=>g.component.destroy());g.setNow('2026-11-25T06:05:00Z');g.change('phase','close');const prior=envelope();prior.close={status:'unavailable',data:null};prior.a14={status:'ready',data:report('a14')};g.setPayload(prior);await g.component.refresh();assert.equal(g.el('phase').value,'close');assert.equal(cards(g).length,0);
 });
 test('matured 14:00 outcomes use the later closed-ledger date and provenance without retiming the origin snapshot',async t=>{
@@ -522,26 +527,70 @@ test('unavailable response retains a successful phase without copying it into th
  const f=fixture();t.after(()=>f.component.destroy());await f.component.refresh();const saved=f.component.getState().reports.close;const data=envelope();data.close={status:'unavailable',data:null,reason:'本轮资料缺失'};f.setPayload(data);await f.component.refresh();assert.equal(f.component.getState().reports.close,saved);assert.match(f.el('status').textContent,/本轮资料缺失.*保留上次数据/);f.change('phase','a14');assert.equal(cards(f).length,0);
 });
 test('expired conditions leave the current pool but retain dated ledger and available 3-day tracking',async t=>{
- const f=fixture();t.after(()=>f.component.destroy());await f.component.refresh();f.setNow('2026-11-26T01:30:00Z');f.change('query','');assert.equal(cards(f).length,0);assert.match(f.el('empty').textContent,/已过期/);assert.equal(f.component.getState().reports.close.current.length,2);f.click('tracking-tab');assert.equal(f.el('tracking-rows').children.length,2);
+ const f=fixture();t.after(()=>f.component.destroy());await f.component.refresh();f.setNow('2026-11-26T01:30:00Z');f.change('query','');assert.equal(cards(f).length,2);assert.ok(cards(f).every(card=>part(card,'stage').textContent.startsWith('已过期')));assert.equal(f.component.getState().reports.close.current.length,2);f.click('tracking-tab');assert.equal(f.el('tracking-rows').children.length,2);
 });
-test('expired candidate toggle preserves the morning zero and returns to the current view',async t=>{
+test('latest expired candidates show automatically before the new batch and can be limited to valid conditions',async t=>{
  const f=fixture();t.after(()=>f.component.destroy());f.setNow('2026-11-26T01:35:00Z');await f.component.refresh();
- assert.equal(cards(f).length,0);
- assert.match(f.el('count').textContent,/0 只/);
  assert.equal(f.el('past').hidden,false);
- assert.equal(f.el('past').getAttribute('aria-pressed'),'false');
- assert.equal(f.el('past').textContent,'查看已过期候选');
- f.click('past');
  assert.equal(f.el('past').getAttribute('aria-pressed'),'true');
+ assert.equal(f.el('past').textContent,'只看有效候选');
  assert.match(f.el('count').textContent,/已过期.*2 只/);
  assert.equal(cards(f).length,2);
  assert.ok(cards(f).every(card=>part(card,'stage').textContent.startsWith('已过期')));
  assert.equal(f.el('empty').hidden,true);
  f.click('past');
  assert.equal(f.el('past').getAttribute('aria-pressed'),'false');
+ assert.equal(f.el('past').textContent,'查看已过期候选');
  assert.equal(cards(f).length,0);
+ assert.match(f.el('count').textContent,/0 只/);
  assert.match(f.el('empty').textContent,/已过期/);
+ f.click('past');
+ assert.equal(cards(f).length,2);
  assert.equal(f.calls.length,1);
+});
+test('desktop sorts the full candidate list, mounts a single stock card and retains the narrow card layout',async t=>{
+ const f=fixture({desktop:true});t.after(()=>f.component.destroy());
+ const data=envelope(),first=data.close.data.current[0],second=data.close.data.current[1];
+ first.quoteMetrics={amountWan:32000,changePercent:-1.2};second.quoteMetrics={amountWan:61000,changePercent:3.1};
+ for(let index=2;index<14;index++){
+  const code='6000'+String(index).padStart(2,'0')+'.SH';
+  data.close.data.current.push(row(code,{state:'near_B',quoteMetrics:{amountWan:index===13?130000:null,changePercent:0}}));
+ }
+ const rows=()=>f.el('table-rows').children;
+ const codes=()=>rows().map(entry=>entry.dataset.code);
+ const action=()=>rows()[0].firstElementChild.firstElementChild;
+ f.setPayload(data);await f.component.refresh();
+ assert.equal(rows().length,12);
+ assert.equal(cards(f).length,0);
+ assert.equal(f.el('th-state').getAttribute('aria-sort'),'descending');
+ f.click('sort-amount');
+ assert.deepEqual(codes().slice(0,3),['600013.SH','000001.SZ','600000.SH']);
+ assert.equal(f.el('th-amount').getAttribute('aria-sort'),'descending');
+ f.click('sort-amount');
+ assert.deepEqual(codes().slice(0,3),['600000.SH','000001.SZ','600013.SH']);
+ assert.equal(f.el('th-amount').getAttribute('aria-sort'),'ascending');
+ action().dispatchEvent({type:'click'});
+ assert.equal(cards(f).length,1);
+ assert.equal(part(cards(f)[0],'code').textContent,'600000.SH');
+ assert.equal(action().getAttribute('aria-expanded'),'true');
+ await f.component.refresh();
+ assert.equal(cards(f).length,1);
+ f.click('close-detail');
+ assert.equal(cards(f).length,0);
+ assert.equal(action().focused,true);
+ f.click('sort-change');
+ assert.equal(codes()[0],'000001.SZ');
+ assert.equal(f.el('th-change').getAttribute('aria-sort'),'descending');
+ f.click('sort-distance');
+ assert.equal(f.el('th-distance').getAttribute('aria-sort'),'ascending');
+ action().dispatchEvent({type:'click'});
+ f.change('query','999999');
+ assert.equal(cards(f).length,0);
+ assert.equal(f.el('details').hidden,true);
+ f.change('query','');
+ f.setDesktop(false);
+ assert.equal(f.el('table').hidden,true);
+ assert.equal(cards(f).length,12);
 });
 test('same-day worker progress is separate from the last published dated batch',async t=>{
  const f=fixture();t.after(()=>f.component.destroy());f.setNow('2026-11-26T08:00:00Z');
@@ -563,10 +612,10 @@ test('same-day worker progress is separate from the last published dated batch',
  assert.equal(f.calls.length,1);
 });
 test('expiry timer removes B at the exact deadline even while the next report request is still pending',async t=>{
- const f=fixture();t.after(()=>f.component.destroy());await f.component.refresh();let release;f.setResponse(()=>new Promise(resolve=>release=resolve));const pending=f.component.refresh();const timer=[...f.timeouts.values()].find(timer=>timer.ms>10000);assert.ok(timer);assert.equal(f.component.getState().loading,true);f.setNow('2026-11-26T01:30:00Z');timer.fn();assert.equal(cards(f).length,0);assert.match(f.el('empty').textContent,/已过期/);assert.equal(f.calls.length,2);release({ok:false,status:503});await pending;assert.equal(cards(f).length,0);assert.equal(f.component.getState().reports.close.current.length,2);
+ const f=fixture();t.after(()=>f.component.destroy());await f.component.refresh();let release;f.setResponse(()=>new Promise(resolve=>release=resolve));const pending=f.component.refresh();const timer=[...f.timeouts.values()].find(timer=>timer.ms>10000);assert.ok(timer);assert.equal(f.component.getState().loading,true);f.setNow('2026-11-26T01:30:00Z');timer.fn();assert.equal(cards(f).length,2);assert.ok(cards(f).every(card=>part(card,'stage').textContent.startsWith('已过期')));assert.equal(f.calls.length,2);f.click('past');assert.equal(cards(f).length,0);assert.match(f.el('empty').textContent,/已过期/);release({ok:false,status:503});await pending;assert.equal(cards(f).length,0);assert.equal(f.component.getState().reports.close.current.length,2);
 });
 test('BFCache restoration demotes expired cards before a delayed refresh can resolve',async t=>{
- const f=fixture();t.after(()=>f.component.destroy());await f.component.refresh();f.env.dispatchEvent({type:'pagehide',persisted:true});assert.equal(f.timeouts.size,0);f.setNow('2026-11-26T01:30:00Z');let release;f.setResponse(()=>new Promise(resolve=>release=resolve));f.env.dispatchEvent({type:'pageshow',persisted:true});assert.equal(cards(f).length,0);assert.equal(f.component.getState().loading,true);assert.match(f.el('empty').textContent,/已过期/);release({ok:false,status:503});await settle();assert.equal(cards(f).length,0);assert.equal(f.intervals.size,1);
+ const f=fixture();t.after(()=>f.component.destroy());await f.component.refresh();f.env.dispatchEvent({type:'pagehide',persisted:true});assert.equal(f.timeouts.size,0);f.setNow('2026-11-26T01:30:00Z');let release;f.setResponse(()=>new Promise(resolve=>release=resolve));f.env.dispatchEvent({type:'pageshow',persisted:true});assert.equal(cards(f).length,2);assert.equal(f.component.getState().loading,true);assert.ok(cards(f).every(card=>part(card,'stage').textContent.startsWith('已过期')));release({ok:false,status:503});await settle();assert.equal(cards(f).length,2);assert.equal(f.intervals.size,1);
 });
 test('refresh recovery stays on the tracking tab',async t=>{
  const f=fixture();t.after(()=>f.component.destroy());await f.component.refresh();f.click('tracking-tab');

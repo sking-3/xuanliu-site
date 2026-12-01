@@ -16,6 +16,7 @@ import {precomputeDecisionContext,enrichDecisionContext,validateDecisionContext,
 import {readHistoryLines} from './a-share-entry-precompute.mjs';
 import {createLimitLadder} from './a-share-limit-ladder.mjs';
 import {eventReview} from './a-share-event-review.mjs';
+import {readCandidateTurnover} from './a-share-turnover.mjs';
 
 export const schema='books.a-share.desk.v1',directoryName='stock-desk-v1';
 const require=createRequire(import.meta.url),same=(a,b)=>['generation','sourceId','day','asOf'].every(key=>a?.[key]===b?.[key]);
@@ -74,6 +75,11 @@ async function precomputeCardEvidence({target,historyFile,batch,position,institu
 function validatePreference(value,batch){
   if(value?.schema!=='books.a-share.market-preference.v1'||value.version!==preferenceVersion||value.completed!==true||value.datasetBound!==true||!same(value,batch)||value.policy?.horizon!==3||value.policy.minSamples!==30||value.policy.minStocks!==10||value.policy.minSignalDays!==10||value.eligibleForSelection!==false||!Array.isArray(value.byRegime)||!Array.isArray(value.adequateRanking))throw Error('Workbench market preference differs from the completed source batch');
 }
+function publicTrack(track){
+  if(track.original?.phase!=='a14'||!Object.hasOwn(track.original,'quoteAmountWan'))return track;
+  const {quoteAmountWan,...original}=track.original;
+  return {...track,original};
+}
 function enrichClose(report,preference,institutions,now){
   validatePreference(preference,report);
   const view=viewOpportunityWorkbench(report,{now}),regime=preference.currentRegime.state,patterns=preference.byRegime.find(item=>item.regime===regime)?.patterns||[];
@@ -86,7 +92,7 @@ function enrichClose(report,preference,institutions,now){
     ordered.sort((a,b)=>a.rank===b.rank?a.index-b.index:a.rank-b.rank);
     positions.forEach((position,index)=>{current[position]=ordered[index].row;});
   }
-  return {...view,marketContext:{...view.marketContext,preferences,topRanking:preference.adequateRanking},current};
+  return {...view,marketContext:{...view.marketContext,preferences,topRanking:preference.adequateRanking},current,tracks:view.tracks.map(publicTrack)};
 }
 
 function validateA14(report,now){
@@ -110,8 +116,18 @@ function projectA14(value,close,now){
   if(!value.data)return value;
   const observed=new Map((close?.tracks||[]).map(track=>[track.id,track]));
   const observation=row=>structuredClone(observed.get(row.id)?.observations||row.observations||{});
-  const current=value.data.current.map(row=>({...row,observations:observation(row),active:Date.parse(row.activeUntil)>now,displayState:Date.parse(row.activeUntil)>now?row.state:'expired'}));
-  return {...value,data:{...value.data,current,tracks:value.data.tracks.map(track=>({...track,observations:observation(track)})),observationDay:close?.day||null,observationGeneration:close?.generation||null,observationAsOf:close?.asOf||null,servedAt:new Date(now).toISOString(),liveCandidateCount:current.filter(row=>row.active).length,liveQualifiedCount:0}};
+  const positive=value=>Number.isFinite(value)&&value>0;
+  const current=value.data.current.map(({quoteAmountWan,...row})=>{
+    const {basisDay,basisClose,quotePrevClose}=row,price=row.reference?.close;
+    const change=day(basisDay)&&basisDay<row.day&&[price,quotePrevClose,basisClose].every(positive)&&Math.abs(quotePrevClose-basisClose)<=.011?
+      (price/quotePrevClose-1)*100:null;
+    const amount=positive(quoteAmountWan)?Math.round(quoteAmountWan):null;
+    const amountWan=Number.isSafeInteger(amount)&&amount>0?amount:null;
+    const quoteMetrics={changePercent:Number.isFinite(change)?change:null,amountWan,amountReadAt:amountWan===null?null:row.receivedAt};
+    const active=Date.parse(row.activeUntil)>now;
+    return {...row,quoteMetrics,observations:observation(row),active,displayState:active?row.state:'expired'};
+  });
+  return {...value,data:{...value.data,current,tracks:value.data.tracks.map(track=>({...publicTrack(track),observations:observation(track)})),observationDay:close?.day||null,observationGeneration:close?.generation||null,observationAsOf:close?.asOf||null,servedAt:new Date(now).toISOString(),liveCandidateCount:current.filter(row=>row.active).length,liveQualifiedCount:0}};
 }
 
 const progressStatuses={
@@ -170,7 +186,8 @@ export async function readStockDesk({dir,now=Date.now()}={}){
       let view=enrichClose(report,preference,institutions,now);
       if(marker.decisionContextVersion===contextVersion){
         const context=await readStoredJson(join(target,contextFilename+'.json')),position=await readStoredJson(join(target,positionFilename+'.json')),analogues=await readStoredJson(join(target,analogueFilename+'.json'));
-        view=enrichDecisionContext(view,context,position,analogues,now);
+        const turnover=await readCandidateTurnover({dir,batch:complete,now}).catch(()=>null);
+        view=enrichDecisionContext(view,context,position,analogues,now,turnover);
       }
       try{
         const evidence=await readCardEvidence(target,marker);

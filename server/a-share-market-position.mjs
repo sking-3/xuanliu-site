@@ -67,6 +67,9 @@ export async function precomputeMarketPosition({historyFile,target,batch,now=Dat
       if(limitUp.atLimit){limitUpLike.count++;if(limitUp.onePrice===true)limitUpLike.onePriceCount++;const stage=Number.isInteger(limitUp.consecutiveCount)&&limitUp.consecutiveCount>0?String(limitUp.consecutiveCount):'unknown';limitUpLike.streakDistribution[stage]=(limitUpLike.streakDistribution[stage]||0)+1;}
     }else limitUpLike[limitUp.status==='excluded'?'excluded':'unknown']++;
     byCode[stock.code]={name:stock.name,metrics,limitUp,setups:analysis.setups,strength:{},sourceFetchedAt:source.fetchedAt};
+    if(source.status==='ready'&&metrics.valid.current&&metrics.day===batch.day&&Number.isSafeInteger(source.sessionAmountWan)&&source.sessionAmountWan>0){
+      byCode[stock.code].sessionAmountWan=source.sessionAmountWan;
+    }
     if(seen.size%100===0)await onProgress({stage:'market-position',checked:seen.size,total:batch.total});
   }
   if(!header||seen.size!==batch.total||coverage.ready+coverage.riskExcluded+coverage.missing!==batch.total)throw Error('Market position private universe coverage is incomplete');

@@ -36,6 +36,25 @@
 .stock-desk-empty { margin:0; padding:26px 0 24px; color:var(--content-muted); font-size:13px; line-height:1.6; }
 .stock-desk-empty p { margin:0; color:var(--content-ink); font-weight:600; }
 .stock-desk-empty span { display:block; margin-top:5px; font-size:12px; }
+.stock-desk-candidate-layout { min-width:0; }
+.stock-desk-table-wrap { min-width:0; overflow-x:auto; }
+.stock-desk-candidate-table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+.stock-desk-candidate-table :is(th,td) { padding:4px 8px; border-bottom:1px solid var(--content-divider); text-align:right; }
+.stock-desk-candidate-table :is(th,td):first-child,.stock-desk-candidate-table :is(th,td):last-child { text-align:left; }
+.stock-desk-candidate-table thead th { color:var(--content-muted); font-size:12px; white-space:nowrap; }
+.stock-desk-candidate-table tbody th { font-weight:600; }
+.stock-desk-candidate-table button { padding:5px; border-color:transparent; background:transparent; }
+.stock-desk-candidate-table button[data-desk-code] { text-align:left; white-space:nowrap; }
+.stock-desk-candidate-table button span { margin-left:5px; color:var(--content-muted); font-size:12px; }
+.stock-desk-candidate-table [aria-sort] button,.stock-desk-candidate-table tr[data-selected="true"] button { color:var(--content-accent); }
+.stock-desk-candidate-table tr[data-selected="true"] { background:var(--content-control); }
+.stock-desk-candidate-table :is(td[data-value],th) { white-space:nowrap; }
+@media(min-width:1051px) {
+ .stock-desk-candidate-layout[data-detail-open="true"] { display:grid; grid-template-columns:minmax(0,1.35fr) minmax(315px,1fr); gap:22px; align-items:start; }
+ .stock-desk-candidate-layout[data-detail-open="true"] #stock-desk-details { min-width:0; padding-left:20px; border-left:1px solid var(--content-divider); }
+ .stock-desk-candidate-layout[data-detail-open="true"] .stock-desk-results { grid-template-columns:minmax(0,1fr); }
+ .stock-desk-candidate-layout[data-detail-open="true"] .stock-desk-inline { grid-template-columns:minmax(0,1fr); gap:0; }
+}
 .stock-desk-results { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:20px; }
 .stock-desk-results:empty { display:none; }
 .stock-desk-card { min-width:0; padding:18px 0; border-top:1px solid var(--content-divider); }

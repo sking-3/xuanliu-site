@@ -30,6 +30,24 @@ test('one injected request maps all requested symbols and preserves actual close
   }
   assert.equal(sourceId,'tickflow-free-forward-v1');assert.equal(barSchema,'ohlcv-v1');assert.equal(dataPolicy.rawPublic,false);assert.equal(dataPolicy.derivedPublic,true);assert.equal(dataPolicy.maxRequestsPerMinute,60);
 });
+test('actual same-session amount is optional and rounded once to whole CNY ten-thousands',async()=>{
+  const tests=[{amount:1576847402,expected:157685},{amount:0},{amount:'1576847402'},{amount:-100000},{amount:NaN},{amount:1576847402,absent:true},{amount:1576847402,previous:true}];
+  for(const {amount,expected,absent,previous} of tests){
+    const raw=series();
+    if(!absent)raw.amount=raw.timestamp.map(()=>amount);
+    if(previous)for(const values of Object.values(raw))values.pop();
+    const {api,calls}=fixture({'600519.SH':raw});
+    const value=(await api.historyBatch([stocks[0]],day)).get(stocks[0].code);
+    assert.equal(value.sessionAmountWan,expected);
+    assert.equal(value.bars.some(bar=>Object.hasOwn(bar,'amount')),false);
+    assert.equal(calls.length,1);
+  }
+  const raw=series(2);raw.amount=[1e6,1576847402];
+  const {api,calls}=fixture({'600519.SH':raw});
+  assert.deepEqual((await api.sessionTurnoverBatch(stocks,day)).get(stocks[0].code),{close:102,amountWan:157685});
+  assert.equal(calls[0].url.searchParams.get('count'),'2');
+  await assert.rejects(fixture({'600519.SH':series(3)}).api.sessionTurnoverBatch(stocks,day),/长度/);
+});
 test('close-only histories cannot claim OHLC coverage and invalid positive-price ranges are rejected',async()=>{
   const raw=series(),h=fixture({'600519.SH':raw}),source=(await h.api.historyBatch([stocks[0]],day)).get('600519.SH');
   const closeOnly=source.bars.map(({date,close,volume})=>({date,close,volume}));assert.equal(hasOHLC(closeOnly),false);assert.equal(hasOHLC([]),false);

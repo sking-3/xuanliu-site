@@ -9,7 +9,7 @@
 
   <title>Books · A股研究与选股</title>
   
-<link rel="stylesheet" href="index-preview.css"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self' https://s3.tradingview.com/external-embedding/embed-widget-market-overview.js https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js; connect-src 'self' https://web.ifzq.gtimg.cn https://proxy.finance.qq.com https://raw.githubusercontent.com/wenyuanw/a-share-heatmap/main/src/lib/data/market-heatmap-fallback.json; img-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'self' https://www.tradingview-widget.com"><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex, nofollow"><link rel="stylesheet" href="../preview.css"><link rel="stylesheet" href="../books-ui.css?v=40832f3c"><link rel="stylesheet" href="../index-ticker.css?v=compact-20261123-1"><script defer src="../index-ticker.js?v=compact-20261123-1"></script><script src="../books-shell.js?v=shell-motion-20261124-2"></script><link rel="stylesheet" href="../desk-skin.css?v=ui-motion-20261124-1"><link rel="stylesheet" href="../content-materials.css?v=content-20261123-2"><link rel="stylesheet" href="stock-selection.css?v=a14-review-20261129-1"></head>
+<link rel="stylesheet" href="index-preview.css"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self' https://s3.tradingview.com/external-embedding/embed-widget-market-overview.js https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js; connect-src 'self' https://web.ifzq.gtimg.cn https://proxy.finance.qq.com https://raw.githubusercontent.com/wenyuanw/a-share-heatmap/main/src/lib/data/market-heatmap-fallback.json; img-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'self' https://www.tradingview-widget.com"><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex, nofollow"><link rel="stylesheet" href="../preview.css"><link rel="stylesheet" href="../books-ui.css?v=40832f3c"><link rel="stylesheet" href="../index-ticker.css?v=compact-20261123-1"><script defer src="../index-ticker.js?v=compact-20261123-1"></script><script src="../books-shell.js?v=shell-motion-20261124-2"></script><link rel="stylesheet" href="../desk-skin.css?v=ui-motion-20261124-1"><link rel="stylesheet" href="../content-materials.css?v=content-20261123-2"><link rel="stylesheet" href="stock-selection.css?v=desk-table-20261201-1"></head>
 <body class="books-shell research-page"><section class="index-ticker" id="index-ticker" aria-label="全球指数行情"><iframe src="../market-strip.html?v=compact-20261123-1" title="全球指数行情"></iframe></section><a class="skip-link" href="#content">跳到股票筛选</a>
   <aside class="books-sidebar" aria-label="研究导航"><a class="books-brand" href="../index.html">Books<span>RESEARCH STUDIO</span></a><nav class="books-nav" aria-label="工作区"><a href="../index.html">市场总览</a><a href="../screening/index.html" aria-current="page">A股选股</a><a href="../us.html">美股选股</a><a href="../trader/index.html">带单员广场</a><a href="../research.html">公司研究</a><a href="../screening/history.html">历史研究</a><a href="../academy/index.html">交易员研习</a><a href="../tools.html">研究工具</a></nav><nav class="books-shortcuts" aria-label="行情快捷入口"><a href="../a-shares.html">A 股行情</a><a href="../us-live.html">美股监控</a><a href="../crypto.html">加密行情</a></nav><p class="books-side-note">独立研究 · 证据优先</p></aside>
 
@@ -76,14 +76,33 @@
         </div>
         <div class="stock-desk-result-bar">
           <p id="stock-desk-count">候选结果待载入</p>
-          <button id="stock-desk-past" type="button" aria-pressed="false" aria-controls="stock-desk-results" hidden>查看已过期候选</button>
+          <button id="stock-desk-past" type="button" aria-pressed="false" aria-controls="stock-desk-candidate-layout" hidden>查看已过期候选</button>
         </div>
         <nav id="stock-desk-candidates-pages" class="stock-desk-result-bar" aria-label="候选分页" hidden>
-          <button id="stock-desk-candidates-prev" type="button" aria-controls="stock-desk-results" disabled>上一页</button>
+          <button id="stock-desk-candidates-prev" type="button" aria-controls="stock-desk-candidate-layout" disabled>上一页</button>
           <p id="stock-desk-candidates-page" role="status" aria-live="polite"></p>
-          <button id="stock-desk-candidates-next" type="button" aria-controls="stock-desk-results" disabled>下一页</button>
+          <button id="stock-desk-candidates-next" type="button" aria-controls="stock-desk-candidate-layout" disabled>下一页</button>
         </nav>
-        <div id="stock-desk-results" class="stock-desk-results" role="list" aria-label="筛选后的股票"></div>
+        <div id="stock-desk-candidate-layout" class="stock-desk-candidate-layout">
+          <div id="stock-desk-table" class="stock-desk-table-wrap" hidden>
+            <table class="stock-desk-candidate-table" aria-describedby="stock-desk-table-basis">
+              <caption class="stock-desk-sr-only">A 股候选排序</caption>
+              <thead><tr>
+                <th scope="col">股票</th>
+                <th scope="col" id="stock-desk-th-distance"><button id="stock-desk-sort-distance" type="button" data-stock-desk-sort="distance">距突破观察价 <span id="stock-desk-arrow-distance" aria-hidden="true">↕</span></button></th>
+                <th scope="col" id="stock-desk-th-amount"><button id="stock-desk-sort-amount" type="button" data-stock-desk-sort="amount">成交额 <span id="stock-desk-arrow-amount" aria-hidden="true">↕</span></button></th>
+                <th scope="col" id="stock-desk-th-change"><button id="stock-desk-sort-change" type="button" data-stock-desk-sort="change">涨幅 <span id="stock-desk-arrow-change" aria-hidden="true">↕</span></button></th>
+                <th scope="col" id="stock-desk-th-state"><button id="stock-desk-sort-state" type="button" data-stock-desk-sort="state">状态 <span id="stock-desk-arrow-state" aria-hidden="true">↕</span></button></th>
+              </tr></thead>
+              <tbody id="stock-desk-table-rows"></tbody>
+            </table>
+            <p id="stock-desk-table-basis" class="stock-desk-source">距离按绝对值排序，正号表示已越过观察价。成交额为人民币，涨幅相对前收盘价。缺资料排在最后。</p>
+          </div>
+          <div id="stock-desk-details">
+            <button id="stock-desk-close-detail" type="button" hidden>收起个股卡片</button>
+            <div id="stock-desk-results" class="stock-desk-results" role="list" aria-label="筛选后的股票"></div>
+          </div>
+        </div>
         <div id="stock-desk-empty" class="stock-desk-empty" role="status">
           <p>等待载入本站选股结果</p>
           <span>核验完成后，在此显示股票和日K。</span>
@@ -144,6 +163,7 @@
   </main>
 <script defer src="../market-calendar.js?v=ac2718b2"></script>
 <script defer src="stock-desk-progress.js?v=desk-batch-20261201-1"></script>
-<script defer src="stock-desk-controller.js?v=desk-batch-20261201-1"></script>
+<script defer src="stock-desk-table.js?v=desk-table-20261201-1"></script>
+<script defer src="stock-desk-controller.js?v=desk-table-20261201-1"></script>
 </body>
 </html>
