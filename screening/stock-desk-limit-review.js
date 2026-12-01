@@ -37,6 +37,12 @@
     const link = document.createElement('a');
     link.href = '../company-dossier.html?symbol=' + encodeURIComponent(stock.code);
     link.textContent = stock.name;
+    link.dataset.limitCard = '';
+    const recapDay = wantedDay;
+    link.addEventListener('click', event => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      if (window.BooksLimitCard?.open({...stock, recapDay}, link)) event.preventDefault();
+    });
     return link;
   }
 
@@ -87,7 +93,7 @@
       const stocks = document.createElement('ul');
       for (const stock of cohort.stocks) {
         const item = document.createElement('li');
-        item.append(stockLink(stock), ` · ${outcomeLabels[stock.result]}`);
+        item.append(stockLink({...stock, label: outcomeLabels[stock.result], ladder: '前一交易日晋级'}), ` · ${outcomeLabels[stock.result]}`);
         stocks.append(item);
       }
       details.append(title, stocks);
