@@ -100,6 +100,11 @@ const deskFixture=require('./stock-desk-fixtures.cjs');
   sampleBeta.reference.close=10.7;
   c=await context(async(r,u)=>{
    if(u.pathname==='/api/a-share-daily/workbench'){deskRequests++;await r.fulfill(deskMode==='failed'?{status:503,json:{error:'synthetic_network_failure'}}:{json:desk});return true;}
+   if(u.pathname==='/api/a-share-daily/intraday-live'){await r.fulfill({json:{schema:'books.a-share.live.v1',status:'waiting',snapshot:null}});return true;}
+   if(u.pathname==='/api/a-share-daily/replay'){await r.fulfill({json:{
+    schema:'books.a-share.replay.v1',status:'not_collected',day:u.searchParams.get('day'),code:u.searchParams.get('code'),until:u.searchParams.get('until')||'15:00',availableDays:[],
+    coverage:{snapshots:0,observed:0,targets:0,rejected:0},events:[],simulation:{enabled:u.searchParams.get('simulate')==='1',totalTrades:0,trades:[]}
+   }});return true;}
    if(['/api/a-share-daily/entry-current-chart','/api/a-share-daily/viprasol-current-chart','/api/a-share-daily/a14-chart','/api/a-share-daily/workbench-chart','/api/a-share-daily/context-chart'].includes(u.pathname)){chartRequests.push(u.search);await r.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="600" height="240" viewBox="0 0 600 240"><title>Synthetic read-only dayK fixture</title><rect width="600" height="240" fill="#f7f9fb"/><text x="20" y="40" font-size="18">Synthetic dayK '+u.searchParams.get('window')+'</text><path d="M20 190L170 150L280 165L400 100L570 120" fill="none" stroke="#365a70"/></svg>'});return true;}
    if(u.pathname==='/api/a-share-daily/symbol-search'){await r.fulfill({json:{schema:'books.a-share.symbol-search.v1',status:'ready',collectedAt:'2026-11-25T08:00:00Z',rows:[]}});return true;}
    if(u.origin===new URL(base).origin&&(u.pathname==='/research-data/snapshot.json'||u.pathname.startsWith('/api/a-share-daily/')||u.pathname==='/api/research-control/state')){retiredRequests++;await r.fulfill({status:404,json:{error:'retired_route_in_synthetic_fixture'}});return true;}
@@ -165,7 +170,28 @@ const deskFixture=require('./stock-desk-fixtures.cjs');
   record.checks.push({name:'503 and older results retain the last dated success; missing 14:00 never borrows close candidates'});
   await page.locator('#stock-desk-tracking-tab').click();assert.equal(await page.locator('#stock-desk-candidates').isVisible(),false);assert.equal(await page.locator('#stock-desk-tracking').isVisible(),true);assert.match(await page.locator('#stock-desk-tracking thead').innerText(),/\+1日.*\+2日.*\+3日/s);assert.match(await page.locator('#stock-desk-tracking-rows').innerText(),/待满/);assert.match(await page.locator('#stock-desk-tracking-rows').innerText(),/0%/);assert.match(await page.locator('#stock-desk-tracking-rows').innerText(),/缺资料/);
   record.checks.push({name:'frozen episodes display +1/+2/+3 observations, genuine zero and missing outcomes without fabricated returns'});
-  for(const width of [1440,390]){await page.setViewportSize({width,height:1000});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));await page.locator('#stock-desk').screenshot({path:path.join(output,'synthetic-desk-tracking-'+width+'.png')});await page.locator('#stock-desk-candidates-tab').click();assert.equal(await (width>=1051?desktopRows:detail).count(),2);assert.equal(await page.locator('#stock-desk-table').isVisible(),width>=1051);assert.ok(await page.locator('#stock-desk-phase').evaluate(node=>node.getBoundingClientRect().height)>=44);await page.locator('#stock-desk').screenshot({path:path.join(output,'synthetic-desk-candidates-'+width+'.png')});record.screens.push({surface:'stock-desk',width});await page.locator('#stock-desk-tracking-tab').click();}
+  for(const width of [1440,390]){
+   await page.setViewportSize({width,height:1000});
+   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+   await page.locator('#stock-desk').screenshot({path:path.join(output,'synthetic-desk-tracking-'+width+'.png')});
+   await page.locator('#stock-desk-candidates-tab').click();
+   assert.equal(await (width>=1051?desktopRows:detail).count(),2);
+   assert.equal(await page.locator('#stock-desk-table').isVisible(),width>=1051);
+   assert.ok(await page.locator('#stock-desk-phase').evaluate(node=>node.getBoundingClientRect().height)>=(width>=1051?32:44));
+   await page.locator('#stock-desk').screenshot({path:path.join(output,'synthetic-desk-candidates-'+width+'.png')});
+   const replay=page.locator('#stock-desk-replay > summary');
+   await replay.click();
+   const geometry=await page.locator('#stock-desk-replay-form').evaluate(form=>{
+    const check=form.querySelector('#stock-desk-replay-simulate'),submit=form.querySelector('button[type=submit]');
+    const rect=check.getBoundingClientRect(),button=submit.getBoundingClientRect(),label=check.closest('label').getBoundingClientRect();
+    return {width:rect.width,height:rect.height,target:label.height,button:button.width,form:form.clientWidth,overflow:document.documentElement.scrollWidth>innerWidth+1};
+   });
+   assert.ok(geometry.width>=14&&geometry.width<=20&&geometry.height>=14&&geometry.height<=20,'native replay checkbox keeps a compact size');
+   assert.ok(geometry.target>=(width>=1051?30:44)&&geometry.button<geometry.form*.75&&!geometry.overflow,'replay actions fit their content and keep an accessible target');
+   await replay.click();
+   record.screens.push({surface:'stock-desk',width});
+   await page.locator('#stock-desk-tracking-tab').click();
+  }
   // Synthetic contract coverage only: a daily T observation is never promoted to an original validated B.
   const contextual=structuredClone(desk.close.data.current[0]),historical={sampleCount:40,stockCount:12,signalDayCount:14,meanReturnPercent:1.2,medianReturnPercent:.8,worstDrawdownPercent:6,adequate:true,reasons:[]},pathValues=Array.from({length:16},(_,index)=>index*.2);
   Object.assign(contextual,{id:'synthetic:daily-T',code:'600002.SH',name:'Synthetic daily plan',familyId:'daily-setup-watch',setupId:'range-support:2026-11-25',ruleIds:['range-support'],state:'watch',qualified:false,strategy:'trend',reference:{close:10,trigger:10.5,invalidation:9.4}});

@@ -3,7 +3,8 @@
     "ui-motion-20261124-3",
     "reader-widgets-20261124-1",
     "data-motion-20261125-1",
-    "site-polish-20261125-1"
+    "site-polish-20261125-1",
+    "desk-ui-20261201-1"
   ],
   "verifiedSource": "Published UI snapshots and HTTPS assets recovered 2026-11-24. A-share feature HTML is independently rebased against the published source.",
   "files": {
@@ -197,15 +198,15 @@
       "versions": []
     },
     "content-materials.css": {
-      "sha256": "950b11a8809a2f818dc530e5c8a18f25427082b61afe015303ff93d923e0c59c",
-      "bytes": 15044,
+      "sha256": "1204513525fb6c906cb16bb02a8b33fb67299f43defd1104b5e4faf6b2cbe535",
+      "bytes": 13770,
       "versions": [
         "content-20261123-2",
         "directory-flow-20261124-1",
         "natural-layout-20261123-1"
       ],
-      "previousSha256": "0463ca759f357a1b651d22e9dc29b200606c472cb7404b872da8f8ccd0cb5dbf",
-      "change": "Preserve current published layout and data; unify shared component styling and add explicit indicator research entry."
+      "previousSha256": "950b11a8809a2f818dc530e5c8a18f25427082b61afe015303ff93d923e0c59c",
+      "change": "Use neutral solid surfaces and compact shared controls, retaining mobile target sizes."
     },
     "crypto.html": {
       "sha256": "566c5bd2231ebb679e64220c3fabbf1df0210168a6071ce191453b5cf13da30f",
@@ -213,18 +214,22 @@
       "versions": []
     },
     "desk-skin.css": {
-      "sha256": "0bfe23788f4accbf5e530adcd9e0b7bfe151ae62f94bde0c575b326abf97a15b",
-      "bytes": 19941,
+      "sha256": "e808e1a234e39fad5fc9266320d70d450b9cd9631198ce46ff329c79f3ffa56d",
+      "bytes": 16614,
       "versions": [
         "ui-motion-20261124-1"
-      ]
+      ],
+      "previousSha256": "0bfe23788f4accbf5e530adcd9e0b7bfe151ae62f94bde0c575b326abf97a15b",
+      "change": "Use a solid navigation bar and compact state controls with shared shell behavior."
     },
     "home-polish.css": {
-      "sha256": "e8bb18744917e7b9ca1356d174f1506cf58850ff5f2fc4a62f28ac6144a91ac5",
-      "bytes": 13190,
+      "sha256": "fda9230b69ef5a055c5035401a429bd515b3b656f505c43db7ca5359ce97dc84",
+      "bytes": 13472,
       "versions": [
-        "e8bb1874"
-      ]
+        "fda9230b"
+      ],
+      "previousSha256": "e8bb18744917e7b9ca1356d174f1506cf58850ff5f2fc4a62f28ac6144a91ac5",
+      "change": "Group market shortcuts in one strip while retaining equal research cards."
     },
     "home-watch-quotes.html": {
       "sha256": "e583edb27728048716199bb7dc9f42b574134425ee756e03fd73699b0b06aa19",
@@ -246,12 +251,12 @@
       ]
     },
     "index.html": {
-      "sha256": "4b9bde8f7d029e3cae8b52938ea08384078de3ebf71b1e7bc8afda992e842bb7",
+      "sha256": "79383ea793eceb61abf3ff0651997e65188461ccca4edd5949dee103aca9e469",
       "bytes": 24884,
       "versions": [],
       "sourceSha256": "49736af6f530bd4b5b46719e756302a8f0d7972d31e2414af8ed6d5415cabd7c",
       "change": "Add shared data-bound chart CSS/script references; existing published UI markup and business logic retained.",
-      "previousSha256": "107604b598ddfb154664ad72a17b2c7e8a6d165da8799ae1c1e453b12dc41992",
+      "previousSha256": "4b9bde8f7d029e3cae8b52938ea08384078de3ebf71b1e7bc8afda992e842bb7",
       "linkMigration": {
         "previousSha256": "74625945478c22b34b276fce9c1d83c38fdc197b0d58b3d50336dfa8da9f62d7",
         "previousBytes": 25202,

@@ -2,22 +2,22 @@
 :is(body.books-shell, body.books-materials) {
   --content-paper: #fff;
   --content-solid: #fff;
-  --content-fill: #f0f4f9;
-  --content-edge: #d5dee8;
-  --content-divider: #dce3ec;
-  --content-control: #f3f6fa;
-  --content-ink: #1b2636;
-  --content-muted: #536174;
-  --content-accent: #245784;
-  --content-selected: #e3edf9;
-  --content-radius: 16px;
+  --content-fill: #edf0ed;
+  --content-edge: #d7dcd8;
+  --content-divider: #e1e5e1;
+  --content-control: #f4f5f2;
+  --content-ink: #232a2d;
+  --content-muted: #525c62;
+  --content-accent: #244c67;
+  --content-selected: #e9eff1;
+  --content-radius: 8px;
   color: var(--content-ink);
   font-variant-numeric: tabular-nums;
 }
 
 :is(body.books-shell, body.books-materials) ::selection {
-  background: #d3e3f6;
-  color: #142b45;
+  background: #dce6ea;
+  color: var(--content-ink);
 }
 
 :is(body.books-shell, body.books-materials) :is(input, textarea) { caret-color: var(--content-accent); }
@@ -38,14 +38,10 @@ body.books-materials :is(.auth-card, .paper, .method, .runtime, .editor, .runs, 
   box-shadow: none;
 }
 
-body.books-shell :is(.research-track, .research-layer-card, .research-setup-card, .integration-card) {
-  border-radius: 16px;
-}
-
 body.books-shell :is(.agent-card, .agent-flow li, .detail-overview, .detail-history) {
   border-color: var(--content-divider);
-  border-radius: 14px;
-  background: rgb(248 250 253 / .9);
+  border-radius: var(--content-radius);
+  background: var(--content-control);
   box-shadow: none;
 }
 
@@ -67,11 +63,11 @@ body.books-shell :is(.desk-section-title, .section-head, .section-heading, .card
 /* Uncommon controls retain their existing semantic colors and content layout. */
 :is(body.books-shell, body.books-materials) button:not(.archive-entry-button, .books-menu-toggle, .trader-name-button, .sr-security, .icon-button, .modal-close, .danger, .destructive),
 :is(body.books-shell, body.books-materials) :is(.button, .btn, .review-picker, .archive-action, .evidence-entry) {
-  min-height: 40px;
-  border: 1px solid #cbd6e2;
-  border-radius: 10px;
-  background: var(--content-control);
-  color: var(--content-accent);
+  min-height: 36px;
+  border: 1px solid var(--content-edge);
+  border-radius: 5px;
+  background: var(--content-paper);
+  color: var(--content-ink);
   box-shadow: none;
   font-family: inherit;
   font-weight: 600;
@@ -89,11 +85,11 @@ body.books-shell :is(.desk-section-title, .section-head, .section-heading, .card
 
 body.books-shell :is(.research-jumps, .research-sources, .research-track, .research-layer-card, .research-links, .research-sources, .desk-section-title, .desk-foot, .feed-card-heading, .feed-actions, .market-detail-actions, .chart-controls) > a,
 body.books-shell :is(.us-live-entry > a, .books-account-link, .chart-outlook-jump, .archive-back, .account-session > a) {
-  min-height: 40px;
-  padding: 8px 14px;
+  min-height: 36px;
+  padding: 7px 12px;
   border: 1px solid var(--content-edge);
-  border-radius: 10px;
-  background: var(--content-control);
+  border-radius: 5px;
+  background: var(--content-paper);
   color: var(--content-accent);
   text-decoration: none;
   box-shadow: none;
@@ -101,18 +97,18 @@ body.books-shell :is(.us-live-entry > a, .books-account-link, .chart-outlook-jum
 
 :is(body.books-shell, body.books-materials) :is(input:not([type=checkbox], [type=radio], [type=range], [type=file], [type=hidden], [type=button], [type=submit], [type=reset], [type=color]), select, textarea) {
   min-width: 0;
-  min-height: 44px;
-  border: 1px solid #cad5e3;
-  border-radius: 12px;
-  background: #fff;
+  min-height: 38px;
+  border: 1px solid var(--content-edge);
+  border-radius: 5px;
+  background: var(--content-paper);
   color: var(--content-ink);
   font-family: inherit;
   font-variant-numeric: tabular-nums;
-  box-shadow: inset 0 1px 2px rgb(31 52 83 / .025);
+  box-shadow: none;
 }
 
 :is(body.books-shell, body.books-materials) textarea { line-height: 1.65; }
-:is(body.books-shell, body.books-materials) :is(input, textarea)::placeholder { color: #68788c; opacity: 1; }
+:is(body.books-shell, body.books-materials) :is(input, textarea)::placeholder { color: var(--content-muted); opacity: 1; }
 :is(body.books-shell, body.books-materials) :is(input[type=checkbox], input[type=radio], input[type=range]) { accent-color: var(--content-accent); }
 :is(body.books-shell, body.books-materials) button:disabled { cursor: not-allowed; opacity: .5; }
 
@@ -120,16 +116,16 @@ body.books-shell :is(.us-live-entry > a, .books-account-link, .chart-outlook-jum
 body.books-shell :is(.filters, .terminal-filters, .archive-controls, .query-bar, .integration-controls, .period-switch, .lead-metric-switch, .radar-mover-tabs),
 body.books-materials :is(.auth-tabs, .fields) {
   border-color: var(--content-divider);
-  border-radius: 16px;
-  background: #f0f4f9;
+  border-radius: 6px;
+  background: var(--content-control);
 }
 
 body.books-shell :is(.tabs, .terminal-tabs, .research-view-nav, .platform-switch, .period-switch, .lead-metric-switch, .home-ranking-periods, .pulse-switch, .radar-mover-tabs) :is([aria-pressed=true], [aria-selected=true], [aria-current]),
 body.books-shell #detail :is(.tabs, #tabs, .period-switch, .lead-metric-switch) :is([aria-pressed=true], [aria-selected=true]),
 body.books-materials .auth-tabs [aria-selected=true] {
   border-color: var(--content-edge);
-  border-radius: 10px;
-  background: #fff;
+  border-radius: 4px;
+  background: var(--content-selected);
   color: var(--content-accent);
   box-shadow: none;
   font-weight: 650;
@@ -151,7 +147,7 @@ body.books-materials .auth-tabs [aria-selected=false] {
 
 :is(body.books-shell, body.books-materials) :is(.review-table, .table-wrap, .table-scroll, .desk-table-wrap, .terminal-scroll, .ta-table-wrap, .research-source-table-wrap, .pick-table-wrap, .trend-scheme-table-wrap, .live-table-wrap) th {
   background: var(--content-fill);
-  color: #506176;
+  color: var(--content-muted);
   font-weight: 600;
 }
 
@@ -162,66 +158,44 @@ body.books-materials .auth-tabs [aria-selected=false] {
 /* Detail sheets share the same reading material, without changing their size or focus logic. */
 body.books-shell :is(dialog, .modal) {
   border-color: var(--content-edge);
-  border-radius: 16px;
-  background: #fafcff;
+  border-radius: var(--content-radius);
+  background: var(--content-paper);
   color: var(--content-ink);
-  box-shadow: 0 16px 48px rgb(28 45 72 / .14);
+  box-shadow: none;
 }
 
 body.books-shell :is(.dialog-head, .modal-header, .archive-reader-toolbar) {
   border-color: var(--content-divider);
-  background: rgb(245 249 255 / .84);
+  background: var(--content-paper);
 }
 
 body.books-shell :is(.icon-button, .modal-close) {
   min-width: 40px;
   min-height: 40px;
-  border-radius: 10px;
+  border-radius: 5px;
   color: var(--content-accent);
-  background: rgb(234 242 252 / .9);
-}
-
-@supports ((backdrop-filter: blur(18px)) or (-webkit-backdrop-filter: blur(18px))) {
-  body.books-shell :is(.archive-controls, .query-bar, .integration-controls, .dialog-head, .modal-header, .archive-reader-toolbar),
-  body.books-materials .auth-tabs {
-    -webkit-backdrop-filter: blur(18px) saturate(145%);
-    backdrop-filter: blur(18px) saturate(145%);
-  }
+  background: var(--content-control);
 }
 
 @media (hover: hover) {
   :is(body.books-shell, body.books-materials) button:not(:disabled, .archive-entry-button, .books-menu-toggle, .trader-name-button, .sr-security, .danger, .destructive):hover,
   :is(body.books-shell, body.books-materials) :is(.button, .btn, .review-picker, .archive-action, .evidence-entry):not(:disabled, [aria-disabled=true]):hover {
-    background-color: #e5eef9;
+    background-color: var(--content-fill);
   }
   :is(body.books-shell, body.books-materials) :is(.primary, .agent-primary, .btn.primary, .auth-submit, #outlook-choose-file, .chart-symbol-form button, .dossier button):not(:disabled, [aria-disabled=true]):hover {
-    background-color: #1d4870;
+    background-color: #1b3e56;
   }
-  :is(body.books-shell, body.books-materials) :is(.review-table, .table-wrap, .table-scroll, .desk-table-wrap, .terminal-scroll, .ta-table-wrap, .research-source-table-wrap, .pick-table-wrap, .trend-scheme-table-wrap, .live-table-wrap) tbody tr:hover { background-color: #f7faff; }
+  :is(body.books-shell, body.books-materials) :is(.review-table, .table-wrap, .table-scroll, .desk-table-wrap, .terminal-scroll, .ta-table-wrap, .research-source-table-wrap, .pick-table-wrap, .trend-scheme-table-wrap, .live-table-wrap) tbody tr:hover { background-color: var(--content-control); }
 }
 
-@media (max-width: 760px) {
+@media (max-width: 760px), (pointer: coarse) {
   :is(body.books-shell, body.books-materials) button:not(.archive-entry-button, .books-menu-toggle, .trader-name-button, .sr-security),
   :is(body.books-shell, body.books-materials) :is(.button, .btn, .review-picker, .archive-action, .evidence-entry),
   body.books-shell :is(.research-jumps, .research-sources, .research-track, .research-layer-card, .research-links, .desk-section-title, .desk-foot, .feed-card-heading, .feed-actions, .market-detail-actions, .chart-controls) > a,
   body.books-shell :is(.us-live-entry > a, .books-account-link, .chart-outlook-jump, .archive-back, .account-session > a) { min-height: 44px; }
-  :is(body.books-shell, body.books-materials) :is(input:not([type=checkbox], [type=radio], [type=range], [type=file], [type=hidden]), select, textarea) { font-size: 16px; }
+  :is(body.books-shell, body.books-materials) :is(input:not([type=checkbox], [type=radio], [type=range], [type=file], [type=hidden], [type=button], [type=submit], [type=reset], [type=color]), select, textarea) { min-height: 44px; font-size: 16px; }
   body.books-shell #detail :is(.icon-button, #tabs button),
   body.books-shell :is(.icon-button, .modal-close) { min-width: 44px; min-height: 44px; }
-}
-
-@media (prefers-reduced-transparency: reduce) {
-  body.books-shell :is(.market-insight, .home-panel, .screening-panel, .terminal-panel, .workspace, .preview-placeholder, .public-feed, .feed-card, .review-desk, .desk-paper, .research-sources, .research-digest, .archive-record, .research-track, .research-layer-card, .research-setup-card, .integration-card, .us-live-entry, .us-public-events, .chart-panel, .chart-outlook, .agent-input-panel, .agent-flow-panel, .agent-output, .archive-list),
-  body.books-shell.monitor-page main > section,
-  body.books-shell.account-page .card,
-  body.books-shell.trader-page .cards > .card,
-  body.books-materials :is(.auth-card, .paper, .method, .runtime, .editor, .runs, .summary) { background: var(--content-solid); border-color: var(--content-divider); }
-  body.books-shell :is(.archive-controls, .query-bar, .integration-controls, .dialog-head, .modal-header, .archive-reader-toolbar),
-  body.books-materials .auth-tabs {
-    background: #f0f4f9;
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
 }
 
 /* Variable-length reading lists keep one source-ordered item per natural-height row. */
@@ -239,7 +213,7 @@ body.books-shell :is(.icon-button, .modal-close) {
 :is(body.books-shell, body.books-materials) :is(table, input, select, time, output) { font-variant-numeric: tabular-nums; }
 :is(body.books-shell, body.books-materials) :is(.table-wrap, .table-scroll, .desk-table-wrap, .terminal-scroll, .ta-table-wrap, .pick-table-wrap, .trend-scheme-table-wrap, .live-table-wrap) {
   scrollbar-width: thin;
-  scrollbar-color: #a7b7c9 #f0f4f9;
+  scrollbar-color: #a8b0aa var(--content-fill);
   overscroll-behavior-inline: contain;
 }
 :is(body.books-shell, body.books-materials) :is(button, .button, .btn, input, select, textarea) {
@@ -251,14 +225,14 @@ body.books-shell :is(.research-jumps, .research-view-nav, .market-detail-actions
 body.books-shell :is(.feed-source, .market-detail-source, .research-source-note, .public-sample-range, .public-sample-status, .performance-range) { overflow-wrap: anywhere; }
 body.books-materials {
   --ink: var(--content-ink); --muted: var(--content-muted); --line: var(--content-divider);
-  --accent: var(--content-accent); --blue: #375b8e; --accent-active: #1d4870; --tint: var(--content-selected);
-  --bg: #e9eef4; --paper: var(--content-solid); --control-line: #cad5e3;
+  --accent: var(--content-accent); --blue: var(--content-accent); --accent-active: #1b3e56; --tint: var(--content-selected);
+  --bg: var(--content-control); --paper: var(--content-solid); --control-line: var(--content-edge);
   background: var(--bg);
 }
 body.books-materials.auth-page {
   --auth-ink: var(--content-ink); --auth-muted: var(--content-muted); --auth-line: var(--content-divider);
-  --auth-accent: var(--content-accent); --auth-accent-dark: #1d4870; --auth-accent-tint: var(--content-selected);
-  --auth-soft: #e9eef4;
+  --auth-accent: var(--content-accent); --auth-accent-dark: #1b3e56; --auth-accent-tint: var(--content-selected);
+  --auth-soft: var(--content-control);
 }
 body.books-materials .top { border-color: var(--content-divider); }
 body.books-materials :is(.editor, .runs) { min-width: 0; }

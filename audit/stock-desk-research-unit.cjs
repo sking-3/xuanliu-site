@@ -124,7 +124,7 @@ function replay({day=lastDay,until='15:00',stock=null,availableDays=[lastDay],st
 const sample={price:10.25,sourceAt:'2026-12-01T01:35:06.000Z',capturedAt:'2026-12-01T01:35:10.000Z'};
 const coverage={...emptyCoverage,snapshots:2,observed:1,targets:4,marketTargets:4,marketTotal:5,from:sample.sourceAt,to:'2026-12-01T01:40:00.000Z'};
 const crossing={...sample,code,state:'break',scope:'as_known',knownAt:'2026-11-30T08:00:00.000Z',activeUntil:'2026-12-01T07:00:00.000Z',
- trigger:10.2,invalidation:9.6,setupId:'实际观察'};
+ trigger:10.2,invalidation:9.6,familyId:'daily-setup-watch',setupId:'range-support:2026-11-30'};
 
 test('replay open defaults to the actual latest archive; cutoff and no-archive states are distinct',async t=>{
  const f=fixture(t,{responses:[replay({day:lastDay,status:'ready',coverage,events:[crossing]}),replay({until:'09:30'}),replay({day:'2026-11-26',availableDays:[lastDay]})]});
@@ -132,6 +132,8 @@ test('replay open defaults to the actual latest archive; cutoff and no-archive s
  assert.equal(f.calls[0].url.searchParams.has('day'),false);
  assert.equal(f.el('replay-day').value,lastDay);
  assert.match(f.el('replay-result').textContent,/腾讯公开行情.*单次最多请求 4 \/ 5 只候选.*行情时间（北京）.*归档时间（北京）.*快照间观察到突破/);
+ assert.match(f.el('replay-result').textContent,/箱体支撑观察 · 2026-11-30/);
+ assert.doesNotMatch(f.el('replay-result').textContent,/range-support:/);
  assert.match(f.el('replay-days').textContent,/2026-12-01/);
  f.el('replay-until').value='09:30';f.el('replay-form').send('submit');await settle();
  assert.match(f.el('replay-status').textContent,/该日截至 09:30 还没有可核验/);

@@ -173,6 +173,16 @@
  const replaySchema='books.a-share.replay.v1',replayStatus=['ready','partial','no_observations','not_collected','unavailable'];
  const eventLabels={below:'低于突破观察价',at_reference:'等于突破观察价',first_above:'首个快照已在观察价上方',break:'快照间观察到突破',invalid:'低于失效参考位',reference:'历史参考',basis_mismatch:'前收基准不一致'};
  const scopeLabels={as_known:'当时有效条件',assumed_threshold:'按假设延续观察位',reference:'仅作参考'};
+ const setupLabels={'trend-pullback':'上升结构回踩收复','trend-continuation':'趋势延续观察','range-support':'箱体支撑观察','support-reclaim':'支撑收复观察'};
+ const familyLabels={'entry-confirmation-16':'关键 K 复核','key-k-entry-16':'关键 K','daily-setup-watch':'日线形态','close-limitup-watch':'近涨停观察',
+  'institution-disclosure-watch':'机构披露观察','viprasol-original-long-next-open-13':'Viprasol 趋势观察'};
+ function conditionLabel(row){
+  if(typeof row.setupId!=='string'||!row.setupId)return '—';
+  const date=/(?:^|:)(\d{4}-\d{2}-\d{2})$/.exec(row.setupId)?.[1];
+  const key=row.setupId.split(':',1)[0];
+  const label=Object.hasOwn(setupLabels,key)?setupLabels[key]:Object.hasOwn(familyLabels,row.familyId)?familyLabels[row.familyId]:'观察条件';
+  return date?label+' · '+date:label;
+ }
  const tradeLabels={no_eligible_entry:'本时段未形成可模拟的买入记录。',waiting_next_quote:'已观察到突破，所选时段内尚无后续归档报价用于估算买入。',
   waiting_next_session:'已估算买入，下一交易日开盘报价待核。',partial:'部分记录的下一交易日开盘报价待核。',complete:'已按下一交易日开盘留档估算卖出。'};
 
@@ -227,8 +237,8 @@
   }
   if(events.length){
    const records=events.map(row=>({values:[row.code,(row.kind==='a14'?'14:00 复核 · ':'')+(row.state==='reference'&&!row.setupId?'有报价，暂无对应条件':eventLabels[row.state]),scopeLabels[row.scope],
-    row.setupId||'—',num(row.price,4),num(row.trigger,4),num(row.invalidation,4),displayTime(row.sourceAt),displayTime(row.capturedAt)],
-    detail:validTime(row.knownAt)?'条件已知 '+displayTime(row.knownAt)+' · 有效至 '+displayTime(row.activeUntil)+' 北京':null}));
+    conditionLabel(row),num(row.price,4),num(row.trigger,4),num(row.invalidation,4),displayTime(row.sourceAt),displayTime(row.capturedAt)],
+    detail:[validTime(row.knownAt)?'条件已知 '+displayTime(row.knownAt)+' · 有效至 '+displayTime(row.activeUntil)+' 北京':null,row.setupId?'归档编号 '+row.setupId:null].filter(Boolean).join(' · ')}));
    children.push(replayTable(doc,text,'盘中快照观察记录',['股票','快照状态','条件类型','条件','行情价','突破观察价','失效参考位','行情时间（北京）','归档时间（北京）'],records));
   }
   if(simulation.enabled&&coverage.snapshots){
