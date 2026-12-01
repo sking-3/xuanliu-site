@@ -12,6 +12,13 @@
   const recent = field('recent');
   const industries = field('industries');
   const observations = field('observations');
+  const eventNotes = {seal:field('seal-source'),auction:field('auction-source')};
+  const eventSources = {
+    'eastmoney-public-limit-pools-v1':'东方财富涨停股池',
+    'eastmoney-public-limit-pool-snapshot-v1':'东方财富涨停股池（公开复盘快照转引）',
+    'tencent-public-opening-auction-trades-v1':'腾讯财经成交明细'
+  };
+  const eventHeadings = {seal:'首封与回封',auction:'09:25 集合竞价'};
   const status = field('status');
   const source = field('source');
   const stocks = field('stocks');
@@ -54,9 +61,11 @@
     link.dataset.limitCard = '';
     const recapDay = wantedDay;
     const capturedAt = currentExact?.capturedAt;
+    const {seal, auction} = currentExact?.events || {};
+    const eventDetails = {seal:eventDetailsFor(seal, stock.code),auction:eventDetailsFor(auction, stock.code)};
     link.addEventListener('click', event => {
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      if (window.BooksLimitCard?.open({...stock, recapDay, capturedAt}, link)) event.preventDefault();
+      if (window.BooksLimitCard?.open({...stock, recapDay, capturedAt, eventDetails}, link)) event.preventDefault();
     });
     return link;
   }
@@ -177,7 +186,17 @@
     const code = document.createElement('small');
     code.textContent = stock.code;
     name.append(stockLink(stock), ' ', code);
-    row.insertCell().textContent = stock.label;
+    const result = row.insertCell();
+    result.textContent = stock.label;
+    const seal = eventDetailsFor(currentExact?.events?.seal, stock.code)?.row;
+    if (seal?.firstClock) {
+      const line = document.createElement('div');
+      const times = document.createElement('small');
+      const last = seal.openCount > 0 && seal.lastClock > seal.firstClock ? ` · 回封 ${seal.lastClock}` : '';
+      times.textContent = `首封 ${seal.firstClock}${last}`;
+      line.append(times);
+      result.append(line);
+    }
     row.insertCell().textContent = stock.ladder;
     row.insertCell().textContent = !Number.isFinite(stock.amountWan) ? '—' :
       stock.amountWan >= 10000 ? `${amount.format(stock.amountWan / 10000)} 亿` : `${amount.format(stock.amountWan)} 万`;
@@ -265,6 +284,31 @@
       : report.status === 'unavailable' ? '该日期盘中快照暂时无法读取。' : '该日期没有可用于核对触板的盘中快照。';
   }
 
+  function eventDetailsFor(report, code) {
+    const capturedAt = Date.parse(report?.capturedAt);
+    const label = eventSources[report?.sourceId];
+    if (!label || !(capturedAt >= Date.parse(wantedDay + 'T15:00:00+08:00') && capturedAt <= Date.now())) return null;
+    const published = timestamp(report.sourceAt);
+    const source = `${label}${published ? ' · 快照发布 ' + published : ''} · 本站采集 ${timestamp(report.capturedAt)}（北京）`;
+    return {source,row:report.byCode?.[code],status:report.status};
+  }
+
+  function showEventCoverage(exact) {
+    for (const [kind, node] of Object.entries(eventNotes)) {
+      if (!node) continue;
+      node.hidden = !exact;
+      if (!exact) continue;
+      const report = exact.events?.[kind];
+      const details = eventDetailsFor(report);
+      const state = !details ? '所选交易日暂无归档'
+        : report.status === 'restricted' ? `来源访问受限 · 保留 ${number.format(report.matched)} 只已核验记录`
+        : !['ready','partial'].includes(report.status) ? '来源暂不可用'
+        : `已匹配 ${number.format(report.matched)}/${number.format(report.requested)} 只${report.status === 'partial' ? ' · 覆盖不全' : ''}`;
+      const scope = report?.sourceId === 'eastmoney-public-limit-pool-snapshot-v1' ? '快照仅收录收盘封板股' : null;
+      node.textContent = [eventHeadings[kind], state, scope, details?.source].filter(Boolean).join(' · ');
+    }
+  }
+
   async function loadIndustries() {
     const exact = currentExact;
     if (!industries.open || !exact || industryRequest || industryDay === exact.day) return;
@@ -334,6 +378,7 @@
     }
     showRecent(data.recent || []);
     showObservationCoverage(data.exact?.observations);
+    showEventCoverage(data.exact);
     industries.hidden = !data.exact;
     if (data.exact) void loadIndustries();
     group.replaceChildren(new Option(`全部 · ${result.rows.length} 只`, ''),
@@ -364,6 +409,7 @@
     quickFilters.clear();
     source.hidden = table.hidden = pages.hidden = ladder.hidden = progression.hidden = filters.hidden = overview.hidden =
       recent.hidden = industries.hidden = observations.hidden = field('empty').hidden = true;
+    for (const node of Object.values(eventNotes)) if (node) node.hidden = true;
     status.textContent = '正在读取收盘归档…';
     try {
       const query = value ? '?' + new URLSearchParams({day: value}) : '';

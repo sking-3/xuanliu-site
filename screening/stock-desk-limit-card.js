@@ -8,6 +8,8 @@
   const latest = field('latest');
   const recap = field('recap');
   const status = field('status');
+  const seal = field('seal');
+  const auction = field('auction');
   const touch = field('touch');
   const metrics = field('metrics');
   const chart = field('chart');
@@ -256,12 +258,48 @@
     else status.textContent = message;
   }
 
+  function showEventEvidence(node, label, details, values) {
+    if (!node) return;
+    node.hidden = latestMode;
+    if (latestMode) return;
+    const empty = !details ? '该交易日暂无归档' :
+      details.status === 'restricted' ? '来源访问受限' :
+        details.status === 'unavailable' ? '来源暂不可用' : '本股暂无可核验记录';
+    node.textContent = [label, ...values, values.length ? null : empty, details?.source].filter(Boolean).join(' · ');
+  }
+
+  function showSessionEvents() {
+    const details = activeStock.eventDetails;
+    const sealRow = details?.seal?.row;
+    const sealValues = [];
+    if (sealRow?.firstClock) {
+      sealValues.push(sealRow.firstClock);
+      if (sealRow.openCount > 0) {
+        sealValues.push(`开板 ${sealRow.openCount} 次`, sealRow.lastClock > sealRow.firstClock ? `最后回封 ${sealRow.lastClock}` : '最后回封待核');
+      } else if (sealRow.openCount === 0) {
+        sealValues.push('开板 0 次');
+      }
+    }
+    showEventEvidence(seal, '首封', details?.seal, sealValues);
+
+    const auctionRow = details?.auction?.row;
+    const auctionValues = [];
+    if (auctionRow?.clock) {
+      auctionValues.push(formatPrice(auctionRow.price));
+      if (positive(auctionRow.shares)) auctionValues.push(`成交 ${amountFormat.format(auctionRow.shares / 100)} 手`);
+      if (positive(auctionRow.amountYuan)) auctionValues.push(`成交额 ${amountFormat.format(auctionRow.amountYuan)} 元`);
+      auctionValues.push(`源时点 ${auctionRow.clock}`);
+    }
+    showEventEvidence(auction, '09:25 集合竞价', details?.auction, auctionValues);
+  }
+
   function selectMode() {
     request?.abort();
     const current = new AbortController();
     request = current;
     const {recapDay, label, ladder} = activeStock;
     recap.textContent = latestMode ? '最新行情' : [`${recapDay} 复盘`, label, ladder === '—' ? '' : ladder].filter(Boolean).join(' · ');
+    showSessionEvents();
     if (touch) {
       const sourceAt = Date.parse(activeStock.observedTouch?.sourceAt);
       const capturedAt = Date.parse(activeStock.observedTouch?.capturedAt);

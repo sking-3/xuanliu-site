@@ -5,6 +5,7 @@ import {readStoredJson} from './a-share-retention.mjs';
 import {filename as positionName,version as positionVersion} from './a-share-market-position.mjs';
 import {sourceId} from './a-share-tickflow.mjs';
 import {readObservedLimitTouches} from './a-share-replay.mjs';
+import {readLimitEvents} from './a-share-limit-events.mjs';
 
 export const schema='books.a-share.limit-recap.v1';
 const binding=['generation','day','sourceId','asOf'];
@@ -259,6 +260,7 @@ export async function readLimitRecap({dir,day=null,now=Date.now()}={}){
     }
     exact.progression=publicProgression(exact,prior,observedCodes);
     exact.observations=await readObservedLimitTouches({dir,siteDir:dirname(calendarPath),day:selected,stocks:exact.stocks,now});
+    exact.events=await readLimitEvents({dir,exact,now});
     for(let date=selected;recent.length<5&&summaries.has(date);date=previousTradingDate('CN',date))recent.push(summaries.get(date));
   }
   const response={schema,status:exact?'ready':'not_collected',day:selected,availableDays,dateInfo,expectedDay,expectedClosed,recent,exact,proxy:null};
