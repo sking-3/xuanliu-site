@@ -63,7 +63,17 @@
 @media (min-width: 1051px) {
   .us-short-layout { min-width: 0; margin-top: 16px; }
   .us-short-layout[data-detail-open="true"] { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(315px, 1fr); gap: 22px; align-items: start; }
-  .us-short-layout[data-detail-open="true"] #us-short-details { min-width: 0; padding-left: 20px; border-left: 1px solid var(--content-divider, var(--us-line)); }
+  .us-short-layout[data-detail-open="true"] #us-short-details {
+    --us-detail-top: calc(var(--books-ticker-height, 44px) + var(--desk-nav-height, 58px) + 12px);
+    position: sticky;
+    inset-block-start: var(--us-detail-top);
+    min-width: 0;
+    max-height: calc(100dvh - var(--us-detail-top) - 16px);
+    padding-left: 20px;
+    border-left: 1px solid var(--content-divider, var(--us-line));
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
   .us-short-layout #us-short-results { grid-template-columns: minmax(0, 1fr); }
   .us-short-table-wrap { min-width: 0; overflow-x: auto; }
   .us-short-table { width: 100%; border-collapse: collapse; border-top: 1px solid var(--us-line); font-variant-numeric: tabular-nums; }
@@ -90,8 +100,12 @@
   .us-short-table-wrap, #us-short-close-detail { display: none; }
 }
 @media (min-width: 1051px) and (max-width: 1180px) {
-  .us-short-table :is(th, td) { padding-inline: 8px; }
-  .us-short-table .us-short-stock-name { max-width: 15ch; }
+  .us-short-layout[data-detail-open="true"] .us-short-table { table-layout: fixed; }
+  .us-short-table :is(th, td) { padding-inline: 8px; white-space: normal; overflow-wrap: anywhere; }
+  .us-short-table thead th:nth-child(1) { width: 25%; }
+  .us-short-table thead th:nth-child(2), .us-short-table thead th:nth-child(3) { width: 22%; }
+  .us-short-table thead th:nth-child(4) { width: 13%; }
+  .us-short-table .us-short-stock-name { max-width: 15ch; white-space: nowrap; }
 }
 .us-selection-results { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 24px; min-width: 0; }
 .us-selection-result { min-width: 0; padding: 22px 0; border-bottom: 1px solid var(--us-line); }
