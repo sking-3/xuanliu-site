@@ -145,6 +145,28 @@ th{color:#728098;font-weight:500;background:#fbfcfe}
 .public-update-strip details[open]{grid-column:1/-1}
 .public-update-strip details[open]>summary{margin-bottom:6px}
 
+.public-list-actions #watch-count{margin-inline-start:3px;font-variant-numeric:tabular-nums}
+#watch-toggle[aria-expanded=true],.watch-account-button[aria-pressed=true]{background:var(--content-soft,#eaf1f5);color:var(--content-link,#31577a);border-color:currentColor}
+.public-watch{margin:0 0 14px;padding:14px 0 10px;border-block:1px solid var(--content-border,#dce4ef);font-variant-numeric:tabular-nums}
+.public-watch[hidden],.public-watch [hidden],.watch-account-button[hidden]{display:none!important}
+.watch-heading{display:flex;align-items:start;justify-content:space-between;flex-wrap:wrap;gap:8px 16px}
+.watch-heading h3{margin:0;font-size:16px;line-height:1.4}
+.watch-heading p,.watch-status{margin:3px 0 0;color:var(--content-muted,#52637b);font-size:12px}
+#watch-accounts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:0 16px;padding:0;margin:8px 0;list-style:none}
+#watch-accounts:empty{display:none}
+#watch-accounts li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;align-items:center;border-top:1px solid var(--content-border,#dce4ef);padding:7px 0}
+#watch-accounts li p{grid-column:1/-1;margin:0;font-size:12px;color:var(--content-muted,#52637b);overflow-wrap:anywhere}
+#watch-accounts :is(a,strong){min-width:0;overflow-wrap:anywhere}
+.watch-account-button{margin-inline-start:auto;flex:none;min-height:34px;padding:4px 8px;font-size:12px;white-space:nowrap}
+.watch-records{overflow-x:auto;margin-top:8px;border-top:1px solid var(--content-border,#dce4ef)}
+.watch-records table{width:100%;min-width:670px;border-collapse:collapse;font-size:12px}
+.watch-records :is(th,td){padding:7px 8px;text-align:left;vertical-align:top;border-bottom:1px solid var(--content-border,#dce4ef)}
+.watch-records th{color:var(--content-muted,#52637b);font-weight:600;white-space:nowrap}
+.watch-records small{display:block;color:var(--content-muted,#52637b);font-size:11px}
+.watch-records .watch-unread{color:var(--content-link,#31577a);font-weight:650}
+#watch-more{margin-top:8px}
+@media(max-width:580px){.watch-account-button{min-height:44px}}
+
 .books-shell.trader-page[data-public-list] #leaders{grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 .public-trader-card{display:flex;flex-direction:column;min-width:0;padding:13px 15px 8px;border:1px solid #dce4ef;border-radius:12px;background:#fff}
 .public-identity{display:flex;align-items:center;gap:8px;min-width:0}

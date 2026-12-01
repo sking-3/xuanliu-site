@@ -1053,7 +1053,7 @@ async function refreshPeriodReturns(){
   if(globalThis.BooksBitgetPeriodData)jobs.push(
     readPeriodFile('bitget/period-returns.json',BooksBitgetPeriodData.parse,bitgetReturns,'Bitget')
       .then(data=>{bitgetReturns=data;bitgetReturnsFailed=false;tryCatalogLink();},()=>{bitgetReturnsFailed=true;}));
-  if(!publicListPage||state.detail?.exchange==='OKX'||linkedAccount&&linkedExchange()==='OKX')jobs.push(refreshOKXArchive());
+  if(!publicListPage||state.detail?.exchange==='OKX'||linkedAccount&&linkedExchange()==='OKX'||watchOpen&&[...watches.values()].some(row=>row.exchange==='OKX'))jobs.push(refreshOKXArchive());
   await Promise.all(jobs);
 }
 function node(tag,content,cls) { const n=document.createElement(tag); if(content!==undefined)n.textContent=content; if(cls)n.className=cls; return n; }
@@ -1661,6 +1661,10 @@ function publicListCard(entry,period,failed,sort){
     official.setAttribute('aria-label',row.name+' 的币安官方详情（在新标签页打开）');
     identity.append(official);
   }
+  if(watchKey(row)){
+    const control=button('自选',()=>toggleWatch(row),'watch-account-button');
+    paintWatchButton(control,row);identity.append(control);
+  }
   card.append(identity);
   const performance=node('div',undefined,'public-performance'),result=node('div',undefined,'public-return');
   const roi=Number.isFinite(record?.roi)?signedValue(record.roi,pct(record.roi)):'—';
@@ -1798,6 +1802,165 @@ function publicListCard(entry,period,failed,sort){
   card.append(footer);
   return card;
 }
+const watchStorageKey='books.trader.watchlist.v1',watchPeriod=7*86400000;
+const watchIds={Hyperliquid:/^0x[a-f0-9]{40}$/,Binance:/^\d{19}$/,OKX:/^[A-Za-z0-9]{16}(?:[A-Za-z0-9]{2})?$/,Bitget:/^\d{15,23}$/};
+const watchKey=({exchange,accountId})=>Object.hasOwn(watchIds,exchange)&&watchIds[exchange].test(accountId)?exchange+':'+accountId:null;
+const watchArchives=new Map();
+let watchOpen=false,watchSize=10,watchStorageFailed=false,watchClient=null,watchRequests=0;
+function loadWatches(){
+  try{
+    const rows=JSON.parse(globalThis.localStorage?.getItem(watchStorageKey)||'[]');
+    watchStorageFailed=false;
+    return new Map(rows.filter(row=>row&&watchKey(row)&&typeof row.name==='string'&&Number.isFinite(row.addedAt)&&(row.seen===null||Array.isArray(row.seen)))
+      .map(row=>[watchKey(row),row]));
+  }catch{watchStorageFailed=true;return new Map();}
+}
+let watches=publicListPage?loadWatches():new Map();
+function saveWatches(){
+  try{globalThis.localStorage.setItem(watchStorageKey,JSON.stringify([...watches.values()]));watchStorageFailed=false;}
+  catch{watchStorageFailed=true;}
+}
+function paintWatchButton(control,row){
+  const key=watchKey(row),active=watches.has(key);
+  control.hidden=!key;
+  if(!key)return;
+  control.textContent=active?'已自选':'自选';
+  control.setAttribute('aria-label','自选 '+row.name);
+  control.setAttribute('aria-pressed',String(active));
+}
+function toggleWatch(row){
+  const key=watchKey(row);
+  if(!key)return;
+  if(watches.has(key)){watches.delete(key);watchArchives.delete(key);}
+  else watches.set(key,{exchange:row.exchange,accountId:row.accountId,name:row.name,addedAt:Date.now(),seen:null});
+  saveWatches();render();
+  if(state.detail)paintWatchButton($('detail-watch'),state.detail);
+  loadWatchChanges();
+  if(watchOpen&&row.exchange==='OKX'&&watches.has(key)&&!okxTrades)refreshOKXArchive().then(renderWatchPanel);
+}
+function watchListRows(){
+  const directory=new Map(state.rows.filter(row=>!row._local&&!row.paid&&watchKey(row)).map(row=>[watchKey(row),row]));
+  return [...watches].map(([key,saved])=>({key,saved,row:directory.get(key)}));
+}
+function watchSourceRecords(row,since){
+  if(!row)return {records:[],coverage:['该账户暂未读到公开资料']};
+  if(row.exchange==='Binance'){
+    const view=binanceView(row),orders=view.orders;
+    const events=globalThis.BooksTradeReplayModel?.binanceEvents(orders.rows)||[];
+    const records=events.filter(event=>event.time>=since&&!event.ambiguous).map(event=>({...event,
+      id:JSON.stringify([event.symbol,event.time,event.createdAt,event.side,event.quantity,event.price]),
+      action:event.effect,source:'公开订单样本',href:'binance/portfolios.json'}));
+    const coverage=[orders.fetchedAt?'订单样本采集 '+timeLabel(orders.fetchedAt)+' · 有限覆盖':'暂无公开订单样本'];
+    if(binanceCollectionPaused(row))coverage.push('来源采集已暂停');
+    return {records,coverage};
+  }
+  const part=row.activity?.history,positions=row.activity?.positions;
+  const href=row.exchange==='OKX'?'okx/trades.json':'bitget/period-returns.json';
+  const records=[];
+  for(const item of part?.rows||[]){
+    const times=leadPointTimes(item);
+    if(!times?.closed)continue;
+    for(const [action,time,price]of [['open',times.opened,item.entryPrice],['close',times.closed,item.exitPrice]]){
+      if(time>=since)records.push({id:item.id+':'+action,time,symbol:item.symbol,side:item.side,action,
+        price,quantity:action==='close'?item.quantity:null,unit:item.unit,source:'平台仓位汇总',href:item.evidencePath||href});
+    }
+  }
+  const coverage=[leadActivityNote(row,'history',part)+(part?.fetchedAt?' · 采集 '+timeLabel(part.fetchedAt):'')];
+  if(positions?.status==='restricted'||positions?.status==='unavailable')coverage.push('当前仓位未取得');
+  return {records,coverage};
+}
+function loadWatchChanges(){
+  if(!watchOpen||document.visibilityState==='hidden'||!globalThis.BooksTraderWatchData)return;
+  watchClient||=BooksTraderWatchData.create(globalThis);
+  for(const [key,row]of watches){
+    if(watchRequests>=3)break;
+    if(row.exchange!=='Hyperliquid')continue;
+    const previous=watchArchives.get(key);
+    if(previous?.loading||Date.now()-(previous?.checkedAt||0)<90000)continue;
+    const slot={...previous,loading:true};
+    watchArchives.set(key,slot);watchRequests++;
+    watchClient.hyperliquid(row.accountId,{since:Date.now()-watchPeriod}).then(result=>{
+      if(watchArchives.get(key)!==slot)return;
+      const retained=(previous?.records||[]).filter(record=>result.failedSources?.includes(record.source));
+      watchArchives.set(key,{...result,records:[...result.records,...retained],checkedAt:Date.now()});
+    },()=>{
+      if(watchArchives.get(key)===slot)watchArchives.set(key,{...previous,coverage:['本站归档读取失败'],checkedAt:Date.now()});
+    }).finally(()=>{watchRequests--;if(watchOpen){renderWatchPanel();loadWatchChanges();}});
+  }
+}
+function watchChanges(accounts){
+  const since=Date.now()-watchPeriod;
+  const records=[];
+  let baseline=false;
+  for(const account of accounts){
+    const archive=account.saved.exchange==='Hyperliquid'?watchArchives.get(account.key):watchSourceRecords(account.row,since);
+    account.coverage=archive?.coverage||(globalThis.BooksTraderWatchData?['正在读取本站归档…']:['归档读取组件未载入']);
+    const recent=(archive?.records||[]).filter(item=>item.time>=since);
+    if(account.saved.seen===null&&recent.length){
+      account.saved.seen=recent.filter(item=>item.time<=account.saved.addedAt).map(item=>item.id);
+      baseline=true;
+    }
+    const seen=new Set(account.saved.seen);
+    for(const item of recent)records.push({...item,account,new:!seen.has(item.id)});
+  }
+  if(baseline)saveWatches();
+  return records.sort((a,b)=>b.time-a.time);
+}
+const watchActions={open:'开仓',increase:'加仓',decrease:'减仓',close:'平仓',reverse:'反转方向',unknown:'开平方向未核实'};
+const watchInferredActions={open:'观察到新仓',increase:'观察到增仓',decrease:'观察到减仓',close:'后次未见该仓位',reverse:'观察到方向变化'};
+function watchTableRow(record){
+  const {account}=record,tr=node('tr'),identity=account.row?
+    publicDetailLink(account.row,$('period').value,account.row.name,'public-detail-trigger'):node('span',account.saved.name);
+  const accountCell=node('td');accountCell.append(identity);
+  if(record.new)accountCell.append(node('small','新记录','watch-unread'));
+  const symbol=node('td',record.symbol),side=record.positionSide||record.side;
+  if(side==='long'||side==='short')symbol.append(node('small',side==='long'?'多':'空'));
+  const inferred=record.source==='仓位快照推断',order=record.source==='公开订单样本';
+  const action=inferred?watchInferredActions[record.action]:order?{increase:'开仓／加仓方向',decrease:'减仓／平仓方向'}[record.action]:
+    record.source==='平台仓位汇总'?watchActions[record.action]+'汇总':watchActions[record.action];
+  const measure=node('td',record.quantity!=null?String(record.quantity)+(record.unit?' '+record.unit:''):'—');
+  if(inferred)measure.append(node('small','两次快照数量差'));
+  if(record.price!=null)measure.append(node('small',(order?'订单均价 ':record.source==='平台仓位汇总'?'均价 ':'成交价 ')+record.price));
+  const when=node('td',timeLabel(record.time));
+  if(Number.isFinite(record.from))when.append(node('small','前次 '+timeLabel(record.from)));
+  else if(order)when.append(node('small','订单更新时间'));
+  const source=node('td');
+  source.append(record.href?evidenceLink(record.source,record.href):node('span',record.source));
+  tr.append(accountCell,symbol,node('td',action||watchActions.unknown),measure,when,source);
+  return tr;
+}
+function renderWatchPanel(){
+  const toggle=$('watch-toggle'),panel=$('public-watch');
+  if(!toggle||!panel)return;
+  $('watch-count').textContent=String(watches.size);
+  toggle.setAttribute('aria-expanded',String(watchOpen));
+  panel.hidden=!watchOpen;
+  if(!watchOpen)return;
+  const accounts=watchListRows(),records=watchChanges(accounts),unread=records.some(row=>row.new);
+  const roster=$('watch-accounts'),active=document.activeElement,focusKey=roster.contains(active)?active.closest('[data-watch-item]')?.getAttribute('data-watch-item'):null;
+  const focusLink=active?.tagName==='A';
+  const accountRows=accounts.map(({key,saved,row,coverage})=>{
+    const item=node('li'),name=row?publicDetailLink(row,$('period').value,row.name,'public-detail-trigger'):node('strong',saved.name);
+    const remove=button('移除',()=>toggleWatch(saved),'watch-account-button');
+    item.setAttribute('data-watch-item',key);remove.setAttribute('aria-label','从自选移除 '+saved.name);
+    item.append(name,remove,node('p',[saved.exchange,...coverage].join(' · ')));
+    return item;
+  });
+  roster.replaceChildren(...accountRows);
+  if(focusKey){
+    const replacement=accountRows.find(row=>row.getAttribute('data-watch-item')===focusKey);
+    (replacement?.querySelector(focusLink?'a':'button')||toggle).focus({preventScroll:true});
+  }
+  $('watch-rows').replaceChildren(...records.slice(0,watchSize).map(watchTableRow));
+  $('watch-records').hidden=!records.length;
+  $('watch-more').hidden=records.length<=watchSize;
+  $('watch-read').hidden=!unread;
+  $('watch-status').textContent=watchStorageFailed?'浏览器暂时无法保存自选，当前修改只在本页有效。':
+    !accounts.length?'在账户卡片上点「自选」开始关注。':
+    !records.length?'所列公开样本中暂无近 7 天的可核对变化。':
+    '按记录时间倒序。逐笔成交和快照推断可能覆盖同一变化。';
+}
+
 function renderPublicList(){
   const failures=publicReadFailures();
   const directory=state.rows.filter(row=>!row._local&&!row.paid&&publicPlatforms.includes(row.exchange));
@@ -1814,7 +1977,7 @@ function renderPublicList(){
   const leaders=$('leaders'),expanded=new Set(),active=document.activeElement;
   const activeCard=active?.closest?.('[data-public-card]');
   const focusedCard=activeCard?.getAttribute('data-public-card');
-  const focusTarget=active?.tagName?.toLowerCase(),focusHref=active?.href;
+  const focusTarget=active?.classList?.contains('watch-account-button')?'.watch-account-button':active?.tagName?.toLowerCase(),focusHref=active?.href;
   for(const details of leaders.querySelectorAll('.public-sample-status')){
     const id=details.closest('[data-public-card]').getAttribute('data-public-card');
     if(details.open)expanded.add(id);
@@ -1851,6 +2014,7 @@ function renderPublicList(){
   listStatus.textContent=message;listStatus.hidden=!message;
   if(directory.length&&!rows.length&&!state.loading)empty(leaders,'没有匹配的账户',curated?'可切换到全部名单，或调整筛选条件。':'试试其他昵称、账户 ID 或平台。');
   renderPublicUpdate(directory,failures);
+  renderWatchPanel();
   const accountCount=terms.length||platform!=='all'||curated?`匹配 ${rows.length}／收录 ${directory.length} 个账户`:`收录 ${rows.length} 个公开账户`;
   const rankCount=sort==='directory'||requiresPlatform?'':` · ${periodLabel(period)} 可排序 ${ranked.length} 个`+(archived?`（含 ${archived} 个历史快照）`:'');
   $('count').textContent=accountCount+rankCount;
@@ -2614,6 +2778,7 @@ function renderDetail() {
     if(state.window!==period){state.window=period;saveDetailURL();}
   }
   renderDetailIdentity(r);paintDetailTabs(r);
+  if($('detail-watch'))paintWatchButton($('detail-watch'),!publicListPage||r._local||r.paid?{}:r);
   const context=$('public-detail-context'),record=publicPerformance(r,state.window);
   const collected=record?.lastSuccessAt||(record?.asOfType==='observed'?record.asOf:null)||(isPublicAccount(r)?state.source?.fetchedAt:null);
   const asOf=record?.sourceAsOf||(record?.asOfType==='source'?record.asOf:null);
@@ -2829,7 +2994,7 @@ async function revalidate(background=false) {
     mergeRows();choosePeriod();renderPreservingCardFocus();renderSource();
     if(state.detail&&(isBinanceTrader(state.detail)||isPublicLead(state.detail)||isPublicAccount(state.detail))&&$('detail').open){const row=state.rows.find(r=>r.id===state.detail.id);if(row){state.detail=row;renderDetail();}}
   }
-  if(publicListPage)saveURL(true);
+  if(publicListPage){saveURL(true);if(globalThis.BooksTraderWatchData)loadWatchChanges();}
   openLinkedAccount(true);
 }
 // Initialize the list in the browser or expose the same validators to the publisher.
@@ -2840,6 +3005,29 @@ if(typeof document==='undefined'&&typeof module==='object'&&module.exports){
 for(const id of controls)$(id).addEventListener('change',()=>{if(id==='period')state.explicitPeriod=true;state.page=1;render();if(id==='exchange'||id==='source')renderSource();saveURL(false,true);});
 for(const [id,exchange]of [['platform-all','all'],['platform-hl','Hyperliquid'],['platform-binance','Binance'],['platform-okx','OKX'],['platform-bitget','Bitget']])if($(id))$(id).onclick=()=>selectPlatform(exchange);
 $('search').addEventListener('input',()=>{state.page=1;render();saveURL(true,true);});
+if(publicListPage&&$('watch-toggle')){
+  $('watch-toggle').addEventListener('click',()=>{
+    watchOpen=!watchOpen;watchSize=10;renderWatchPanel();
+    if(watchOpen){
+      loadWatchChanges();
+      if(!okxTrades&&[...watches.values()].some(row=>row.exchange==='OKX'))refreshOKXArchive().then(renderWatchPanel);
+    }
+  });
+  $('watch-read').addEventListener('click',()=>{
+    const read=new Map();
+    for(const record of watchChanges(watchListRows())){
+      if(!read.has(record.account.key))read.set(record.account.key,new Set());
+      read.get(record.account.key).add(record.id);
+    }
+    for(const [key,ids] of read)watches.get(key).seen=[...ids];
+    saveWatches();renderWatchPanel();$('watch-toggle').focus({preventScroll:true});
+  });
+  $('watch-more').addEventListener('click',()=>{watchSize+=10;renderWatchPanel();});
+  $('detail-watch').addEventListener('click',()=>{if(state.detail)toggleWatch(state.detail);});
+  addEventListener('storage',event=>{
+    if(event.key===watchStorageKey||event.key===null){watches=loadWatches();render();loadWatchChanges();if(state.detail)paintWatchButton($('detail-watch'),state.detail);}
+  });
+}
 $('reset').onclick=()=>{$('search').value='';$('period').value='30D';$('exchange').value='all';$('source').value='all';$('sort').value='roi';$('currency').value='all';if($('roster'))$('roster').value='all';state.explicitPeriod=false;state.page=1;choosePeriod();render();renderSource();saveURL(false,true);};
 function turnListPage(step){
   state.page+=step;render();saveURL();
@@ -2869,7 +3057,8 @@ $('detail').addEventListener('close',()=>{
     }
   }
   const replacement=[...$('leaders').querySelectorAll('[data-public-card]')].find(card=>card.dataset.publicCard===closed?.id);
-  (opener?.isConnected?opener:replacement?.querySelector('.public-detail-trigger'))?.focus({preventScroll:true});
+  const watchOpener=watchOpen&&closed?[...$('watch-accounts').querySelectorAll('[data-watch-item]')].find(item=>item.getAttribute('data-watch-item')===watchKey(closed))?.querySelector('a'):null;
+  (opener?.isConnected?opener:replacement?.querySelector('.public-detail-trigger')||watchOpener||(watchOpen?$('watch-toggle'):null))?.focus({preventScroll:true});
 });
 addEventListener('popstate',()=>{
   const listState=()=>JSON.stringify([state.page,$('search').value,...controls.map(id=>$(id).value)]);

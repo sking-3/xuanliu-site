@@ -10,7 +10,7 @@ const script = read('plaza.js');
 assert.match(html, /data-public-list="true"/);
 assert.match(html, /公开历史快照，不构成跟单建议，不代表未来收益/);
 assert.match(read('plaza.css'), /\.public-disclaimer\{position:sticky/);
-for (const asset of ['period-metrics.js', 'plaza.js', 'plaza.css']) {
+for (const asset of ['period-metrics.js', 'watchlist-data.js', 'plaza.js', 'plaza.css']) {
   const fingerprint=createHash('sha256').update(read(asset)).digest('hex').slice(0, 8);
   assert.ok(html.includes(asset + '?v=' + fingerprint),'index.html must load the current '+asset+'?v='+fingerprint);
 }
@@ -69,10 +69,10 @@ const hl = { id:'hl', name: '示例公开钱包', accountId: '0x' + '1'.repeat(4
   windows: { '30D': { roi: 0, pnl: 123.45, mdd: null, asOf: cut, asOfType: 'source', sourcePeriod: 'month', coverageDays: 21 } } };
 const okx = { id:'okx', accountId:'1234567890123456', name: '示例 OKX', exchange: 'OKX', sourceKind: 'okx_public_lead', okxRecord: { leadDays: 120,
   performance: { '30D': { roi: 2, mdd: null, beginTs: Date.parse('2026-10-17T12:00:00Z'), endTs: Date.parse(cut), lastSuccessAt: cut } } } };
-const bitget = { id:'bitget', name: '示例 Bitget', exchange: 'Bitget', sourceKind: 'bitget_public_lead', bitgetRecord: { leadDays: 180,
+const bitget = { id:'bitget', accountId:'1455003034485477376', name: '示例 Bitget', exchange: 'Bitget', sourceKind: 'bitget_public_lead', bitgetRecord: { leadDays: 180,
   performance: { '30D': { roi: 1, pnl: 0, mdd: 0, winRate: 0, currency: 'USD', lastSuccessAt: cut,
     curve: [{time: '2026-10-01T00:00:00Z', value: 0}, {time: cut, value: 1}] } } } };
-const binance = { id:'binance', name: '示例 Binance', exchange: 'Binance', sourceKind: 'copy_trade', periodRecord: {
+const binance = { id:'binance', accountId:'5075281354358777856', name: '示例 Binance', exchange: 'Binance', sourceKind: 'copy_trade', periodRecord: {
   performance: { '90D': { roi: 5, pnl: 55, mdd: 3, winRate: 62.5, currency: 'USDT', status: 'stale', lastSuccessAt: cut, accountAgeDays: 120 } } } };
 
 const hlCard = makeCard(hl);
@@ -220,7 +220,11 @@ render();
 const list = elements.get('leaders');
 assert.deepEqual(Array.from(list.children, (card) => content(children(card).find((item) => item.tag === 'h3')).trim()),
   [okx.name, bitget.name, hl.name, binance.name]);
-assert.equal(children(list).some((item) => ['button', 'dialog', 'select'].includes(item.tag)), false);
+assert.equal(children(list).some(item=>['dialog','select'].includes(item.tag)),false);
+const watchButtons=children(list).filter(item=>item.tag==='button');
+assert.equal(watchButtons.length,4);
+assert.ok(watchButtons.every(item=>item.className==='watch-account-button'&&item.attrs['aria-pressed']==='false'));
+assert.ok(html.indexOf('src="watchlist-data.js?')<html.indexOf('src="plaza.js?'));
 state.lastReadFailed = true;
 render();
 assert.match(elements.get('public-list-status').textContent, /Hyperliquid.*读取失败/);

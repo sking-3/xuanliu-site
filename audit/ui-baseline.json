@@ -353,11 +353,11 @@
       "versions": []
     },
     "trader/index.html": {
-      "sha256": "7ffef2e6818c5655d41e228a0c1adf45f2fe2153397ec34cba174d79b416d0ce",
-      "bytes": 18849,
+      "sha256": "df15fee784b6152dd2daef202318c768342d05a449b83fdf01c27196375253e1",
+      "bytes": 20261,
       "versions": [],
-      "sourceSha256": "f7595c35ba52bf0e419d1824f13da28f76914e00aae20510f77fb5f35e2ee99e",
-      "change": "Show selected-period ranking coverage and verified platform refresh status."
+      "sourceSha256": "7ffef2e6818c5655d41e228a0c1adf45f2fe2153397ec34cba174d79b416d0ce",
+      "change": "Add browser-local trader watchlist and sourced position changes."
     },
     "us-live.html": {
       "sha256": "50ae5a7455007400bfddf1fd4c3f4898b814051bfdbd80a4655dc752a754d998",

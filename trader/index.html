@@ -7,7 +7,7 @@
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex,nofollow">
   <title>Books · 带单员广场</title>
-  <link rel="stylesheet" href="plaza.css?v=718dd01d"><link rel="stylesheet" href="plaza-premium.css?v=28fd5974">
+  <link rel="stylesheet" href="plaza.css?v=d79959b5"><link rel="stylesheet" href="plaza-premium.css?v=28fd5974">
   <script defer src="source-policy.js?v=d35b204e"></script><script defer src="position-observations.js?v=8e23968f"></script><script defer src="account-live.js?v=edb5141c"></script>
   <script defer src="public-focus.js?v=29aabec1"></script>
   <script defer src="period-roi.js?v=2c2af217"></script>
@@ -32,7 +32,8 @@
   <script defer src="trade-analysis.js?v=03303263"></script>
   <script defer src="binance/observed-30d.js?v=4f830181"></script>
   <script defer src="period-metrics.js?v=05756a38"></script>
-  <script defer src="plaza.js?v=7c50e62e"></script>
+  <script defer src="watchlist-data.js?v=8e150d92"></script>
+  <script defer src="plaza.js?v=c88ca381"></script>
   <link rel="stylesheet" href="../books-ui.css?v=40832f3c"><link rel="stylesheet" href="../public-shell.css?v=6bcf60e1">
   <link rel="stylesheet" href="strategy-analysis.css?v=72e6e8d3">
   <link rel="stylesheet" href="detail-performance-radar.css?v=3677de35">
@@ -80,8 +81,26 @@
     <section class="plaza" aria-labelledby="plaza-title">
       <div class="heading">
         <div><h2 id="plaza-title" tabindex="-1">公开名单</h2><p id="count" aria-live="polite"></p></div>
-        <div class="actions"><button id="refresh" type="button">检查快照</button></div>
+        <div class="actions public-list-actions">
+          <button id="watch-toggle" type="button" aria-expanded="false" aria-controls="public-watch">自选 <span id="watch-count">0</span></button>
+          <button id="refresh" type="button">检查快照</button>
+        </div>
       </div>
+      <section id="public-watch" class="public-watch" aria-labelledby="watch-title" hidden>
+        <div class="watch-heading">
+          <div><h3 id="watch-title">自选与仓位变化</h3><p>近 7 天公开记录 · 北京时间 · 自选保存在此浏览器</p></div>
+          <button id="watch-read" type="button" hidden>全部标为已读</button>
+        </div>
+        <p id="watch-status" class="watch-status" role="status">在账户卡片上点「自选」开始关注。</p>
+        <ul id="watch-accounts" aria-label="自选账户"></ul>
+        <div id="watch-records" class="watch-records" hidden>
+          <table aria-label="近 7 天仓位变化">
+            <thead><tr><th scope="col">账户</th><th scope="col">合约</th><th scope="col">变化</th><th scope="col">数量／价格</th><th scope="col">时间</th><th scope="col">依据</th></tr></thead>
+            <tbody id="watch-rows"></tbody>
+          </table>
+        </div>
+        <button id="watch-more" type="button" hidden>显示更多记录</button>
+      </section>
       <div id="public-filters" class="public-filters" role="group" aria-label="筛选公开账户">
         <label class="search" for="search">账户<input id="search" type="search" placeholder="昵称、地址或组合 ID…" maxlength="100" spellcheck="false" autocomplete="off"></label>
         <label for="exchange">平台<select id="exchange"><option value="all">全部平台</option><option>Hyperliquid</option><option value="Binance">Binance</option><option>OKX</option><option>Bitget</option></select></label>
@@ -129,7 +148,7 @@
   </main>
   <dialog id="detail" class="public-account-detail" aria-labelledby="detail-title">
     <div class="public-detail-chrome">
-      <div class="dialog-head"><div id="detail-avatar" class="detail-avatar"></div><div class="detail-identity"><h2 id="detail-title"></h2><p id="detail-meta"></p></div><button id="close" type="button" class="icon-button" aria-label="关闭详情">✕</button></div>
+      <div class="dialog-head"><div id="detail-avatar" class="detail-avatar"></div><div class="detail-identity"><h2 id="detail-title"></h2><p id="detail-meta"></p></div><button id="detail-watch" class="watch-account-button" type="button" aria-pressed="false" hidden>自选</button><button id="close" type="button" class="icon-button" aria-label="关闭详情">✕</button></div>
       <div id="tabs" class="tabs" role="group" aria-label="账户详情视图"><button type="button" data-tab="analysis" aria-pressed="true">表现</button><button type="button" data-tab="live" hidden aria-pressed="false">当前持仓</button><button type="button" data-tab="positions" aria-pressed="false">历史仓位</button><button type="button" data-tab="orders" aria-pressed="false">成交</button><button type="button" data-tab="points" aria-pressed="false">交易点位</button></div>
     </div>
     <p id="detail-data-status" class="detail-stale" role="status" aria-live="polite" hidden></p>
