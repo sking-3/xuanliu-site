@@ -9,14 +9,16 @@
   "verifiedSource": "Published UI snapshots and HTTPS assets recovered 2026-11-24. A-share feature HTML is independently rebased against the published source.",
   "files": {
     "a-shares.html": {
-      "sha256": "31094367dc63ea7c93405c0df25c63fe509c40c2c605c0bfd7c39ac0010acaba",
+      "sha256": "38553a37ffec2a890417a9b530568c85404d200aca9d4f2463907f1ec7d90950",
       "bytes": 15118,
       "versions": [],
       "linkMigration": {
         "previousSha256": "0ae65f528ee27dcb3ae46ac954a1eff3a328158b5bb1a7df890c2db596b54010",
         "previousBytes": 15123,
         "change": "2026-11-25 approved retired screening fragment migration and matching link copy only; layout, styles and data unchanged."
-      }
+      },
+      "previousSha256": "31094367dc63ea7c93405c0df25c63fe509c40c2c605c0bfd7c39ac0010acaba",
+      "change": "Refresh the shared market feed version while retaining manual retry on the full A-share page."
     },
     "academy/0xcryptowizard/index.html": {
       "sha256": "917d32cefe91b0fa435084ba81a4c1d6bdaa811226a963e39533b35de2595cc9",
@@ -223,13 +225,13 @@
       "change": "Use shared warm paper tokens and a dark teal desktop masthead with quiet navigation."
     },
     "home-polish.css": {
-      "sha256": "5206b18879580ced55ab06eef3fb126e50fcd6e8dceaaa0d3ef7cf2bb4a76fd2",
-      "bytes": 15170,
+      "sha256": "e4704782859735cb62a07b6a3ba8a77ec99be98b6567b340e6ac3113f0abf3ce",
+      "bytes": 15690,
       "versions": [
-        "5206b188"
+        "e4704782"
       ],
-      "previousSha256": "a664c19b2e607160122db989d8802c7667a71423fb7e95bcd223b27a901eaaf2",
-      "change": "Size homepage research panels to the longest content in each row and remove internal scrolling."
+      "previousSha256": "5206b18879580ced55ab06eef3fb126e50fcd6e8dceaaa0d3ef7cf2bb4a76fd2",
+      "change": "Keep homepage market source links compact and use the full width for ranking periods."
     },
     "home-watch-quotes.html": {
       "sha256": "e583edb27728048716199bb7dc9f42b574134425ee756e03fd73699b0b06aa19",
@@ -251,12 +253,12 @@
       ]
     },
     "index.html": {
-      "sha256": "d30e3acc672401ee6d4c8b9c79231b00b4f7193c2e3a86580ffbd7436d313717",
-      "bytes": 24778,
+      "sha256": "492945b643011505999e644aeffd7c80881a7f03432b16698ea7102b8f70b7a6",
+      "bytes": 24529,
       "versions": [],
       "sourceSha256": "49736af6f530bd4b5b46719e756302a8f0d7972d31e2414af8ed6d5415cabd7c",
-      "change": "Load the natural-height research panel stylesheet while preserving the existing homepage data and links.",
-      "previousSha256": "9bd5422a897e0a3f07395bc628304b9e02cff4deca84ca9b15365ff515996548",
+      "change": "Remove the homepage manual market retry buttons and retain source and chart links.",
+      "previousSha256": "d30e3acc672401ee6d4c8b9c79231b00b4f7193c2e3a86580ffbd7436d313717",
       "linkMigration": {
         "previousSha256": "74625945478c22b34b276fce9c1d83c38fdc197b0d58b3d50336dfa8da9f62d7",
         "previousBytes": 25202,

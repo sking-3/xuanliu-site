@@ -104,8 +104,10 @@ for p in pages:
    continue
   configs=section.xpath('.//script[@data-feed-config]');check(len(configs)==1,f'{p}: one feed config')
   config=json.loads(configs[0].text)
-  for cls in ['feed-status','feed-retry','feed-source']:
+  for cls in ['feed-status','feed-source']:
    check(len(section.xpath('.//*[contains(concat(" ",@class," "),$cls)]',cls=' '+cls+' '))==1,f'{p}: feed {cls}')
+  retries=section.xpath('.//button[contains(concat(" ",@class," ")," feed-retry ")]')
+  check(len(retries)==(0 if p==root/'index.html' else 1),f'{p}: only full market pages offer manual retry')
   check(not section.xpath('.//*[contains(concat(" ",@class," ")," feed-toggle ")]'),f'{p}: removed persistent collapse control')
   check(bool(section.xpath('.//div[contains(@class,"feed-controls")][@hidden]')),f'{p}: recovery controls hidden before JS')
   check(bool(section.xpath('.//details[contains(@class,"symbol-shortcuts")][@hidden]')),f'{p}: direct chart fallback initially hidden')

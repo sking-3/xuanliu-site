@@ -17,6 +17,7 @@
     if (s.shortcuts) { s.shortcuts.hidden = false; if (expand) s.shortcuts.open = true; }
   }
   function setRetry(s, available) {
+    if (!s.retry) return;
     s.retry.disabled = !available && s.controls.hidden;
     s.retry.setAttribute('aria-disabled', String(!available));
   }
@@ -35,7 +36,7 @@
     const timer = setTimeout(() => {
       if (s.queueTimer !== timer) return;
       s.queueTimer = null;
-      if (s.phase === 'queued' && !suspended && !document.hidden && eligible(s)) fail(s, '来源队列等待超时，已显示观察名单。可打开图表或重试。');
+      if (s.phase === 'queued' && !suspended && !document.hidden && eligible(s)) fail(s, '行情等待超时，可打开站内图表。');
     }, queueTimeoutMs);
     s.queueTimer = timer;
   }
@@ -56,7 +57,7 @@
       if (!frame || s.observer !== observer || generation !== s.generation || suspended) return;
       frame.title = s.label + '（TradingView）'; s.frame = frame;
       s.onLoad = () => {
-        if (s.observer === observer && generation === s.generation && !suspended) embedded(s, '外部组件已载入，报价内容待核验。可重试或查看来源。');
+        if (s.observer === observer && generation === s.generation && !suspended) embedded(s, 'TradingView 组件已载入，报价内容待核验。');
       };
       frame.addEventListener('load', s.onLoad, {once:true});
       observer.disconnect();
@@ -67,8 +68,8 @@
       const frame=s.area.querySelector('iframe');
       if (frame) {
         s.status.textContent='组件已建立，仍在等待来源完成加载…';
-        s.timer=setTimeout(()=>{if(s.observer===observer&&generation===s.generation&&!suspended)fail(s,'来源未完成加载，已收起空白区域。可重试或查看来源。');},frameTimeoutMs);
-      } else fail(s, '组件未能建立，已收起空白区域。可重试或查看来源。');
+        s.timer=setTimeout(()=>{if(s.observer===observer&&generation===s.generation&&!suspended)fail(s,'来源未完成加载，可打开站内图表。');},frameTimeoutMs);
+      } else fail(s, '行情组件未能建立，可打开站内图表。');
     }, loadTimeoutMs);
   }
   function start(s) {
@@ -85,7 +86,7 @@
     script.onerror = () => {
       if (generation !== s.generation || s.phase === 'queued') return;
       if (suspended) s.pendingError = true;
-      else fail(s, '组件加载失败，已收起空白区域。请重试或查看来源。');
+      else fail(s, '行情组件加载失败，可打开站内图表。');
     };
     container.append(script);
   }
@@ -127,14 +128,18 @@
       const area = section.querySelector('.feed-widget-area'), status = section.querySelector('.feed-status');
       const controls = section.querySelector('.feed-controls'), retry = section.querySelector('.feed-retry');
       const configNode = section.querySelector('script[data-feed-config]');
-      if (!area || !status || !controls || !retry || !configNode) return;
+      if (!area || !status || !controls || !configNode) return;
       const s = {section,area,status,controls,retry,shortcuts:section.querySelector('.symbol-shortcuts'),generation:0,timer:null,queueTimer:null,observer:null,frame:null,onLoad:null,loading:false,near:false,phase:null,
         label:section.querySelector('h2,h3')?.textContent || '市场行情'};
       states.set(section, s);
       if (!area.id) area.id = 'market-feed-area-' + index;
       try { s.config = JSON.parse(configNode.textContent); }
-      catch { fail(s, '行情配置无法读取，请查看来源。'); retry.disabled = true; retry.setAttribute('aria-disabled', 'true'); return; }
-      retry.addEventListener('click', () => { if (s.phase === 'error' || s.phase === 'embedded') enqueue(s); });
+      catch {
+        fail(s, '行情暂时无法加载，可打开站内图表。');
+        if (retry) { retry.disabled = true; retry.setAttribute('aria-disabled', 'true'); }
+        return;
+      }
+      retry?.addEventListener('click', () => { if (s.phase === 'error' || s.phase === 'embedded') enqueue(s); });
       enqueue(s); observe(s);
     });
     pump();
@@ -146,8 +151,8 @@
       const frame = s.area.querySelector('iframe');
       if (!frame || event.source !== frame.contentWindow) continue;
       const name = event.data && event.data.name;
-      if (name === 'tv-widget-ready' || name === 'tv-widget-load') embedded(s, '外部组件已响应，报价内容待核验。可重试或查看来源。');
-      else if (name === 'tv-widget-no-data') fail(s, '来源暂无可用数据。没有以零值或示例行情替代，可重试或查看来源。');
+      if (name === 'tv-widget-ready' || name === 'tv-widget-load') embedded(s, 'TradingView 组件已响应，报价内容待核验。');
+      else if (name === 'tv-widget-no-data') fail(s, '来源暂无可用行情，可打开站内图表。');
     }
   });
   function updateQueue() {
@@ -174,10 +179,10 @@
     for (const s of states.values()) {
       if (s.phase === 'queued') observe(s);
       else if (s.phase === 'loading') {
-        if (s.pendingError) fail(s, '组件加载失败，已收起空白区域。请重试或查看来源。');
+        if (s.pendingError) fail(s, '行情组件加载失败，可打开站内图表。');
         else {
           const frame = s.area.querySelector('iframe');
-          if (frame) { frame.title = s.label + '（TradingView）'; s.frame = frame; embedded(s, '已保留原组件，报价内容待核验。可重试或查看来源。'); }
+          if (frame) { frame.title = s.label + '（TradingView）'; s.frame = frame; embedded(s, '已保留原组件，报价内容待核验。'); }
           else watch(s);
         }
       }

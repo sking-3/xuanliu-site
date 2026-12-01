@@ -272,6 +272,13 @@
   box-sizing: border-box;
 }
 .books-shell .market-card-grid .crypto-native-feed { overflow: auto; }
+.books-shell .market-card-grid .feed-controls { align-items: baseline; gap: 2px 10px; }
+.books-shell .market-card-grid .feed-status { flex: 1 1 10rem; }
+.books-shell .market-card-grid .feed-source {
+  padding: 0;
+  color: var(--content-accent);
+  text-underline-offset: 3px;
+}
 .books-shell .home-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.65fr) minmax(280px, 1fr);
@@ -282,6 +289,12 @@
 .books-shell .home-securities { padding: 0 16px 12px; }
 .books-shell .home-securities .radar-head,
 .books-shell #home-trader-ranking > header { min-height: 44px; align-items: center; padding: 0; }
+.books-shell #home-trader-ranking .home-ranking-periods { width: auto; flex-wrap: nowrap; }
+.books-shell #home-trader-ranking .home-ranking-periods button {
+  padding-inline: 4px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
 .research-actions {
   display: flex;
   align-items: center;
