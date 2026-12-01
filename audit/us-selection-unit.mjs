@@ -215,6 +215,77 @@ test('legacy B records restore only the saved real trigger-day close and label t
  const result=buildSelection(input(),{previousLedger:legacy,now:clock+1000}),record=result.ledger.records[0];assert.equal(record.triggerClose,input().series.TEST.at(-1).close);assert.equal(record.triggerFollowup.priceSource,'restored_saved_daily_close');assert.equal(record.triggerFollowup.basis,'trigger_day_close_not_execution');assert.equal(record.triggerFollowup.researchOnly,true);assert.equal(result.snapshot.short.rows[0].triggerFollowup.referenceClose,record.triggerClose);
 });
 
+test('strategy views keep a current waiting setup and another rule’s tracked price and markers independent',()=>{
+ const started=buildSelection(input(),{now:clock}),original=started.ledger.records[0],source=input(),next='2026-11-27';
+ const last=source.series.TEST.at(-1),latest={...last,date:next};
+ source.asOf=next;source.source.sourceTime=next+'T18:00:00Z';source.series.TEST.push(latest);
+ for(const symbol of ['SPY','QQQ'])source.benchmarks[symbol]=[...reference,{...reference.at(-1),date:next}];
+ const current={rule:'MOMENTUM_BURST',label:'Stockbee',status:'waiting',trigger:last.high+1,invalidation:last.low,maxEntry:last.high+2,momentum:{dayGainPercent:5}};
+ source.screenedRows=[{symbol:'TEST',name:'TEST',asOf:next,close:last.close,rule:current.rule,trigger:current.trigger,reasons:[],hits:[current]}];
+ const result=buildSelection(source,{previousLedger:started.ledger,now:Date.parse(next+'T19:00:00Z')}).snapshot.short.rows[0];
+ assert.equal(result.trendPosition.reference.trigger,original.trigger);
+ const burst=result.strategyViews.MOMENTUM_BURST,threshold=result.strategyViews.U2;
+ assert.equal(burst.trigger,current.trigger);
+ assert.equal(burst.status,'waiting');
+ assert.equal(burst.trendPosition,null);
+ assert.deepEqual(burst.markers,[]);
+ assert.equal(burst.hits[0].momentum.dayGainPercent,5);
+ assert.equal(threshold.trigger,original.trigger);
+ assert.equal(threshold.trendPosition.state,'holding');
+ assert.equal(threshold.trackingOnly,true);
+ assert.deepEqual(threshold.markers.map(marker=>marker.type),['B']);
+});
+
+test('corroborating price anchors normalize a split without modifying frozen research prices, and incomplete evidence stays pending',()=>{
+ const started=buildSelection(input(),{now:clock}),original=started.ledger.records[0],source=input(),next='2026-11-27';
+ source.asOf=next;source.source.sourceTime=next+'T18:00:00Z';
+ source.series.TEST=source.series.TEST.map(bar=>({...bar,open:bar.open/2,high:bar.high/2,low:bar.low/2,close:bar.close/2}));
+ const close=original.triggerClose/2*1.04;
+ source.series.TEST.push({date:next,open:close-.02,high:close+.02,low:close-.03,close,volume:1000000});
+ for(const symbol of ['SPY','QQQ'])source.benchmarks[symbol]=[...reference,{...reference.at(-1),date:next}];
+ const opts={previousLedger:started.ledger,now:Date.parse(next+'T19:00:00Z')};
+ const finished=buildSelection(source,opts),held=finished.ledger.records[0];
+ assert.equal(held.triggerClose,original.triggerClose);
+ assert.equal(held.invalidation,original.invalidation);
+ assert.equal(held.trendPosition.reference.defense,original.invalidation/2);
+ assert.equal(held.trendPosition.priceAdjustment.status,'adjusted');
+ assert.equal(held.trendPosition.state,'holding');
+ assert(Math.abs(held.trendPosition.returnPercent-4)<1e-8);
+ assert(Math.abs(held.triggerFollowup.horizons[1].returnPercent-4)<1e-8);
+ assert.equal(finished.snapshot.tracking.rows[0].priceBasis,undefined);
+ const legacy=structuredClone(started.ledger);delete legacy.records[0].priceBasis;
+ const unverified=buildSelection(source,{...opts,previousLedger:legacy}).ledger.records[0];
+ assert.equal(unverified.trendPosition.state,'data_missing');
+ assert.equal(unverified.trendPosition.reference.defense,null);
+ assert.equal(unverified.triggerFollowup.horizons[1].status,'data_missing');
+ assert(!unverified.markers.some(marker=>marker.type==='S'));
+ const missing=buildSelection({...source,series:{TEST:source.series.TEST.slice(-1)}},opts).ledger.records[0];
+ assert.equal(missing.trendPosition.state,'data_missing');
+ assert.equal(missing.triggerFollowup.horizons[1].status,'data_missing');
+});
+
+test('a non-trading placeholder cannot trigger invalidation or a -100% maturity, and a corrected session replaces a legacy false outcome',()=>{
+ const started=buildSelection(input(),{now:clock}),source=input(),next='2026-11-27',first=started.ledger.records[0];
+ source.asOf=next;source.source.sourceTime=next+'T18:00:00Z';
+ source.series.TEST.push({date:next,open:0,high:0,low:0,close:0,volume:0});
+ for(const symbol of ['SPY','QQQ'])source.benchmarks[symbol]=[...reference,{...reference.at(-1),date:next}];
+ const pending={...structuredClone(first),id:first.id+'-waiting',status:'waiting',triggerDate:null,triggerClose:null,triggerObservedAt:null,trendPosition:null,triggerFollowup:null,markers:[]};
+ const generated=Date.parse(next+'T19:00:00Z');
+ const missing=buildSelection(source,{previousLedger:{...started.ledger,records:[first,pending]},now:generated}).ledger;
+ assert.equal(missing.records[0].trendPosition.state,'data_missing');
+ assert.equal(missing.records[0].triggerFollowup.horizons[1].status,'data_missing');
+ assert.equal(missing.records[1].status,'waiting');
+ assert.equal(missing.records[1].checkedThrough,day);
+ assert.deepEqual(missing.records[1].markers,[]);
+ const legacy={status:'ready',date:next,returnPercent:-100,maxAdversePercent:-100,maxCloseDrawdownPercent:-100};
+ missing.records[0].followup.horizons[1]=legacy;
+ missing.records[0].triggerFollowup.horizons[1]=legacy;
+ source.series.TEST[source.series.TEST.length-1]={...source.series.TEST.at(-2),date:next};
+ const repaired=buildSelection(source,{previousLedger:missing,now:generated+1000}).ledger.records[0];
+ assert.equal(repaired.followup.horizons[1].returnPercent,0);
+ assert.equal(repaired.triggerFollowup.horizons[1].returnPercent,0);
+});
+
 test('trend exits need a protective close or two consecutive post-B closes below MA20',()=>{
  const window=dates.slice(-24),entryDate=window.at(-3),asOf=window.at(-1);
  const bars=window.map(date=>({date,open:100,high:101,low:99,close:100,volume:100}));

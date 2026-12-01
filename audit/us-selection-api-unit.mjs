@@ -33,6 +33,13 @@ test('public quote metrics keep verified daily scope and distinguish turnover fr
   assert(data.every(row=>row.bars===undefined));
   assert.equal(publicSnapshot({...snapshot,short:{rows:[gap]}}).short.rows[0].quoteMetrics.changePercent,null);
 });
+test('the primary public strategy cannot borrow another strategy’s breakout and markers',()=>{
+  const row={...snapshot.short.rows[0],rule:'MOMENTUM_BURST',status:'B',trendPosition:{state:'holding',reference:{trigger:109}},
+    strategyViews:{MOMENTUM_BURST:{rule:'MOMENTUM_BURST',status:'waiting',trigger:119,trendPosition:null,markers:[]}}};
+  const selected=publicSnapshot({...snapshot,short:{rows:[row]}}).short.rows[0];
+  assert.equal(selected.status,'waiting');assert.equal(selected.trigger,119);assert.equal(selected.trendPosition,null);
+  assert.deepEqual(selected.markers,[]);
+});
 test('chart window is trading-bar count and markers use their original dates',()=>{
   const svg=renderUSChart(snapshot.short.rows[0],60,snapshot.source);
   assert.match(svg,/近60个交易日/);assert.ok(svg.includes(bars.at(-60).date));assert.ok(!svg.includes(bars[0].date));
@@ -79,6 +86,11 @@ test('a failed current task retains the completed snapshot and never starts coll
     await writeFile(join(directory,'batches',generation,'snapshot.json.gz'),gzipSync(JSON.stringify(snapshot)));
     await writeFile(join(directory,'published.json'),JSON.stringify({generation,asOf:snapshot.asOf,snapshot:`batches/${generation}/snapshot.json.gz`}));
     await writeFile(join(directory,'state.json'),JSON.stringify({status:'failed',message:'Provider HTTP 501',processed:50,total:100}));
+    await mkdir(join(directory,'fundamentals','private'),{recursive:true});
+    await writeFile(join(directory,'fundamentals','private','sec-exchange-directory.json.gz'),gzipSync(JSON.stringify({
+      body:JSON.stringify({fields:['cik','name','ticker','exchange'],data:[[123,'Outside Inc.','OUT','NYSE']]}),
+      readAt:'2026-11-26T12:00:00Z'
+    })));
     const cache=createUSSelectionCache({directory});
     async function get(path,encoding=''){
       let status,value,headers;
@@ -89,6 +101,14 @@ test('a failed current task retains the completed snapshot and never starts coll
     }
     const result=await get('/api/us-selection/snapshot');assert.equal(result.status,200);assert.equal(result.value.asOf,snapshot.asOf);assert.equal(result.value.task.status,'failed');assert.equal(result.value.short.rows[0].bars,undefined);
     const zipped=await get('/api/us-selection/snapshot','gzip');assert.deepEqual(JSON.parse(gunzipSync(zipped.value)),result.value);
+    const single=await get('/api/us-selection/snapshot?view=short','gzip');
+    const shortView=JSON.parse(gunzipSync(single.value));
+    assert.equal(shortView.view,'short');assert.deepEqual(shortView.fundamentals.rows,[]);assert.equal(shortView.tracking.rows,undefined);
+    const lookup=await get('/api/us-selection/symbol-search?q='+encodeURIComponent('NYSE:ＯＵＴ'));
+    assert.equal(lookup.value.rows[0].symbol,'OUT');assert.equal(lookup.value.rows[0].short,'本批短线覆盖待核');
+    assert.match(result.value.short.rows[0].chartUrl,/batch=test-v1/);
+    assert.equal((await get('/api/us-selection/chart?symbol=TEST&batch=older-v1')).status,409);
+    assert.equal((await get('/api/us-selection/chart?symbol=TEST&rule=MOMENTUM_BURST')).status,404);
     const chart=await get('/api/us-selection/chart?symbol=TEST&window=120','gzip');assert.equal(chart.status,200);assert.match(gunzipSync(chart.value).toString(),/近120个交易日/);
     const plain=await get('/api/us-selection/chart?symbol=TEST&window=60','gzip;q=0');assert.equal(plain.headers['content-encoding'],undefined);
     assert.equal((await get('/api/us-selection/chart?symbol=UNKNOWN')).status,404);

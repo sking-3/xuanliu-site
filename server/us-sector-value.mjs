@@ -199,9 +199,8 @@ function compareStock(row, sector, evidence, context) {
   if (!stock) return result;
   result.peDiscountPct = 100 * (1 - stock.pe / result.peerMedianPe);
   result.fcfMultipleDiscountPct = 100 * (1 - stock.priceToFcf / result.peerMedianPriceToFcf);
-  if (!candidate) return result;
   if (result.peDiscountPct < thresholds.minDiscountPct || result.fcfMultipleDiscountPct < thresholds.minDiscountPct) {
-    result.state = 'peer_discount_not_met';
+    if(candidate)result.state = 'peer_discount_not_met';
     result.reasons.push('中周期市盈率与市值／自由现金流未同时达到同业折价门槛');
     return result;
   }

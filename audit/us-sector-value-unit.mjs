@@ -96,6 +96,18 @@ test('same-close peer details remain available above the old low-multiple cut an
   assert.equal(result.sectors.candidateCounts.confirmedRelative, 0);
 });
 
+test('relative discount uses independently qualified peer evidence even above the absolute cut',()=>{
+  const stocks=[1,2,3,4,5,6].map(index=>row(index,{
+    status:'excluded',valuationStatus:'not_low',
+    metrics:{currency:'USD',normalizedPe:index===1?24:38,normalizedFcfYield:index===1?4:2},
+  }));
+  const qualified=evaluate(stocks).rows[0];
+  assert.equal(qualified.status,'excluded');
+  assert.equal(qualified.sectorValue.state,'confirmed_relative');
+  stocks[0].financialPassed=false;
+  assert.equal(evaluate(stocks).sectors.candidateCounts.confirmedRelative,0);
+});
+
 test('leadership is independently scoped to verified companies, with explicit profitability and price gates', () => {
   const stocks = [1, 2, 3, 4, 5, 6].map(index => row(index, {
     financialPassed: false,

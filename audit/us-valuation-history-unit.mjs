@@ -11,7 +11,7 @@ import {readFileSync} from 'node:fs';
 const {parameters} = JSON.parse(readFileSync(new URL('../research-data/us-fundamental-universe.json', import.meta.url), 'utf8'));
 const asOf = '2026-11-30';
 const sourceTime = '2026-11-30T21:00:00.000Z';
-const source = {sourceTime, dataAsOf: asOf, permissionsVerified: true, derivedPublic: true};
+const source = {id:'forward-test',sourceTime, dataAsOf: asOf, permissionsVerified: true, derivedPublic: true};
 const fetchedAt = '2026-12-01T09:30:00.000Z';
 const cik = '0000036001';
 const money = 1e6;
@@ -78,6 +78,9 @@ async function withCache(fn) {
     for (const [key, data] of Object.entries(syntheticFilings())) {
       await writeFile(join(cache, key + '-' + cik + '.json.gz'), gzipSync(JSON.stringify({readAt: fetchedAt, body: JSON.stringify(data)})));
     }
+    const forward=join(directory,'raw','history');
+    await mkdir(forward,{recursive:true});
+    await writeFile(join(forward,'TEST.json.gz'),gzipSync(JSON.stringify({sourceId:source.id,bars:prices})));
     return await fn(directory);
   } finally { await rm(directory, {recursive: true, force: true}); }
 }
@@ -90,7 +93,7 @@ const exercise = (directory, options = {}) => attachValuationHistory(fundamental
   directory, reference, asOf, calendar, source, loadQuotes: async () => quote(), ...options,
 });
 
-test('PIT history uses exact trading-session anchors and excludes same-day amended earnings and share count', async () => {
+test('PIT history uses exact trading-session anchors and excludes after-close amended earnings and share count', async () => {
   await withCache(async directory => {
     const result = await exercise(directory, {loadQuotes: async stocks => {
       assert.deepEqual(stocks, [{symbol: 'TEST'}]);
@@ -114,6 +117,18 @@ test('PIT history uses exact trading-session anchors and excludes same-day amend
     assert.equal(result.valuationHistory.candidateCount, 1);
     assert.deepEqual(result.valuationHistory.comparedByWindow, {60: 1, 120: 1});
     assert.equal(result.rows[0].metrics.normalizedPe, 5);
+  });
+});
+
+test('nominal and forward histories detect a split after the latest reported share count',async()=>{
+  await withCache(async directory=>{
+    const splitPrices = [prices[0],prices[1],{date:asOf,close:prices[2].close/4}];
+    const forward = splitPrices.map(bar=>({...bar,close:bar.date===asOf?bar.close:bar.close/4}));
+    await writeFile(join(directory,'raw','history','TEST.json.gz'),gzipSync(JSON.stringify({sourceId:source.id,bars:forward})));
+    const result=await exercise(directory,{loadQuotes:async()=>quote(splitPrices)});
+    assert.equal(result.valuationHistory.candidateCount,0);
+    assert.equal(result.rows[0].valuationHistory.windows[60].status,'pending');
+    assert.match(result.rows[0].valuationHistory.windows[60].reason,/拆并股/);
   });
 });
 

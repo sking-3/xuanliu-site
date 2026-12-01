@@ -48,14 +48,43 @@ test('future filings and incomplete comparable periods cannot create a current p
 
 test('losses, missing years, debt, dilution, share classes and post-price filings remain independent gates',()=>{
   const loss=fixture();loss.facts.facts['us-gaap'].NetIncomeLoss.units.USD.find(row=>row.end==='2024-12-31').val=-million;
-  assert.equal(evaluateCompany(loss).fundamental.metrics.annualProfitYears,1);assert.equal(evaluateCompany(loss).dca.status,'pending');
+  assert.equal(evaluateCompany(loss).fundamental.metrics.annualProfitYears,1);assert.equal(evaluateCompany(loss).dca.status,'excluded');
   const gap=fixture();gap.facts.facts['us-gaap'].NetIncomeLoss.units.USD=gap.facts.facts['us-gaap'].NetIncomeLoss.units.USD.filter(row=>row.end!=='2024-12-31');
   assert.equal(evaluateCompany(gap).fundamental.metrics.annualProfitYears,1);
+  assert.equal(evaluateCompany(gap).dca.status,'pending');
   const debt=fixture();debt.facts.facts['us-gaap'].DebtCurrent.units.USD[0].val=1000*million;assert(evaluateCompany(debt).fundamental.reasons.some(row=>row.code==='debt_above_limit'));
   const dilution=fixture();dilution.facts.facts['us-gaap'].WeightedAverageNumberOfDilutedSharesOutstanding.units.shares.at(-1).val=120*million;assert(evaluateCompany(dilution).fundamental.reasons.some(row=>row.code==='dilution_above_limit'));
   const classes=fixture();classes.submissions.tickers.push('AAB');assert.equal(evaluateCompany(classes).fundamental.metrics.pe,null);assert(evaluateCompany(classes).dca.reasons.some(row=>row.code==='share_class_pending'));
-  const released=fixture();released.submissions.filings.recent.acceptanceDateTime[0]='2026-11-25T22:00:00Z';assert(evaluateCompany(released).fundamental.reasons.some(row=>row.code==='price_before_latest_filing'));
+  assert.equal(evaluateCompany(classes).fundamental.quoteBand.priceBandUsd,'10_to_under_20');
+  const released=fixture();released.submissions.filings.recent.acceptanceDateTime[0]='2026-11-25T22:00:00Z';assert(evaluateCompany(released).fundamental.reasons.some(row=>row.code==='filing_at_close_pending'));
   const bank=fixture();bank.submissions.sic='6021';assert(evaluateCompany(bank).fundamental.reasons.some(row=>row.code==='sector_method_pending'));
+});
+
+test('closing valuation uses the newest reporting period already accepted by SEC',()=>{
+  const value=fixture(),recent=value.submissions.filings.recent;
+  recent.reportDate=['2026-09-30'];
+  const amendment={accessionNumber:'0000001001-26-000002',form:'10-Q/A',filingDate:'2026-11-25',acceptanceDateTime:'2026-11-25T22:00:00Z',primaryDocument:'amendment.htm',reportDate:'2026-09-30'};
+  for(const [field,data] of Object.entries(amendment))recent[field].push(data);
+  const profits=value.facts.facts['us-gaap'].NetIncomeLoss.units.USD;
+  profits.push({...profits.at(-2),val:200*million,accn:amendment.accessionNumber,filed:amendment.filingDate,form:amendment.form});
+  let row=evaluateCompany(value).fundamental;
+  assert.equal(row.sourceTime,'2026-11-01T12:00:00Z');
+  assert.equal(row.metrics.netIncomeTtm,155*million);
+  assert.equal(row.metrics.normalizedPe,1000/130);
+  recent.acceptanceDateTime[1]='2026-11-25T20:00:00Z';
+  row=evaluateCompany(value).fundamental;
+  assert.equal(row.sourceTime,'2026-11-25T20:00:00Z');
+  assert.equal(row.metrics.netIncomeTtm,235*million);
+  recent.acceptanceDateTime[1]='';
+  assert.equal(evaluateCompany(value).fundamental.metrics.netIncomeTtm,155*million);
+  recent.acceptanceDateTime[1]='2026-11-25T20:00:00Z';
+  recent.reportDate[1]='2025-12-31';
+  recent.form[1]='10-K/A';
+  profits.pop();
+  profits.push({...profits[4],accn:amendment.accessionNumber,filed:amendment.filingDate,form:'10-K/A'});
+  row=evaluateCompany(value).fundamental;
+  assert.equal(row.asOf,'2026-09-30');
+  assert.equal(row.sourceTime,'2026-11-01T12:00:00Z');
 });
 
 test('absent short-term debt and missing capex are unknown, not zero',()=>{
@@ -121,7 +150,10 @@ test('ticker/CIK mismatch stops before it can attach another company financials'
 test('ETF quality screening keeps holdings date separate from source check and does not promote failed checks',()=>{
   const metadata=config.etfs[0],base={now:timestamp,readAt:'2026-11-26T01:00:00Z',parameters,sourceCheck:{checkedAt:'2026-11-26T01:00:00Z'}};
   const row=evaluateEtf(metadata,base);assert.equal(row.status,'candidate');assert.equal(row.asOf,'2026-09-30');assert.equal(row.sourceTime,'2026-09-30');assert.equal(row.metrics.expenseRatio,.06);
-  assert.equal(evaluateEtf({...metadata,leveraged:true},base).status,'pending');assert.equal(evaluateEtf(metadata,{...base,sourceCheck:{error:'HTTP 403'}}).status,'pending');assert.equal(evaluateEtf(metadata,{...base,sourceCheck:{changed:true}}).status,'pending');
+  assert.equal(evaluateEtf({...metadata,leveraged:true},base).status,'excluded');assert.equal(evaluateEtf(metadata,{...base,sourceCheck:{error:'HTTP 403'}}).status,'pending');assert.equal(evaluateEtf(metadata,{...base,sourceCheck:{changed:true}}).status,'pending');
+  const expensive=evaluateEtf({...metadata,expenseRatio:.15},base);
+  assert.equal(expensive.status,'excluded');assert(expensive.reasons.some(reason=>reason.code==='etf_fee_above_limit'));
+  assert.equal(evaluateEtf({...metadata,expenseRatio:null},base).status,'pending');
   assert.equal(evaluateEtf(metadata,{...base,now:Date.parse('2027-03-01T00:00:00Z')}).status,'pending');
   assert.equal(evaluateEtf({...metadata,holdingsAsOf:'2026-12-31'},base).status,'pending');
 });

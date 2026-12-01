@@ -1,13 +1,13 @@
-import {mkdir,readFile,writeFile,rename,open,unlink,stat} from 'node:fs/promises';
+import {mkdir,mkdtemp,readdir,readFile,writeFile,rename,unlink,rmdir,rm,lstat} from 'node:fs/promises';
 import {createWriteStream} from 'node:fs';
-import {join,resolve,dirname} from 'node:path';
+import {join,resolve,dirname,basename} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createRequire} from 'node:module';
 import {gzipSync,gunzipSync,createGzip} from 'node:zlib';
 import {once} from 'node:events';
 import {finished} from 'node:stream/promises';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {createTickflowUSSource,dataPolicy,sourceId} from './us-tickflow.mjs';
+import {createTickflowUSSource,dataPolicy,filterFundListings,sourceId} from './us-tickflow.mjs';
 import {analyzeStock,buildSelection,latestSession,needsTrendHistory,validBars,createBreadthCounts,addBreadthStock} from './us-selection-engine.mjs';
 import {collectEpisodicCatalysts} from './us-episodic-pivot.mjs';
 import {sectorBenchmark,observeSectorPrice,evaluateSectorValue} from './us-sector-value.mjs';
@@ -24,6 +24,68 @@ export async function readPublished(directory){
  return snapshot;
 }
 export function sourcePolicyAllowed(source){return source?.collectionAllowed===true&&source.analysisAllowed===true&&source.permissionsVerified===true&&!/^nasdaq/i.test(source.id||'')&&!/nasdaq\.com/i.test(source.url||'');}
+
+function activeOwner(pid){
+ if(!Number.isInteger(pid)||pid<1||pid>2147483647)return false;
+ try{process.kill(pid,0);return true;}catch(error){if(error.code==='ESRCH')return false;if(error.code==='EPERM')return true;throw error;}
+}
+
+async function acquireLock(directory){
+ const file=join(directory,'worker.lock'),staged=await mkdtemp(join(directory,'.worker-'));
+ const owner=`${process.pid}-${basename(staged)}`;
+ let acquired=false;
+ try{
+  await writeFile(join(staged,owner),'');
+  for(;;){
+   // Rename can replace only an empty directory. Stale readers cannot unlink a new owner with a different name.
+   try{await rename(staged,file);acquired=true;break;}
+   catch(error){if(!['ENOTEMPTY','EEXIST','ENOTDIR'].includes(error.code))throw error;}
+   const lock=await lstat(file).catch(error=>{if(error.code==='ENOENT')return null;throw error;});
+   if(!lock)continue;
+   if(!lock.isDirectory()){
+    if(!lock.isFile())throw Error('美股任务锁文件类型异常');
+    const legacy=await readFile(file,'utf8').catch(error=>{if(['ENOENT','EISDIR'].includes(error.code))return null;throw error;});
+    if(legacy===null)continue;
+    if(/^\d+$/.test(legacy.trim())&&activeOwner(Number(legacy)))return null;
+    await unlink(file).catch(async error=>{
+     if(['ENOENT','EISDIR'].includes(error.code))return;
+     if(error.code==='EPERM'&&(await lstat(file).catch(()=>null))?.isDirectory())return;
+     throw error;
+    });
+    continue;
+   }
+   const entries=await readdir(file).catch(error=>{if(error.code==='ENOENT')return [];throw error;});
+   if(!entries.length)continue;
+   const [name]=entries,match=/^(\d+)-\.worker-[a-zA-Z0-9]+$/.exec(name);
+   if(entries.length!==1||!match)throw Error('美股任务锁的归属无法核验');
+   if(activeOwner(Number(match[1])))return null;
+   await unlink(join(file,name)).catch(error=>{if(error.code!=='ENOENT')throw error;});
+  }
+ }finally{if(!acquired)await rm(staged,{recursive:true,force:true});}
+ return async()=>{
+  await unlink(join(file,owner)).catch(error=>{if(error.code!=='ENOENT')throw error;});
+  await rmdir(file).catch(error=>{if(!['ENOENT','ENOTEMPTY','EEXIST'].includes(error.code))throw error;});
+ };
+}
+
+const minimumCoveragePct=50,minimumRetainedCoveragePct=90;
+function coverageGate(universe,firstHistory,complete,priorUniverse,priorDiagnostics,asOf){
+ const unavailable=new Set(priorDiagnostics.map(row=>row.symbol));
+ const priorCovered=new Set(priorUniverse.filter(stock=>!unavailable.has(stock.symbol)).map(stock=>stock.symbol));
+ const retained=universe.filter(stock=>priorCovered.has(stock.symbol));
+ const onboarding=universe.filter(stock=>!priorCovered.has(stock.symbol)&&firstHistory.has(stock.symbol)).length;
+ const eligible=universe.length-onboarding,retainedCovered=retained.filter(stock=>complete.has(stock.symbol)).length;
+ return {asOf,eligible,onboarding,covered:complete.size,retainedEligible:retained.length,retainedCovered,minimumCoveragePct,minimumRetainedCoveragePct,
+  passed:complete.size>0&&100*complete.size>=minimumCoveragePct*eligible&&100*retainedCovered>=minimumRetainedCoveragePct*retained.length};
+}
+
+function rateLimit(retryAfter,stoppedAt,phase,asOf){
+ const when=Date.parse(stoppedAt);
+ const requested=/^\d+$/.test(retryAfter||'')?when+Number(retryAfter)*1000:Date.parse(retryAfter);
+ const end=Math.max(when+60000,Number.isSafeInteger(requested)&&requested<=8640000000000000?requested:when+60*60000);
+ return {reason:'HTTP 429',httpStatus:429,stoppedAt,retryAfter,retryAt:new Date(end).toISOString(),phase,asOf};
+}
+
 async function cachedProvider(directory,pointer,snapshot){
  if(snapshot?.source?.id!==sourceId)throw Error('Cached US batch is not from the permitted TickFlow source');
  const listed=await optionalJson(join(directory,'batches',pointer.generation,'universe.json.gz'));
@@ -47,28 +109,42 @@ async function cachedProvider(directory,pointer,snapshot){
 export async function runDaily(options={}){
  const directory=resolve(options.directory||process.env.BOOKS_US_SELECTION_DIR||'/var/lib/books/us-selection'),now=options.now||Date.now,wait=options.wait||sleep;
  const calendar=options.calendar||require(join(process.env.BOOKS_SITE_DIR||defaultSite,'market-calendar.js'));
- await mkdir(directory,{recursive:true});const oldState=await readState(directory);
- let lock;const lockFile=join(directory,'worker.lock');
- try{lock=await open(lockFile,'wx');}catch(error){
-  if(error.code!=='EEXIST')throw error;const pid=Number(await readFile(lockFile,'utf8'));if(!Number.isInteger(pid)||pid<1)return {status:'already_running'};
-  try{process.kill(pid,0);return {status:'already_running'};}catch(aliveError){if(aliveError.code!=='ESRCH')return {status:'already_running'};}
-  await unlink(lockFile);try{lock=await open(lockFile,'wx');}catch(recoveredError){if(recoveredError.code==='EEXIST')return {status:'already_running'};throw recoveredError;}
- }
- await lock.writeFile(String(process.pid));
+ await mkdir(directory,{recursive:true});
+ const releaseLock=await acquireLock(directory);if(!releaseLock)return {status:'already_running'};
+ try{return await collectDaily(options,{directory,calendar,now,wait});}
+ finally{await releaseLock();}
+}
+
+async function collectDaily(options,{directory,calendar,now,wait}){
+ const oldState=await readState(directory);
  let changes,output,state={...oldState,schema:'books.us.selection.state.v1',startedAt:new Date(now()).toISOString(),schedule:SCHEDULE,processed:0,expected:0,requests:0,phase:null,error:null,lastFailure:oldState.error?{error:oldState.error,failedAt:oldState.failedAt}:oldState.lastFailure||null};
- const progress=async patch=>{Object.assign(state,patch,{updatedAt:new Date(now()).toISOString()});await atomicJson(join(directory,'state.json'),state);options.onProgress?.(state);};
+ const progress=async patch=>{Object.assign(state,patch,{updatedAt:new Date(now()).toISOString()});await atomicJson(join(directory,'state.json'),state);await options.onProgress?.(state);};
  try{
   const pointer=await optionalJson(join(directory,'published.json')),previousSnapshot=pointer?await readPublished(directory):null;
   if(previousSnapshot){
    const {scope,short,asOf}=previousSnapshot;
-   Object.assign(state,{covered:scope.covered,missing:scope.expected-scope.covered,candidates:short.rows.length,countsAsOf:asOf,countsBasis:'last_completed_batch',lastCompletedCounts:{asOf,expected:scope.expected,covered:scope.covered,missing:scope.expected-scope.covered,candidates:short.rows.length}});
+   Object.assign(state,{lastSuccess:pointer,covered:scope.covered,missing:scope.expected-scope.covered,candidates:short.rows.length,countsAsOf:asOf,countsBasis:'last_completed_batch',lastCompletedCounts:{asOf,expected:scope.expected,covered:scope.covered,missing:scope.expected-scope.covered,candidates:short.rows.length}});
   }
-  if(oldState.sourceHold){await progress({status:'source_blocked',message:'来源此前拒绝访问，已停止自动请求',error:oldState.sourceHold.reason});return state;}
+  const target=latestSession(calendar,now()),session=calendar.session('US',target.date);
+  Object.assign(state,{targetDate:target.date,targetCloseTime:target.closeTime});
+  if(state.coverageGate?.asOf!==target.date)state.coverageGate=null;
+  if(state.sourceHold?.httpStatus===429){
+   const {stoppedAt,retryAfter}=state.sourceHold;
+   state.sourceCooldown=rateLimit(retryAfter,Number.isFinite(Date.parse(stoppedAt))?stoppedAt:state.startedAt,null,oldState.targetDate);
+   state.sourceHold=null;
+  }
+  if(state.sourceHold){await progress({status:'source_blocked',message:'来源此前拒绝访问，已停止自动请求',error:state.sourceHold.reason});return state;}
   if(!sourcePolicyAllowed(options.sourcePolicy||dataPolicy)){await progress({status:'source_pending',message:'来源读取与分析授权待核；本轮不采集，保留上次完成结果'});return state;}
-  const target=latestSession(calendar,now()),session=calendar.session('US',target.date);state.targetDate=target.date;
   if(now()<Date.parse(target.closeTime)+30*60000){await progress({status:'waiting_source',message:'等待收盘30分钟及来源盘后更新'});return state;}
   if(options.fromCache&&(!pointer||pointer.asOf!==target.date))throw Error('Cached recomputation requires the completed pointer to match the latest closed US session');
-  if(pointer?.asOf===target.date&&!options.force&&!options.fromCache){await progress({status:'idle',message:'最新已收盘批次已完成',lastSuccess:pointer});return state;}
+  const limited=Date.parse(state.sourceCooldown?.retryAt)>now();
+  const retryValuation=!options.force&&pointer?.asOf===target.date&&state.sourceCooldown?.phase==='valuation_history'&&state.sourceCooldown.asOf===target.date;
+  const fromCache=options.fromCache||retryValuation;
+  if(limited&&!options.fromCache){
+   await progress({status:'waiting_source',message:retryValuation?'收盘批次已发布，估值补充行情限流，等待来源恢复':'行情来源暂时限流，保留上次完成结果'});return state;
+  }
+  if(!limited)state.sourceCooldown=null;
+  if(pointer?.asOf===target.date&&!options.force&&!fromCache){await progress({status:'idle',message:'最新已收盘批次已完成',lastSuccess:pointer});return state;}
   const generation=new Date(now()).toISOString().replace(/[:.]/g,'-'),batchName='batches/'+generation,batchDir=join(directory,batchName);
   await mkdir(batchDir,{recursive:true});await mkdir(join(directory,'raw/history'),{recursive:true});
   state.generation=generation;let previousRequest=0;
@@ -76,16 +152,25 @@ export async function runDaily(options={}){
    options.signal?.throwIfAborted();
    const delay=Math.max(0,previousRequest+3500-now());if(delay)await wait(delay);previousRequest=now();
    const response=await (options.fetch||fetch)(url,{...init,signal:options.signal?AbortSignal.any([options.signal,AbortSignal.timeout(25000)]):AbortSignal.timeout(25000),redirect:'error'});state.requests++;
-   if([401,403,418,429,451].includes(response.status)){state.sourceHold={reason:'HTTP '+response.status,httpStatus:response.status,stoppedAt:new Date(now()).toISOString(),retryAfter:response.headers.get('retry-after')};throw Error('来源拒绝访问 HTTP '+response.status+'；停止，不自动重试');}
+   if(response.status===429){
+    state.sourceCooldown=rateLimit(response.headers.get('retry-after'),new Date(now()).toISOString(),state.phase,target.date);
+    throw Error('行情来源暂时限流 HTTP 429');
+   }
+   if([401,403,418,451].includes(response.status)){state.sourceHold={reason:'HTTP '+response.status,httpStatus:response.status,stoppedAt:new Date(now()).toISOString(),phase:state.phase};throw Error('来源拒绝访问 HTTP '+response.status+'；停止，不自动重试');}
    return response;
   };
   const quoteProvider=options.provider||createTickflowUSSource({request,now});
-  const provider=options.fromCache?await cachedProvider(directory,pointer,previousSnapshot):quoteProvider;
-  state.collectionMode=options.fromCache?'from_cache':'tickflow_collection';
-  await progress({status:'collecting',phase:'universe',covered:0,missing:0,candidates:0,countsAsOf:target.date,countsBasis:'current_collection',message:'读取来源美股目录'});
-  const listed=await provider.universe();await atomicJson(join(batchDir,'universe.json.gz'),{...listed,sourceId});
+  const provider=fromCache?await cachedProvider(directory,pointer,previousSnapshot):quoteProvider;
+  state.collectionMode=fromCache?'from_cache':'tickflow_collection';
+  await progress({status:'collecting',phase:'universe',covered:0,missing:0,candidates:0,coverageGate:null,fundamentalsProgress:null,countsAsOf:target.date,countsBasis:'current_collection',message:'读取来源美股目录'});
+  const directoryResult=await provider.universe();
+  const listed=options.provider?directoryResult:await filterFundListings(directoryResult,{directory,request:options.fetch||fetch,now,allowFetch:!options.fromCache||options.refreshValuationPrices===true});
+  await atomicJson(join(batchDir,'universe.json.gz'),{...listed,sourceId});
   const {universe,scope}=listed;if(!universe.length)throw Error('来源美股目录筛后为空');state.expected=universe.length;
-  const previousLedger=pointer?await optionalJson(join(directory,pointer.ledger)):null;
+  const priorUniverse=pointer?(await optionalJson(join(directory,'batches',pointer.generation,'universe.json.gz')))?.universe||[]:[];
+  const excludedFunds=new Set((listed.excluded||[]).filter(stock=>stock.source&&stock.reason==='基金或交易所交易产品').map(stock=>stock.symbol));
+  const savedLedger=pointer?await optionalJson(join(directory,pointer.ledger)):null;
+  const previousLedger=savedLedger?{...savedLedger,records:savedLedger.records.filter(record=>!excludedFunds.has(record.symbol))}:null;
   const tracked=new Set((previousLedger?.records||[]).filter(needsTrendHistory).map(record=>record.symbol));
   output=createWriteStream(join(batchDir,'changes.jsonl.gz'));changes=createGzip({level:6});changes.pipe(output);
   async function archive(symbol,bars,fetchedAt){
@@ -100,6 +185,7 @@ export async function runDaily(options={}){
   for(const symbol of ['SPY','QQQ']){const result=referenceResult.get(symbol);benchmarks[symbol]=result?.bars||[];await archive(symbol,benchmarks[symbol],result?.fetchedAt);}
   const reference=benchmarks.SPY;if(reference.length<201||reference.at(-1).date!==target.date||benchmarks.QQQ.length<201||benchmarks.QQQ.at(-1).date!==target.date)throw Error('SPY/QQQ尚未返回目标收盘日及201根历史；本轮不发布');
   const industryReference=sectorBenchmark(reference,target.date),industryPrices=new Map();
+  const complete=new Set(),firstHistory=new Set(),referenceWindow=reference.slice(-61);
   const rows=new Map(),epCandidates=new Map(),diagnostics=[],series={},prices={},coverageMetrics=createBreadthCounts();let fetchedAt=referenceResult.get('QQQ').fetchedAt;
   for(let offset=0;offset<universe.length;offset+=50){
    options.signal?.throwIfAborted();
@@ -108,7 +194,11 @@ export async function runDaily(options={}){
     const received=result.get(stock.symbol);if(!received)throw Error('美股批次响应缺少请求结果');
     if(received.fetchedAt>fetchedAt)fetchedAt=received.fetchedAt;await archive(stock.symbol,received.bars,fetchedAt);
     const analyzed=analyzeStock(stock,received.bars,reference,target.date,dataPolicy);
-    if(analyzed.diagnostic)diagnostics.push(analyzed.diagnostic);
+    if(analyzed.diagnostic){
+     diagnostics.push(analyzed.diagnostic);
+     const bars=received.bars;
+     if(bars.length<61&&validBars(bars)&&bars.every((bar,index)=>bar.volume>0&&bar.date===referenceWindow[referenceWindow.length-bars.length+index].date))firstHistory.add(stock.symbol);
+    }else complete.add(stock.symbol);
     addBreadthStock(coverageMetrics,analyzed);
     if(analyzed.row)rows.set(stock.symbol,analyzed.row);
     if(analyzed.epCandidate)epCandidates.set(stock.symbol,stock);
@@ -122,6 +212,10 @@ export async function runDaily(options={}){
   // Recently tracked delisted/removed symbols retain their records and are not assumed to have exited on missing data.
   for(const symbol of tracked)if(!series[symbol]){const stored=await optionalJson(join(directory,'raw/history',encodeURIComponent(symbol)+'.json.gz'));series[symbol]=stored?.bars||[];diagnostics.push({symbol,reason:'不在当前来源名册，后续行情待核'});}
   changes.end();await finished(output);changes=null;output=null;
+  state.coverageGate=coverageGate(universe,firstHistory,complete,priorUniverse,previousSnapshot?.short.diagnostics||[],target.date);
+  if(!state.coverageGate.passed){
+   await progress({status:'waiting_source',message:'同批日线覆盖不足，保留上次完成结果并等待补齐'});return state;
+  }
   if(epCandidates.size)await progress({status:'computing',phase:'episodic_pivot',message:'核对跳空候选的 SEC 公告'});
   const sessionOpen=new Date(Date.parse(target.closeTime)-(session.earlyClose?3.5:6.5)*3600000).toISOString();
   const previousClose=calendar.latestClosed('US',Date.parse(sessionOpen)-1)?.closeTime;
@@ -138,10 +232,10 @@ export async function runDaily(options={}){
   }
   for(const symbol of epCandidates.keys())if(!rows.has(symbol)&&!tracked.has(symbol))delete series[symbol];
   await progress({status:'computing',phase:'tracking',message:'更新首次观察后的交易日跟踪'});
-  const source={...dataPolicy,sourceTime:target.closeTime,sourceTimeKind:'scheduled_regular_close',providerPublishedAt:null,sourceBarTime:referenceResult.get('SPY').sourceBarTime||null,fetchedAt,dataAsOf:target.date,coverage:'provider_listed_equity_pool',volumeNote:'US成交量按来源股数；amount为0时用收盘价×成交量作代理，不冒充实际成交额',rawArchive:'private_incremental_gzip',collectionMode:state.collectionMode};
+  const source={...dataPolicy,sourceTime:target.closeTime,sourceTimeKind:'scheduled_regular_close',providerPublishedAt:null,sourceBarTime:referenceResult.get('SPY').sourceBarTime||null,fetchedAt,dataAsOf:target.date,previousTradingDate:calendar.previousTradingDate('US',target.date),coverage:'provider_listed_equity_pool',volumeNote:'US成交量按来源股数；amount为0时用收盘价×成交量作代理，不冒充实际成交额',rawArchive:'private_incremental_gzip',collectionMode:state.collectionMode};
   const {snapshot,ledger}=buildSelection({asOf:target.date,universe,series,benchmarks,scope,source,screenedRows:[...rows.values()],coverageMetrics,diagnostics},{previousLedger,previousSnapshot,now:now()});
   snapshot.short.strategyStatus={EP:epStatus};
-  if(options.fromCache)snapshot.recomputedFrom={generation:pointer.generation,asOf:pointer.asOf,sourceId:previousSnapshot.source.id,previousRulesVersion:previousSnapshot.version};
+  if(fromCache)snapshot.recomputedFrom={generation:pointer.generation,asOf:pointer.asOf,sourceId:previousSnapshot.source.id,previousRulesVersion:previousSnapshot.version};
   const enrich=options.enrich||(await import('./us-fundamentals.mjs')).collectFundamentals;
   if(enrich){await progress({phase:'fundamentals',message:'核对公开财报与估值'});Object.assign(snapshot,await enrich({directory,universe,prices,asOf:target.date,now,onProgress:async update=>{await progress({fundamentalsProgress:update,message:typeof update==='string'?update:'核对公开财报与估值'});},fetch:options.fetch||fetch}));}
   if(snapshot.fundamentals){
@@ -151,7 +245,7 @@ export async function runDaily(options={}){
     snapshot.fundamentals={...previous,status:'partial',scope:{...previous.scope,stale:true,expansionFailure:latest.scope.expansionFailure},lastAttemptAt:latest.lastAttemptAt,failures:latest.failures};
    }else{
     const sectorResults=evaluateSectorValue(latest,{priceObservations:industryPrices,benchmark:industryReference,asOf:target.date,source});
-    const canReadNominal=(!options.fromCache||options.refreshValuationPrices)&&quoteProvider.nominalHistory;
+    const canReadNominal=!limited&&(!fromCache||options.refreshValuationPrices||retryValuation)&&typeof quoteProvider.nominalHistory==='function';
     if(!canReadNominal&&previous?.valuationHistory?.asOf===target.date&&!previous.scope?.stale&&!sectorResults.scope?.stale){
       const actual=new Map(previous.rows.filter(row=>row.valuationHistory).map(row=>[row.cik+'|'+row.symbol,row.valuationHistory]));
       snapshot.fundamentals={...sectorResults,valuationHistory:previous.valuationHistory,rows:sectorResults.rows.map(row=>{
@@ -166,9 +260,10 @@ export async function runDaily(options={}){
    }
   }
   state.fundamentalsStatus=snapshot.fundamentals?.status||'not_configured';state.dcaStatus=snapshot.dca?.status||'not_configured';
+  state.valuationHistoryStatus=snapshot.fundamentals?.valuationHistory?.status||'unavailable';
   const failures=[...(snapshot.fundamentals?.failures||[]),...(snapshot.dca?.failures||[])];
   state.fundamentalsFailures=failures.filter((failure,index)=>failures.findIndex(item=>item.source===failure.source&&item.symbol===failure.symbol&&item.reason===failure.reason)===index).map(({source,symbol,reason})=>({source:source||null,symbol:symbol||null,reason:reason||'来源失败'}));
-  state.warning=state.fundamentalsStatus==='ready'&&state.dcaStatus==='ready'?null:'短线收盘结果已完成；基本面或长期候选仍有缺项，详见来源失败原因';
+  state.warning=state.sourceHold?'短线收盘结果已完成；行情来源已停止，后续任务待核验':state.sourceCooldown?'短线收盘结果已完成；估值补充行情暂时限流':state.fundamentalsStatus==='ready'&&state.dcaStatus==='ready'?null:'短线收盘结果已完成；基本面或长期候选仍有缺项，详见来源失败原因';
   snapshot.generatedAt=new Date(now()).toISOString();
   await atomicJson(join(batchDir,'snapshot.json.gz'),snapshot);await atomicJson(join(batchDir,'ledger.json.gz'),ledger);
   const completed={schema:'books.us.selection.pointer.v1',generation,asOf:target.date,generatedAt:snapshot.generatedAt,snapshot:batchName+'/snapshot.json.gz',ledger:batchName+'/ledger.json.gz'};
@@ -176,9 +271,9 @@ export async function runDaily(options={}){
   await progress({status:'ready',phase:'complete',message:'美股收盘批次已完成',finishedAt:new Date(now()).toISOString(),lastSuccess:completed,error:null,countsAsOf:snapshot.asOf,countsBasis:'last_completed_batch',lastCompletedCounts:{asOf:snapshot.asOf,expected:snapshot.scope.expected,covered:snapshot.scope.covered,missing:snapshot.scope.expected-snapshot.scope.covered,candidates:snapshot.short.rows.length}});return state;
  }catch(error){
   if(changes){changes.end();await finished(output).catch(()=>{});}
-  await progress({status:state.sourceHold?'source_blocked':'error',message:'本轮未发布，保留上次完成结果',error:error.message,failedAt:new Date(now()).toISOString()});
+  await progress({status:state.sourceHold?'source_blocked':Date.parse(state.sourceCooldown?.retryAt)>now()?'waiting_source':'error',message:'本轮未发布，保留上次完成结果',error:error.message,failedAt:new Date(now()).toISOString()});
   if(options.throwOnError)throw error;return state;
- }finally{await lock.close();await unlink(join(directory,'worker.lock'));}
+ }
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  const controller=new AbortController();for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>controller.abort(Error('US worker interrupted by '+signal)));

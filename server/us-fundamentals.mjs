@@ -75,10 +75,10 @@ export function parseReferenceUniverse(text) {
   return {asOf,members};
 }
 
-function observations(facts,tags,unit,cutoff,accession) {
+function observations(facts,tags,unit,known,accession) {
   const values=[];
   for(const [priority,tag] of tags.entries())for(const item of facts?.facts?.['us-gaap']?.[tag]?.units?.[unit]||[]){
-    if(accession&&item.accn!==accession||!Number.isFinite(item.val)||!validDay(item.end)||!validDay(item.filed)||item.filed>cutoff||item.end>cutoff||!/^10-[KQ](?:\/A)?$/.test(item.form||''))continue;
+    if(accession&&item.accn!==accession||!Number.isFinite(item.val)||!validDay(item.end)||!known(item)||!/^10-[KQ](?:\/A)?$/.test(item.form||''))continue;
     const days=validDay(item.start)?Math.round((Date.parse(item.end)-Date.parse(item.start))/dayMs)+1:null;
     if(days!==null&&days<=0)continue;
     values.push({...item,tag,days,priority,fiscalYear:days>=330&&days<=380&&item.form.startsWith('10-K')});
@@ -121,10 +121,10 @@ function trailingValue(records,anchor,{allowQuarters=true}={}) {
 function comparablePeriod(current,prior){
   return current.tag===prior.tag&&prior.days>=60&&Math.abs(prior.days-current.days)<=10&&Math.abs((Date.parse(current.end)-Date.parse(prior.end))/dayMs-365)<=15&&Math.abs((Date.parse(current.start)-Date.parse(prior.start))/dayMs-365)<=15;
 }
-function companyProfit(facts,cutoff,accession){
-  const reported=observations(facts,moneyTags.profit,'USD',cutoff,accession);
-  const consolidated=observations(facts,['ProfitLoss'],'USD',cutoff,accession);
-  const minority=observations(facts,['NetIncomeLossAttributableToNoncontrollingInterest'],'USD',cutoff,accession);
+function companyProfit(facts,known,accession){
+  const reported=observations(facts,moneyTags.profit,'USD',known,accession);
+  const consolidated=observations(facts,['ProfitLoss'],'USD',known,accession);
+  const minority=observations(facts,['NetIncomeLossAttributableToNoncontrollingInterest'],'USD',known,accession);
   const recovered=consolidated.flatMap(item=>{
     if(reported.some(value=>value.start===item.start&&value.end===item.end))return [];
     const portion=minority.find(value=>value.start===item.start&&value.end===item.end&&value.accn===item.accn);
@@ -132,16 +132,16 @@ function companyProfit(facts,cutoff,accession){
   });
   return [...reported,...recovered].sort((a,b)=>b.end.localeCompare(a.end)||b.days-a.days);
 }
-function instantaneous(facts,tags,unit,cutoff,end,accession) {
+function instantaneous(facts,tags,unit,known,end,accession) {
   const values=[];
   for(const [priority,tag] of tags.entries())for(const namespace of ['us-gaap','dei'])for(const value of facts?.facts?.[namespace]?.[tag]?.units?.[unit]||[]){
-    if(accession&&value.accn!==accession||end&&value.end!==end||value.start||!Number.isFinite(value.val)||!validDay(value.end)||!validDay(value.filed)||value.filed>cutoff||value.end>cutoff||!/^10-[KQ](?:\/A)?$/.test(value.form||''))continue;
+    if(accession&&value.accn!==accession||end&&value.end!==end||value.start||!Number.isFinite(value.val)||!validDay(value.end)||!known(value)||!/^10-[KQ](?:\/A)?$/.test(value.form||''))continue;
     values.push({...value,tag,priority});
   }
   return values.sort((a,b)=>b.end.localeCompare(a.end)||b.filed.localeCompare(a.filed)||a.priority-b.priority)[0]||null;
 }
-function matchedDebt(facts,cutoff,end,accession){
-  const read=tags=>instantaneous(facts,tags,'USD',cutoff,end,accession);
+function matchedDebt(facts,known,end,accession){
+  const read=tags=>instantaneous(facts,tags,'USD',known,end,accession);
   if(!end)return {cash:null,parts:[],missing:['cash','debt']};
   const cash=read(['CashAndCashEquivalentsAtCarryingValue']);
   const total=read(['DebtAndCapitalLeaseObligations','DebtLongtermAndShorttermCombinedAmount']);
@@ -165,10 +165,9 @@ function matchedDebt(facts,cutoff,end,accession){
   }
   return {cash,parts,missing};
 }
-function operatingCycle(facts,filing,priceStamp,asOf){
-  const accepted=Date.parse(filing?.accepted||'');
-  if(!asOf||!Number.isFinite(priceStamp)||!Number.isFinite(accepted)||accepted>priceStamp||filing.reportDate&&filing.reportDate!==asOf)return null;
-  const tags=key=>moneyTags[key].map(tag=>observations(facts,[tag],'USD',filing.filed,filing.accession));
+function operatingCycle(facts,filing,known,asOf){
+  if(!asOf||!filing||filing.reportDate&&filing.reportDate!==asOf)return null;
+  const tags=key=>moneyTags[key].map(tag=>observations(facts,[tag],'USD',known,filing.accession));
   const annual=filing.form.startsWith('10-K');
   const revenue=tags('revenue').map(series=>{
     const current=series.filter(item=>item.end===asOf&&(annual?item.days>=330&&item.days<=380:item.days>=60&&item.days<=320)).sort((a,b)=>b.days-a.days)[0];
@@ -176,15 +175,15 @@ function operatingCycle(facts,filing,priceStamp,asOf){
     return prior?.val>0?{current,prior}:null;
   }).find(Boolean);
   if(!revenue)return null;
-  const profitSeries=companyProfit(facts,filing.filed,filing.accession);
+  const profitSeries=companyProfit(facts,known,filing.accession);
   const currentProfit=profitSeries.find(item=>item.start===revenue.current.start&&item.end===revenue.current.end);
   const priorProfit=currentProfit&&profitSeries.find(item=>item.tag===currentProfit.tag&&item.start===revenue.prior.start&&item.end===revenue.prior.end);
   const profit=priorProfit?.val>0?{current:currentProfit,prior:priorProfit}:null;
-  return {periodEnd:asOf,basis:annual?'fiscal_year':'fiscal_ytd',revenueGrowthPct:100*(revenue.current.val/revenue.prior.val-1),profitGrowthPct:profit?100*(profit.current.val/profit.prior.val-1):null,sourceTime:filing.accepted,revenueTag:revenue.current.tag,profitTag:profit?.current.tag??null};
+  return {periodEnd:asOf,basis:annual?'fiscal_year':'fiscal_ytd',revenueGrowthPct:100*(revenue.current.val/revenue.prior.val-1),profitGrowthPct:profit?100*(profit.current.val/profit.prior.val-1):null,sourceTime:filing.accepted||filing.filed,revenueTag:revenue.current.tag,profitTag:profit?.current.tag??null};
 }
-function cashFlowBasis(facts,cutoff,anchor,cashflows){
+function cashFlowBasis(facts,known,anchor,cashflows){
   const alternatives=[...moneyTags.capex,productiveAssets].map(tag=>{
-    const records=observations(facts,[tag],'USD',cutoff).filter(item=>item.val>=0);
+    const records=observations(facts,[tag],'USD',known).filter(item=>item.val>=0);
     const annual=annualValues(records);
     const capex=anchor?trailingValue(records,anchor):null;
     const annualFcf=cashflows.flatMap(item=>{
@@ -199,51 +198,81 @@ function consecutivePositive(rows) {
   let count=0,previous=null;
   for(const row of rows){
     const gap=previous?(Date.parse(previous)-Date.parse(row.end))/dayMs:null;
-    if(row.val<=0||gap!==null&&(gap<330||gap>400))break;
+    if(gap!==null&&(gap<330||gap>400))break;
+    if(row.val<=0)return {count,nonpositive:true};
     count++;previous=row.end;
   }
-  return count;
+  return {count,nonpositive:false};
 }
 function recentFilings(submissions) {
   const recent=submissions?.filings?.recent||{};
   return (recent.accessionNumber||[]).map((accession,index)=>({accession,form:recent.form?.[index],filed:recent.filingDate?.[index],accepted:recent.acceptanceDateTime?.[index],document:recent.primaryDocument?.[index],reportDate:recent.reportDate?.[index]})).filter(row=>/^10-[KQ](?:\/A)?$/.test(row.form||''));
 }
+function acceptedTime(filing) {
+  return typeof filing?.accepted==='string'&&/(?:Z|[+-]\d\d:\d\d)$/.test(filing.accepted)?Date.parse(filing.accepted):NaN;
+}
+function disclosures(submissions,asOf) {
+  const day=new Date(asOf).toISOString().slice(0,10),filings=recentFilings(submissions);
+  const byAccession=new Map(filings.map(filing=>[filing.accession,filing]));
+  const observed=(filed,filing)=>{
+    if(!validDay(filed))return false;
+    const accepted=acceptedTime(filing);
+    return Number.isFinite(accepted)?accepted<=asOf:filed<day;
+  };
+  const priority=filing=>Number.isFinite(acceptedTime(filing))?acceptedTime(filing):Date.parse(filing.filed);
+  const available=filings.filter(filing=>observed(filing.filed,filing)).sort((a,b)=>priority(b)-priority(a));
+  let latest=available[0];
+  for(const filing of available)if(validDay(filing.reportDate)&&(!validDay(latest.reportDate)||filing.reportDate>latest.reportDate))latest=filing;
+  const known=fact=>{
+    const filing=byAccession.get(fact.accn);
+    return fact.end<=day&&observed(fact.filed,filing)&&(fact.filed<day||filing?.filed===fact.filed);
+  };
+  return {latest,newest:available[0],known};
+}
 function reportSource(cik,filing) {
-  return filing?{name:'SEC '+filing.form,url:'https://www.sec.gov/Archives/edgar/data/'+Number(cik)+'/'+filing.accession.replaceAll('-','')+'/'+filing.document,asOf:filing.accepted||filing.filed}:null;
+  return filing?{name:'SEC '+filing.form,url:'https://www.sec.gov/Archives/edgar/data/'+Number(cik)+'/'+filing.accession.replaceAll('-','')+'/'+filing.document,asOf:Number.isFinite(acceptedTime(filing))?filing.accepted:filing.filed}:null;
 }
 function containsFiling(facts,accession) {
   for(const namespace of Object.values(facts.facts||{}))for(const concept of Object.values(namespace))for(const records of Object.values(concept.units||{}))if(records.some(record=>record.accn===accession))return true;
   return false;
 }
 
-export function evaluateCompany({stock,facts,submissions,price,now=Date.now(),parameters,readAt,filingCutoff}) {
-  const clockDay=new Date(now).toISOString().slice(0,10);
-  const cutoff=validDay(filingCutoff)&&filingCutoff<clockDay?filingCutoff:clockDay,cik=String(stock.cik||'').padStart(10,'0');
-  const filings=recentFilings(submissions).filter(row=>row.filed<=cutoff).sort((a,b)=>b.filed.localeCompare(a.filed)),latest=filings[0];
-  const row={symbol:stock.symbol,name:submissions?.name||stock.name,kind:'stock',cik,industry:stock.industry||submissions?.sicDescription||null,status:'pending',financialPassed:false,valuationStatus:'pending',asOf:null,filedAt:latest?.filed||null,sourceTime:latest?.accepted||latest?.filed||null,sourceTimePrecision:latest?.accepted?'timestamp':'day',readAt,metrics:{},reasons:[],sources:[]};
+function authorizedQuoteBand(price,now,parameters){
+  const stamp=Date.parse(price?.asOf||'');
+  if(price?.permissionsVerified!==true||price.derivedPublic!==true||!Number.isFinite(price.close)||price.close<=0||!Number.isFinite(stamp)||stamp>now||now-stamp>parameters.maxPriceAgeDays*dayMs)return null;
+  const priceBandUsd=price.close<5?'under_5':price.close<10?'5_to_under_10':price.close<20?'10_to_under_20':price.close<50?'20_to_under_50':'50_or_more';
+  return {priceBandUsd,priceAsOf:price.asOf,priceSource:price.sourceId};
+}
+
+export function evaluateCompany({stock,facts,submissions,price,now=Date.now(),parameters,readAt}) {
+  const cik=String(stock.cik||'').padStart(10,'0');
+  const quoteBand=authorizedQuoteBand(price,now,parameters);
+  const {latest,known}=disclosures(submissions,quoteBand?Date.parse(quoteBand.priceAsOf):now);
+  const accepted=Number.isFinite(acceptedTime(latest))?latest.accepted:null;
+  const row={symbol:stock.symbol,name:submissions?.name||stock.name,kind:'stock',cik,industry:stock.industry||submissions?.sicDescription||null,status:'pending',financialPassed:false,valuationStatus:'pending',asOf:null,filedAt:latest?.filed||null,sourceTime:accepted||latest?.filed||null,sourceTimePrecision:accepted?'timestamp':'day',readAt,metrics:{},reasons:[],sources:[]};
+  if(quoteBand)row.quoteBand=quoteBand;
   const source=reportSource(cik,latest);if(source)row.sources.push(source);
   row.sources.push({name:'SEC companyfacts',url:'https://data.sec.gov/api/xbrl/companyfacts/CIK'+cik+'.json',asOf:latest?.filed||null});
   if(String(facts?.cik).replace(/^0+/,'')!==String(Number(cik))||normalizeSymbol(stock.symbol)&&!(submissions?.tickers||[]).map(normalizeSymbol).includes(normalizeSymbol(stock.symbol))){row.reasons.push(issue('cik_symbol_mismatch','SEC公司标识与证券代码未核对通过'));return {fundamental:row,dca:{...row}};}
   row.sic=/^\d{3,4}$/.test(String(submissions.sic))?String(submissions.sic).padStart(4,'0'):null;
   row.sicDescription=typeof submissions.sicDescription==='string'?submissions.sicDescription:null;
-  const series=Object.fromEntries(Object.entries(moneyTags).filter(([key])=>!['capex','profit'].includes(key)).map(([key,tags])=>[key,observations(facts,tags,key==='eps'?'USD/shares':key==='dilutedShares'?'shares':'USD',cutoff)]));
-  series.profit=companyProfit(facts,cutoff);
+  const series=Object.fromEntries(Object.entries(moneyTags).filter(([key])=>!['capex','profit'].includes(key)).map(([key,tags])=>[key,observations(facts,tags,key==='eps'?'USD/shares':key==='dilutedShares'?'shares':'USD',known)]));
+  series.profit=companyProfit(facts,known);
   const reportDate=validDay(latest?.reportDate)?latest.reportDate:null;
   const revenue=trailingValue(series.revenue,reportDate),anchor=reportDate||revenue?.end;
   const profit=trailingValue(series.profit,anchor),cfo=trailingValue(series.cfo,anchor),eps=trailingValue(series.eps,anchor,{allowQuarters:false});
   const revenues=annualValues(series.revenue),profits=annualValues(series.profit),cashflows=annualValues(series.cfo),diluted=annualValues(series.dilutedShares);
-  const {tag:capexTag,capex,annualFcf}=cashFlowBasis(facts,cutoff,anchor,cashflows);
-  const {cash,parts:debtParts,missing:debtMissing}=matchedDebt(facts,cutoff,anchor,reportDate?latest.accession:null);
-  const coverShares=instantaneous(facts,['EntityCommonStockSharesOutstanding'],'shares',cutoff);
-  const balanceShares=anchor?instantaneous(facts,['CommonStockSharesOutstanding'],'shares',cutoff,anchor):null;
+  const {tag:capexTag,capex,annualFcf}=cashFlowBasis(facts,known,anchor,cashflows);
+  const {cash,parts:debtParts,missing:debtMissing}=matchedDebt(facts,known,anchor,reportDate?latest.accession:null);
+  const coverShares=instantaneous(facts,['EntityCommonStockSharesOutstanding'],'shares',known);
+  const balanceShares=anchor?instantaneous(facts,['CommonStockSharesOutstanding'],'shares',known,anchor):null;
   const shares=coverShares?.val>0&&ageDays(coverShares.end,now)<=parameters.maxShareAgeDays?coverShares:balanceShares;
   const fcf=cfo&&capex&&capex.value>=0?cfo.value-capex.value:null;
   const netDebt=debtMissing.length?null:debtParts.reduce((total,item)=>total+item.val,0)-cash.val;
-  const profitYears=consecutivePositive(profits),fcfYears=consecutivePositive(annualFcf),dilution=diluted.length>=2&&diluted[1].val>0?(diluted[0].val/diluted[1].val-1)*100:null;
+  const profitHistory=consecutivePositive(profits),fcfHistory=consecutivePositive(annualFcf);
+  const profitYears=profitHistory.count,fcfYears=fcfHistory.count,dilution=diluted.length>=2&&diluted[1].val>0?(diluted[0].val/diluted[1].val-1)*100:null;
   const priorRevenue=revenues[1],annualGrowth=revenues[0]&&priorRevenue&&priorRevenue.val>0?(revenues[0].val/priorRevenue.val-1)*100:null;
-  const priceStamp=Date.parse(price?.asOf||'');
-  const priceAllowed=price?.permissionsVerified===true&&price?.derivedPublic===true&&Number.isFinite(price.close)&&price.close>0&&Number.isFinite(priceStamp)&&priceStamp<=now&&now-priceStamp<=parameters.maxPriceAgeDays*dayMs;
-  row.operatingCycle=priceAllowed?operatingCycle(facts,latest,priceStamp,anchor):null;
+  row.operatingCycle=quoteBand?operatingCycle(facts,latest,known,anchor):null;
   const ytdGrowth=revenue?.parts.length===3&&revenue.parts[2].val>0?(revenue.parts[1].val/revenue.parts[2].val-1)*100:null;
   const growth=row.operatingCycle?.revenueGrowthPct??ytdGrowth??annualGrowth;
   const normalizedProfit=profit&&profits.length>=3?Math.min(profit.value,median(profits.slice(0,3).map(item=>item.val))):null;
@@ -260,36 +289,42 @@ export function evaluateCompany({stock,facts,submissions,price,now=Date.now(),pa
   const specialized=Number(submissions?.sic)>=6000&&Number(submissions?.sic)<6800||/Banks|Insurance|Capital Markets|Real Estate|REIT|Consumer Finance/i.test(stock.industry||'');
   if(specialized)row.reasons.push(issue('sector_method_pending','金融、保险或地产口径需独立核验，不套用工业企业自由现金流估值'));
   if(stock.listingVerified===false)row.reasons.push(issue('listing_pending','当前行情名册未核验到该证券代码'));
-  if(!anchor||ageDays(anchor,now)>parameters.maxReportAgeDays)row.reasons.push(issue('financial_period_stale','最新财报期间不足或过旧'));
+  const outdated=!anchor||ageDays(anchor,now)>parameters.maxReportAgeDays;
+  if(outdated)row.reasons.push(issue('financial_period_stale','最新财报期间不足或过旧'));
   if(missingFields.length)row.reasons.push(issue('financial_fields_missing','待补：'+row.financialEvidence.missingFields.map(field=>field.label).join('、')));
   if(profits[0]?.end!==revenues[0]?.end||annualFcf[0]?.end!==revenues[0]?.end)row.reasons.push(issue('annual_period_missing','多年盈利和现金流没有覆盖同一最新完整年度'));
   const enough=profitYears>=parameters.minimumProfitYears&&fcfYears>=parameters.minimumFcfYears;
   if(!enough)row.reasons.push(issue('profit_fcf_history_short','连续盈利或自由现金流年数未达门槛'));
-  if(profit?.value<=0||fcf!==null&&fcf<=0||normalizedProfit!==null&&normalizedProfit<=0||normalizedFcf!==null&&normalizedFcf<=0)row.reasons.push(issue('profit_or_fcf_nonpositive','当前或中周期盈利、自由现金流非正'));
+  const nonpositive=profit?.value<=0||fcf!==null&&fcf<=0||normalizedProfit!==null&&normalizedProfit<=0||normalizedFcf!==null&&normalizedFcf<=0;
+  if(nonpositive)row.reasons.push(issue('profit_or_fcf_nonpositive','当前或中周期盈利、自由现金流非正'));
   if(growth!==null&&growth<0)row.reasons.push(issue('revenue_declining','最近已披露同期间收入同比下降'));
   if(row.metrics.netDebtToFcf!==null&&row.metrics.netDebtToFcf>parameters.maxNetDebtToFcf)row.reasons.push(issue('debt_above_limit','净债务相对自由现金流超过门槛'));
   if(dilution!==null&&dilution>parameters.maxDilutionPct)row.reasons.push(issue('dilution_above_limit','年度摊薄股数增幅超过门槛'));
   row.financialPassed=row.reasons.length===0;
   const multipleClasses=(submissions?.tickers||[]).filter(ticker=>!ticker.includes('/')).length>1;
-  if(!priceAllowed)row.reasons.push(issue('price_permission_or_freshness_pending','价格缺失、过期或公开派生许可待核；财报结果仍保留'));
+  if(!quoteBand)row.reasons.push(issue('price_permission_or_freshness_pending','价格缺失、过期或公开派生许可待核；财报结果仍保留'));
   else if(multipleClasses)row.reasons.push(issue('share_class_pending','多股权类别的每股盈利和总股数换算待核'));
   else if(!shares||shares.val<=0||ageDays(shares.end,now)>parameters.maxShareAgeDays)row.reasons.push(issue('share_count_pending','可核验期末普通股数不足或过期'));
-  else if(latest?.accepted&&Date.parse(latest.accepted)>priceStamp)row.reasons.push(issue('price_before_latest_filing','价格早于最新财报公开时点，估值待新报价核验'));
+  else if(!latest)row.reasons.push(issue('filing_at_close_pending','该收盘时点尚无可核验财报'));
   else if(profit?.value>0&&fcf>0){
     const cap=price.close*shares.val;row.metrics.pe=cap/profit.value;row.metrics.fcfYield=100*fcf/cap;row.metrics.normalizedPe=normalizedProfit>0?cap/normalizedProfit:null;row.metrics.normalizedFcfYield=normalizedFcf>0?100*normalizedFcf/cap:null;
-    const priceBandUsd=price.close<5?'under_5':price.close<10?'5_to_under_10':price.close<20?'10_to_under_20':price.close<50?'20_to_under_50':'50_or_more';
-    row.valuationBasis={priceBandUsd,priceAsOf:price.asOf,priceSource:price.sourceId,shareCountAsOf:shares.end,shareCountTag:shares.tag,financialPeriod:anchor,marketCapIsEstimate:true};
+    row.valuationBasis={...row.quoteBand,shareCountAsOf:shares.end,shareCountTag:shares.tag,financialPeriod:anchor,marketCapIsEstimate:true};
     if(Number.isFinite(row.metrics.normalizedPe)&&Number.isFinite(row.metrics.normalizedFcfYield))row.valuationStatus=row.metrics.normalizedPe<=parameters.maxNormalizedPe&&row.metrics.normalizedFcfYield>=parameters.minNormalizedFcfYield?'low_multiple':'not_low';
   }
-  const unknown=row.reasons.some(item=>/pending|missing|stale|short/.test(item.code));
-  row.status=row.financialPassed&&row.valuationStatus==='low_multiple'?'candidate':unknown||row.valuationStatus==='pending'?'pending':'excluded';
+  const qualityFailure=nonpositive||row.reasons.some(item=>['revenue_declining','debt_above_limit','dilution_above_limit'].includes(item.code));
+  const historyFailure=(minProfit,minFcf)=>profitHistory.nonpositive&&profitYears<minProfit||fcfHistory.nonpositive&&fcfYears<minFcf;
+  const eligibleMethod=!specialized&&!outdated&&stock.listingVerified!==false;
+  const valuationFailed=eligibleMethod&&(qualityFailure||historyFailure(parameters.minimumProfitYears,parameters.minimumFcfYears)||row.valuationStatus==='not_low');
+  row.status=row.financialPassed&&row.valuationStatus==='low_multiple'?'candidate':valuationFailed?'excluded':'pending';
   if(row.valuationStatus==='not_low')row.reasons.push(issue('valuation_above_limit','中周期市盈率或自由现金流收益率未达低倍数门槛'));
   row.severelyUndervalued=false;
   row.valuationConclusion=row.status==='candidate'?'质量与低倍数研究候选，未建立公允价值区间':'未确认严重低估';
   const dca=structuredClone(row);dca.strategy='long_term_stock';
   if(profitYears<parameters.dcaMinimumProfitYears||fcfYears<parameters.dcaMinimumFcfYears)dca.reasons.push(issue('dca_history_short','长期个股需更长的连续盈利和自由现金流记录'));
-  const dcaValue=row.metrics.normalizedPe!==null&&row.metrics.normalizedFcfYield!==null&&row.metrics.normalizedPe<=parameters.dcaMaxNormalizedPe&&row.metrics.normalizedFcfYield>=parameters.dcaMinNormalizedFcfYield;
-  dca.status=row.financialPassed&&profitYears>=parameters.dcaMinimumProfitYears&&fcfYears>=parameters.dcaMinimumFcfYears&&dcaValue?'candidate':unknown||row.valuationStatus==='pending'?'pending':'excluded';
+  const dcaValuationKnown=Number.isFinite(row.metrics.normalizedPe)&&Number.isFinite(row.metrics.normalizedFcfYield);
+  const dcaValue=dcaValuationKnown&&row.metrics.normalizedPe<=parameters.dcaMaxNormalizedPe&&row.metrics.normalizedFcfYield>=parameters.dcaMinNormalizedFcfYield;
+  const dcaFailed=eligibleMethod&&(qualityFailure||historyFailure(parameters.dcaMinimumProfitYears,parameters.dcaMinimumFcfYears)||dcaValuationKnown&&!dcaValue);
+  dca.status=row.financialPassed&&profitYears>=parameters.dcaMinimumProfitYears&&fcfYears>=parameters.dcaMinimumFcfYears&&dcaValue?'candidate':dcaFailed?'excluded':'pending';
   dca.reasons=dca.reasons.filter(item=>item.code!=='valuation_above_limit');
   if(!dcaValue&&row.valuationStatus!=='pending')dca.reasons.push(issue('dca_valuation_above_limit','长期个股估值仍未达到预设门槛'));
   return {fundamental:row,dca};
@@ -297,12 +332,22 @@ export function evaluateCompany({stock,facts,submissions,price,now=Date.now(),pa
 
 export function evaluateEtf(metadata,{now,readAt,parameters,sourceCheck}) {
   const stale=ageDays(metadata.holdingsAsOf,now)>parameters.etfMaxMetadataAgeDays||metadata.holdingsAsOf>new Date(now).toISOString().slice(0,10),changed=sourceCheck?.changed===true;
-  const eligible=metadata.assetClass==='equity'&&metadata.leveraged===false&&metadata.inverse===false&&metadata.indexTracking===true&&metadata.expenseRatio<=parameters.etfMaxExpenseRatio&&metadata.holdingsCount>=parameters.etfMinHoldings;
   const reasons=[issue('strategy_definition',metadata.reason),issue('risk',metadata.risk)];
+  const numericFields=Number.isFinite(metadata.expenseRatio)&&metadata.expenseRatio>=0&&Number.isInteger(metadata.holdingsCount)&&metadata.holdingsCount>0;
+  const typeKnown=Boolean(metadata.assetClass)&&[metadata.leveraged,metadata.inverse,metadata.indexTracking].every(value=>typeof value==='boolean');
+  if(!numericFields||!typeKnown)reasons.push(issue('etf_fields_pending','基金类型、费率或持仓数量资料不足'));
+  const typeFailed=typeKnown&&(metadata.assetClass!=='equity'||metadata.leveraged||metadata.inverse||!metadata.indexTracking);
+  const feeFailed=numericFields&&metadata.expenseRatio>parameters.etfMaxExpenseRatio;
+  const holdingsFailed=numericFields&&metadata.holdingsCount<parameters.etfMinHoldings;
+  if(typeFailed)reasons.push(issue('etf_type_excluded','不符合非杠杆、非反向且跟踪指数的股票型基金条件'));
+  if(feeFailed)reasons.push(issue('etf_fee_above_limit','年费率超过 '+parameters.etfMaxExpenseRatio+'% 门槛'));
+  if(holdingsFailed)reasons.push(issue('etf_holdings_below_limit','持仓数量不足 '+parameters.etfMinHoldings+' 只'));
   if(stale)reasons.push(issue('metadata_stale','持仓资料已过期，等待发行人新资料核验'));
   if(changed)reasons.push(issue('issuer_document_changed','发行人文档发生变化，保留上次核验值并等待字段复核'));
   if(sourceCheck?.error)reasons.push(issue('issuer_check_failed','发行人本轮读取失败，保留带原日期的核验资料'));
-  return {symbol:metadata.symbol,name:metadata.name,kind:'etf',style:metadata.style,status:eligible&&!stale&&!changed&&!sourceCheck?.error?'candidate':'pending',asOf:metadata.holdingsAsOf,sourceTime:metadata.holdingsAsOf,sourceTimePrecision:'day',readAt,metadataVerifiedAt:metadata.metadataVerifiedAt,sourceCheckedAt:sourceCheck?.checkedAt||null,stale:stale||changed||Boolean(sourceCheck?.error),metrics:{expenseRatio:metadata.expenseRatio,holdingsCount:metadata.holdingsCount,top10Weight:metadata.top10Weight,top10AsOf:metadata.top10AsOf||metadata.holdingsAsOf,portfolioPe:metadata.portfolioPe,portfolioPeAsOf:metadata.portfolioPeAsOf},benchmark:metadata.benchmark,reasons,sources:[{name:'发行人资料',url:metadata.sourceUrl,asOf:metadata.holdingsAsOf}],valuationConclusion:'长期分批投入研究候选；不表示目前低估或保证盈利'};
+  const sourceUnverified=stale||changed||Boolean(sourceCheck?.error);
+  const status=sourceUnverified?'pending':typeFailed||feeFailed||holdingsFailed?'excluded':numericFields&&typeKnown?'candidate':'pending';
+  return {symbol:metadata.symbol,name:metadata.name,kind:'etf',style:metadata.style,status,asOf:metadata.holdingsAsOf,sourceTime:metadata.holdingsAsOf,sourceTimePrecision:'day',readAt,metadataVerifiedAt:metadata.metadataVerifiedAt,sourceCheckedAt:sourceCheck?.checkedAt||null,stale:sourceUnverified,metrics:{expenseRatio:metadata.expenseRatio,holdingsCount:metadata.holdingsCount,top10Weight:metadata.top10Weight,top10AsOf:metadata.top10AsOf||metadata.holdingsAsOf,portfolioPe:metadata.portfolioPe,portfolioPeAsOf:metadata.portfolioPeAsOf},benchmark:metadata.benchmark,reasons,sources:[{name:'发行人资料',url:metadata.sourceUrl,asOf:metadata.holdingsAsOf}],valuationConclusion:'长期分批投入研究候选；不表示目前低估或保证盈利'};
 }
 
 export function parseEtfDocument(text,metadata) {
@@ -365,11 +410,12 @@ export async function collectFundamentals({directory,universe=[],prices={},asOf,
       const index=await loadSecIndustryIndex({directory:privateDir,asOf,readAt,get});
       const joined=joinSecListings(universe,parseSecExchangeDirectory(listing.body));
       const cachedCiks=new Set((await readdir(privateDir)).map(name=>/^facts-(\d{10})\.json\.gz$/.exec(name)?.[1]).filter(Boolean));
-      const priorRows=[...members,...(previousAttempt?.fundamentals?.rows||[])];
-      const expansion=pickExpandingMembers(joined.members,{prices,asOf,industryByCik:index.byCik,priorRows,cachedCiks,...settings.secExpansion});
+      const priorRows=previousAttempt?.fundamentals?.rows||[];
+      const rotate=previousAttempt?.fundamentals?.scope?.selectionAsOf!==asOf;
+      const expansion=pickExpandingMembers(joined.members,{prices,asOf,industryByCik:index.byCik,requiredRows:members,priorRows,cachedCiks,rotate,...settings.secExpansion});
       if(expansion.members.length<=members.length)throw Error('SEC 同收盘匹配样本不足，保留原参考池');
       members=expansion.members;
-      scope={name:'TickFlow × SEC 美股估值研究池',basis:'sec_exchange_listing_and_report_industry',fullMarket:false,asOf:null,readAt:listing.readAt,source:secExchangeDirectoryUrl,industrySource:index.source,industryIndexAsOf:index.asOf,industryIndexReadAt:index.readAt,total:members.length,listingCount:universe.length,coverage:expansion.counts,stale:false};
+      scope={name:'TickFlow × SEC 美股估值研究池',basis:'sec_exchange_listing_and_report_industry',fullMarket:false,asOf:null,selectionAsOf:asOf,readAt:listing.readAt,source:secExchangeDirectoryUrl,industrySource:index.source,industryIndexAsOf:index.asOf,industryIndexReadAt:index.readAt,total:members.length,listingCount:universe.length,coverage:expansion.counts,stale:false};
     }catch(error){
       failures.push({source:'SEC 上市名册与产业索引',reason:error.message});
       scope={...scope,expansionFailed:true,expansionFailure:error.message};
@@ -384,6 +430,8 @@ export async function collectFundamentals({directory,universe=[],prices={},asOf,
     await onProgress({phase:'fundamentals',processed:index,total:members.length,symbol:stock.symbol});
     const priorRow=[attemptedRows.get(stock.symbol),priorRows.get(stock.symbol)].find(row=>row?.cik===stock.cik);
     const priorDca=[attemptedDca.get(stock.symbol),priorDcaRows.get(stock.symbol)].find(row=>row?.cik===stock.cik);
+    const price=prices[stock.symbol]||prices[stock.symbol+'.US'];
+    const quoteBand=authorizedQuoteBand(price,timestamp,parameters);
     let storedFacts,industry={sic:stock.sic||null,sicDescription:null};
     try {
       if(!stock.cik)throw Error('CIK标识映射不足，不猜测公司标识');
@@ -393,16 +441,18 @@ export async function collectFundamentals({directory,universe=[],prices={},asOf,
       const sub=await textCache('submissions-'+cik,subUrl,.25),submissions=JSON.parse(sub.body);
       if(Number(submissions.cik??cik)!==Number(cik)||!(submissions.tickers||[]).map(normalizeSymbol).includes(normalizeSymbol(stock.symbol)))throw Error('CIK与SEC ticker未核验通过');
       if(/^\d{3,4}$/.test(String(submissions.sic)))industry={sic:String(submissions.sic).padStart(4,'0'),sicDescription:submissions.sicDescription||null};
-      const latest=recentFilings(submissions).filter(row=>row.filed<=readAt.slice(0,10)).sort((a,b)=>b.filed.localeCompare(a.filed))[0];
+      const {newest}=disclosures(submissions,timestamp);
+      const {latest}=disclosures(submissions,quoteBand?Date.parse(quoteBand.priceAsOf):timestamp);
       let factsRecord=storedFacts;
-      if(!factsRecord||factsRecord.accession!==latest?.accession){
+      if(!factsRecord||factsRecord.accession!==newest?.accession){
         const body=(await get(factsUrl)).toString('utf8'),facts=JSON.parse(body);
         if(String(facts.cik).replace(/^0+/,'')!==String(Number(cik)))throw Error('SEC facts公司标识异常');
         if(!latest||!containsFiling(facts,latest.accession))throw Error('SEC companyfacts尚未包含最新申报；保留旧数据日期，等待后续任务更新');
-        factsRecord={body,readAt,url:factsUrl,accession:latest?.accession||null};await saveJson(path,factsRecord);
-        await saveJson(join(archive,cik+'-'+(latest?.accession||readAt.slice(0,10))+'.json.gz'),{submissions,facts,readAt});
+        const cacheAccession=containsFiling(facts,newest?.accession)?newest.accession:latest.accession;
+        factsRecord={body,readAt,url:factsUrl,accession:cacheAccession};await saveJson(path,factsRecord);
+        await saveJson(join(archive,cik+'-'+cacheAccession+'.json.gz'),{submissions,facts,readAt});
       }
-      const evaluated=evaluateCompany({stock,facts:JSON.parse(factsRecord.body),submissions,price:prices[stock.symbol]||prices[stock.symbol+'.US'],now:timestamp,parameters,readAt:factsRecord.readAt});
+      const evaluated=evaluateCompany({stock,facts:JSON.parse(factsRecord.body),submissions,price,now:timestamp,parameters,readAt:factsRecord.readAt});
       if(scope.stale||sub.stale){for(const row of [evaluated.fundamental,evaluated.dca]){row.stale=true;row.status='pending';row.operatingCycle=null;row.reasons.push(issue('universe_or_source_stale','参考池或财报来源本轮未核验更新，保留已有数据'));}}
       rows.push(evaluated.fundamental);if(!dcaReferenceFailed&&dcaReferences.has(normalizeSymbol(stock.symbol)))dcaStocks.push(evaluated.dca);
     }catch(error){
@@ -410,12 +460,11 @@ export async function collectFundamentals({directory,universe=[],prices={},asOf,
       const missing={symbol:stock.symbol,name:stock.name,kind:'stock',cik:stock.cik||null,industry:stock.industry||null,status:'pending',financialPassed:false,valuationStatus:'pending',asOf:null,sourceTime:null,readAt:null,metrics:{},sources:[],reasons:[]};
       const safeAccession=/^\d{10}-\d{2}-\d{6}$/.test(storedFacts?.accession||'');
       const oldArchive=(!priorRow||!priorDca)&&safeAccession?await optionalJson(join(archive,String(stock.cik).padStart(10,'0')+'-'+storedFacts.accession+'.json.gz')).catch(()=>null):null;
-      const lastArchivedFiling=recentFilings(oldArchive?.submissions).filter(row=>row.filed<=readAt.slice(0,10)).sort((a,b)=>b.filed.localeCompare(a.filed))[0];
-      const archived=lastArchivedFiling?.accession===storedFacts?.accession&&oldArchive?.facts?evaluateCompany({stock,facts:oldArchive.facts,submissions:oldArchive.submissions,now:timestamp,parameters,readAt:oldArchive.readAt}):null;
+      const archived=oldArchive?.facts&&containsFiling(oldArchive.facts,storedFacts.accession)?evaluateCompany({stock,facts:oldArchive.facts,submissions:oldArchive.submissions,now:timestamp,parameters,readAt:oldArchive.readAt}):null;
       for(const [target,old] of [[rows,priorRow||archived?.fundamental],[dcaStocks,priorDca||archived?.dca]]){
         if(target===dcaStocks&&(dcaReferenceFailed||!dcaReferences.has(normalizeSymbol(stock.symbol))))continue;
         const reasons=(old?.reasons||[]).filter(reason=>reason.code!=='collection_failed_retained');
-        target.push({...structuredClone(old||missing),...industry,status:'pending',financialPassed:false,valuationStatus:'pending',lastSuccessfulStatus:old?.lastSuccessfulStatus||old?.status||null,stale:true,operatingCycle:null,lastAttemptAt:readAt,reasons:[...reasons,issue('collection_failed_retained',error.message)]});
+        target.push({...structuredClone(old||missing),...industry,quoteBand,status:'pending',financialPassed:false,valuationStatus:'pending',lastSuccessfulStatus:old?.lastSuccessfulStatus||old?.status||null,stale:true,operatingCycle:null,lastAttemptAt:readAt,reasons:[...reasons,issue('collection_failed_retained',error.message)]});
       }
     }
   }

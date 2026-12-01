@@ -1,9 +1,15 @@
 import {readFile,stat} from 'node:fs/promises';
 import {join} from 'node:path';
-import {gunzipSync,gzipSync} from 'node:zlib';
+import {gunzipSync,gzipSync,gzip} from 'node:zlib';
+import {promisify} from 'node:util';
 import {trendExitVersion} from './us-selection-engine.mjs';
+import {parseSecExchangeDirectory,secExchangeDirectoryUrl} from './us-sec-universe.mjs';
 
 const prefix='/api/us-selection/';
+const gzipAsync=promisify(gzip);
+const views={short:'short',value:'fundamentals',dca:'dca'};
+const textKey=value=>String(value||'').normalize('NFKC').trim().toLowerCase();
+const tickerKey=value=>textKey(value).replace(/\b(?:nasdaq|nyse(?: arca| american)?|amex|cboe|us)\s*[:：]\s*/g,'').replace(/\.us\b/g,'').replaceAll('-','.');
 const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const finite=value=>typeof value==='number'&&Number.isFinite(value);
 const positive=value=>finite(value)&&value>0;
@@ -47,13 +53,17 @@ function dailyQuoteMetrics(row,asOf,previousDay){
 }
 
 /** Public results contain derived research only, never a raw-bar data service. */
-export function publicSnapshot(snapshot){
+export function publicSnapshot(snapshot,generation,view){
   const project=value=>{
     if(Array.isArray(value))return value.map(project);
     if(!value||typeof value!=='object')return value;
     return Object.fromEntries(Object.entries(value).filter(([key])=>!['bars','raw','rawResponse','companyFacts','payload','headers','privatePath'].includes(key)).map(([key,item])=>[key,project(item)]));
   };
-  const result=project(snapshot);
+  const selected=views[view];
+  const {rows: _trackingRows,...tracking}=snapshot.tracking||{};
+  const source=selected?{...snapshot,tracking,...Object.fromEntries(Object.values(views).filter(key=>key!==selected).map(key=>[key,{rows:[]}]))}:snapshot;
+  const result=project(source);
+  if(selected)result.view=view;
   if(snapshot.source?.derivedPublic!==true){
     result.short={status:'source_pending',rows:[],reason:'行情来源尚未允许公开派生研究'};
     result.market={status:'source_pending'};
@@ -61,10 +71,28 @@ export function publicSnapshot(snapshot){
     return result;
   }
   const rows=snapshot.short?.rows||[];
+  if(selected&&selected!=='short'){
+    const localized=new Map(rows.map(row=>[row.symbol,row.name]));
+    result[selected].rows=result[selected].rows.map(row=>({...row,...(localized.has(row.symbol)&&{nameZh:localized.get(row.symbol)})}));
+    return result;
+  }
+  const financialRows=new Map((snapshot.fundamentals?.rows||[]).map(row=>[row.symbol,row]));
   // A current candidate has passed the worker's consecutive-session check against SPY.
   const verifiedRow=rows.find(row=>!row.trackingOnly&&currentDailyBar(row,snapshot.asOf)&&row.bars.at(-2)?.date<snapshot.asOf);
-  const previousDay=verifiedRow?.bars.at(-2).date;
-  result.short={...result.short,rows:(result.short?.rows||[]).map((row,index)=>({...row,quoteMetrics:dailyQuoteMetrics(rows[index],snapshot.asOf,previousDay),markers:(row.markers||[]).map(publishedMarker),chartUrl:`${prefix}chart?symbol=${encodeURIComponent(row.symbol)}&window=60`}))};
+  const previousDay=snapshot.source?.previousTradingDate || verifiedRow?.bars.at(-2).date;
+  result.short={...result.short,rows:(result.short?.rows||[]).map((row,index)=>{
+    const query=new URLSearchParams({symbol:row.symbol,window:'60'});
+    if(generation)query.set('batch',generation);
+    const strategyViews=row.strategyViews&&Object.fromEntries(Object.entries(row.strategyViews).map(([rule,view])=>[rule,{...view,markers:(view.markers||[]).map(publishedMarker)}]));
+    const primary=strategyViews?.[row.rule];
+    const financial=financialRows.get(row.symbol);
+    let financialReview;
+    if(selected==='short'&&financial){
+      const {industry,asOf,filedAt,sourceTime,readAt,metrics,sources,reasons}=financial;
+      financialReview=project({industry,asOf,filedAt,sourceTime,readAt,metrics,sources,reasons});
+    }
+    return {...row,...primary,...(row.hits&&{hits:row.hits}),...(financial?.name&&{nameEn:financial.name}),...(financialReview&&{financialReview}),...(strategyViews&&{strategyViews}),quoteMetrics:dailyQuoteMetrics(rows[index],snapshot.asOf,previousDay),markers:primary?.markers||(row.markers||[]).map(publishedMarker),chartUrl:prefix+'chart?'+query};
+  })};
   return result;
 }
 
@@ -104,40 +132,86 @@ export function renderUSChart(row,window=60,source){
 }
 
 export function createUSSelectionCache({directory}){
-  let cached=null,stamp='';const charts=new Map();
+  let cached=null,stamp='',generation=null;const charts=new Map(),viewsCache=new Map();
+  let directoryCache=null;
   async function published(){
     const pointer=await jsonFile(join(directory,'published.json'));if(!pointer)return null;
     if(!/^[a-zA-Z0-9_.-]{1,100}$/.test(pointer.generation||''))throw Error('invalid_generation');
     const relative=`batches/${pointer.generation}/snapshot.json.gz`;
     if(pointer.snapshot!==relative)throw Error('invalid_snapshot_pointer');
     const file=join(directory,relative),info=await stat(file),key=pointer.generation+':'+info.mtimeMs;
-    if(stamp!==key){const data=await jsonFile(file);if(data?.schema!=='books.us.selection.v1'||data.asOf!==pointer.asOf)throw Error('invalid_snapshot');cached=data;stamp=key;charts.clear();}
+    if(stamp!==key){const data=await jsonFile(file);if(data?.schema!=='books.us.selection.v1'||data.asOf!==pointer.asOf)throw Error('invalid_snapshot');cached=data;stamp=key;generation=pointer.generation;charts.clear();viewsCache.clear();directoryCache=null;}
     return cached;
+  }
+  function searchNames(snapshot,batch){
+    if(directoryCache?.batch===batch)return directoryCache.result;
+    const result=(async()=>{
+      const sec=await jsonFile(join(directory,'fundamentals','private','sec-exchange-directory.json.gz'));
+      const listed=batch?await jsonFile(join(directory,'batches',batch,'universe.json.gz')):null;
+      const found=new Map();
+      if(sec?.body&&sec.readAt)for(const [symbol,info] of parseSecExchangeDirectory(sec.body))found.set(tickerKey(symbol),{symbol,...info,source:'SEC'});
+      const covered=new Set((listed?.universe||[]).map(stock=>tickerKey(stock.symbol)));
+      const exclusions=new Map((listed?.excluded||[]).filter(row=>row.source).map(row=>[tickerKey(row.symbol),row]));
+      const reasons=new Map((snapshot?.short?.diagnostics||[]).map(row=>[tickerKey(row.symbol),row.reason]));
+      for(const key of Object.values(views))for(const row of snapshot?.[key]?.rows||[]){
+        const id=tickerKey(row.symbol),item=found.get(id)||{symbol:row.symbol,name:row.name,source:'Books'};
+        if(row.name&&item.name!==row.name)item.alias=row.name;
+        item[key]=key==='short'?'本批有短线记录':(row.reasons||[]).map(reason=>typeof reason==='string'?reason:reason.message).filter(Boolean).slice(0,2).join('；')||'本批有研究记录';
+        found.set(id,item);
+      }
+      return {found,covered,exclusions,reasons,readAt:sec?.readAt||null,universeReady:Boolean(listed)};
+    })();
+    directoryCache={batch,result};
+    result.catch(()=>{if(directoryCache?.result===result)directoryCache=null;});
+    return result;
   }
   return {async handle(req,res,{path,url,json}){
     if(!path.startsWith(prefix))return false;
     const reply=(status,value)=>json(res,status,value,{'cache-control':'no-cache'});
     if(req.method!=='GET'){reply(405,{error:'method_not_allowed'});return true;}
-    const route=path.slice(prefix.length);if(!['snapshot','state','chart'].includes(route)){reply(404,{error:'not_found'});return true;}
+    const route=path.slice(prefix.length);if(!['snapshot','state','chart','symbol-search'].includes(route)){reply(404,{error:'not_found'});return true;}
     try{
       const state=await jsonFile(join(directory,'state.json'))||{status:'pending',message:'等待首次美股收盘任务'};
       if(route==='state'){reply(200,state);return true;}
       const snapshot=await published();
+      const batchId=generation;
+      if(route==='symbol-search'){
+        const query=tickerKey(url.searchParams.get('q'));
+        if(!query||query.length>80){reply(400,{error:'invalid_search'});return true;}
+        const {found,covered,exclusions,reasons,readAt,universeReady}=await searchNames(snapshot,batchId);
+        const terms=query.split(/\s+/);
+        const matches=[...found.entries()].filter(([key,row])=>terms.every(term=>term===key||textKey(row.name).includes(term)||textKey(row.alias).includes(term)));
+        if(!found.has(query)&&(covered.has(query)||exclusions.has(query)))matches.push([query,{symbol:query.toUpperCase(),name:null,source:'Books 本批名册'}]);
+        matches.sort(([a],[b])=>Number(b===query)-Number(a===query)||a.localeCompare(b,'en'));
+        const rows=matches.slice(0,6).map(([key,item])=>({
+          symbol:item.symbol,name:item.name,alias:item.alias||null,exchange:item.exchange||null,source:item.source,
+          short:item.short||exclusions.get(key)?.reason||reasons.get(key)||(universeReady?(covered.has(key)?'本批未命中短线规则':'不在本批行情名册'):'本批短线覆盖待核'),
+          value:item.fundamentals||'未纳入本批基本面核验',dca:item.dca||'未纳入本批长期研究名单',
+        }));
+        reply(200,{schema:'books.us.selection.symbol-search.v1',asOf:snapshot?.asOf||null,readAt,sourceUrl:readAt?secExchangeDirectoryUrl:null,rows});return true;
+      }
       if(route==='snapshot'){
-        const result={...publicSnapshot(snapshot||empty()),task:state};
+        const view=url.searchParams.get('view');
+        if(view!==null&&!Object.hasOwn(views,view)){reply(400,{error:'invalid_view'});return true;}
+        const result=()=>({...publicSnapshot(snapshot||empty(),batchId,view),task:state});
         if(acceptsGzip(req.headers['accept-encoding'])){
+          const key=batchId+'|'+(view||'all')+'|'+(state.updatedAt||JSON.stringify(state));
+          let compressed=viewsCache.get(key);
+          if(!compressed){if(viewsCache.size>=12)viewsCache.clear();compressed=gzipAsync(JSON.stringify(result()));viewsCache.set(key,compressed);}
+          const bytes=await compressed;
           res.writeHead(200,{'content-type':'application/json; charset=utf-8','cache-control':'no-cache','content-encoding':'gzip',vary:'Accept-Encoding'});
-          res.end(gzipSync(JSON.stringify(result)));
-        }else reply(200,result);
+          res.end(bytes);
+        }else reply(200,result());
         return true;
       }
-      const symbol=url.searchParams.get('symbol'),window=Number(url.searchParams.get('window')||60);
-      if(!/^[A-Z0-9][A-Z0-9.-]{0,19}$/.test(symbol||'')||![60,120].includes(window)||[...url.searchParams.keys()].some(key=>!['symbol','window'].includes(key))){reply(400,{error:'invalid_query'});return true;}
+      const symbol=url.searchParams.get('symbol'),window=Number(url.searchParams.get('window')||60),batch=url.searchParams.get('batch'),rule=url.searchParams.get('rule');
+      if(!/^[A-Z0-9][A-Z0-9.-]{0,19}$/.test(symbol||'')||![60,120].includes(window)||rule!==null&&!/^[A-Z0-9_]{1,24}$/.test(rule)||batch!==null&&!/^[a-zA-Z0-9_.-]{1,100}$/.test(batch)||[...url.searchParams.keys()].some(key=>!['symbol','window','batch','rule'].includes(key))){reply(400,{error:'invalid_query'});return true;}
+      if(batch!==null&&batch!==batchId){reply(409,{error:'us_selection_batch_changed'});return true;}
       if(snapshot?.source?.derivedPublic!==true){reply(404,{error:'chart_not_published'});return true;}
-      const row=snapshot.short?.rows?.find(item=>item.symbol===symbol);
-      if(!row){reply(404,{error:'chart_not_published'});return true;}
-      const key=symbol+':'+window;
-      if(!charts.has(key)){const svg=renderUSChart(row,window,snapshot.source);if(!svg){reply(404,{error:'chart_not_published'});return true;}if(charts.size>=128)charts.delete(charts.keys().next().value);charts.set(key,{plain:svg,gzip:gzipSync(svg)});}
+      const row=snapshot.short?.rows?.find(item=>item.symbol===symbol),view=row?.strategyViews?.[rule||row.rule];
+      if(!row||rule&&!view){reply(404,{error:'chart_not_published'});return true;}
+      const key=symbol+':'+window+':'+(rule||'');
+      if(!charts.has(key)){const svg=renderUSChart(view?{...row,...view}:row,window,snapshot.source);if(!svg){reply(404,{error:'chart_not_published'});return true;}if(charts.size>=128)charts.delete(charts.keys().next().value);charts.set(key,{plain:svg,gzip:gzipSync(svg)});}
       const body=charts.get(key),gzip=acceptsGzip(req.headers['accept-encoding']);
       res.writeHead(200,{'content-type':'image/svg+xml; charset=utf-8','cache-control':'no-cache',vary:'Accept-Encoding',...(gzip?{'content-encoding':'gzip'}:{})});res.end(gzip?body.gzip:body.plain);
     }catch{reply(503,{error:'us_selection_read_failed',message:'美股结果暂时读取失败，保留已发布批次；请稍后更新。'});}

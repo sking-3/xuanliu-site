@@ -33,15 +33,25 @@
   const valueViews = { de_rating: '估值下杀', industry_leader: '行业龙头', industry_strength: '行业领涨' };
   const isValueView = status => Object.hasOwn(valueViews, status);
   const priceBands = { under_5: '低于 5', '5_to_under_10': '5 至不足 10', '10_to_under_20': '10 至不足 20', '20_to_under_50': '20 至不足 50', '50_or_more': '50 及以上' };
+  const searchText = value => String(value || '').normalize('NFKC').toLowerCase().trim();
+  const tickerText = value => searchText(value).replace(/\b(?:nasdaq|nyse(?: arca| american)?|amex|cboe|us)\s*[:：]\s*/gi, '').replace(/\.us\b/gi, '').replaceAll('-', '.');
+
+  function stockMatches(row, query) {
+    const terms = tickerText(query).split(/\s+/).filter(Boolean);
+    if (!terms.length) return true;
+    const symbol = tickerText(row.symbol);
+    const names = [row.name, row.nameZh, row.shortName, row.nameEn].filter(Boolean).map(searchText);
+    return terms.every(term => symbol === term || names.some(name => name.includes(term)));
+  }
 
   function initialState() {
     return {
-      mode: 'short', search: '', strategy: '', pageSize: 'all', page: 1,
+      mode: 'short', search: '', strategy: '', pageSize: '24', page: 1,
       shortSort: { key: 'status', direction: 'descending' }, detailSymbol: null,
       minPrice: 5, minTurnover: 10, minStrength: 0, shortStatus: '',
       valuePe: 20, valueFcf: 4, valueDebt: 3, valuePriceBand: '', valueStatus: 'low_multiple',
       dcaFee: .2, dcaYears: 3, dcaStatus: 'candidate',
-      snapshot: null, progress: null, phase: 'loading', error: '', readAt: null,
+      snapshot: null, loadedViews: new Set(), progress: null, phase: 'loading', error: '', readAt: null,
       chartWindows: {}, chartErrors: {}, requestId: 0
     };
   }
@@ -59,6 +69,7 @@
     if (position?.state === 'sold') return 'sold';
     if (position?.state === 'data_missing') return 'data_missing';
     if (position?.state === 'holding') return position.entry?.date && position.entry.date === position.asOf ? 'triggered' : 'tracking';
+    if (row.status === 'data_missing') return 'data_missing';
     if (row.status === 'invalid' || row.status === 'invalidated') return 'invalidated';
     if (row.phase === 'tracking' || row.isNewB === false && row.status === 'B') return 'tracking';
     if (row.status === 'B' || row.status === 'triggered') return 'triggered';
@@ -98,9 +109,18 @@
     return mode === 'short' ? row.rule : mode === 'value' ? row.sectorValue?.sector || row.industry : row.kind;
   }
 
+  function shortStrategy(row, rule) {
+    if (!rule) return row;
+    const view = row.strategyViews?.[rule];
+    if (view) return { ...row, ...view, chartRule: rule };
+    const hit = row.hits?.find(item => item.rule === rule);
+    if (!hit) return row.rule === rule ? row : null;
+    return { ...row, ...hit, hits: [hit], phase: '', trendPosition: null, followup: null, triggerFollowup: null, chartUrl: null };
+  }
+
   function batchPriceBand(row, snapshot) {
-    const basis = row.valuationBasis;
-    return snapshot.asOf && !snapshot.fundamentals.scope?.stale && !row.stale && typeof basis?.priceAsOf === 'string' &&
+    const basis = row.quoteBand || row.valuationBasis;
+    return snapshot.asOf && (row.quoteBand || (!snapshot.fundamentals.scope?.stale && !row.stale)) && typeof basis?.priceAsOf === 'string' &&
       basis.priceAsOf.slice(0, 10) === snapshot.asOf && Object.hasOwn(priceBands, basis.priceBandUsd) ? basis.priceBandUsd : null;
   }
 
@@ -141,20 +161,20 @@
   }
 
   function filterRows(snapshot, state) {
-    const search = state.search.trim().toLocaleLowerCase();
+    const search = state.search.trim();
     const valueView = state.mode === 'value' && isValueView(state.valueStatus) ? state.valueStatus : null;
     const summary = valueView ? valueViewSummary(snapshot, valueView) : null;
-    return modeRows(snapshot, state.mode).filter(row => {
-      if (search && !(row.symbol + ' ' + (row.name || '')).toLocaleLowerCase().includes(search)) return false;
-      if (state.strategy && strategyKey(row, state.mode) !== state.strategy && !(state.mode === 'short' && row.hits?.some(hit => hit.rule === state.strategy))) return false;
+    let rows = modeRows(snapshot, state.mode);
+    if (state.mode === 'short' && state.strategy) rows = rows.map(row => shortStrategy(row, state.strategy)).filter(Boolean);
+    return rows.filter(row => {
+      if (search && !stockMatches(row, search)) return false;
+      if (state.mode !== 'short' && state.strategy && strategyKey(row, state.mode) !== state.strategy) return false;
       const metrics = row.metrics || {};
       if (state.mode === 'short') {
-        if (!row.trendPosition) {
-          if (!finite(row.close) || row.close < state.minPrice) return false;
-          const turnover = finite(metrics.dollarVolume20) ? metrics.dollarVolume20 : metrics.dollarVolume20Proxy;
-          if (finite(turnover) && turnover < state.minTurnover * 1e6) return false;
-          if (finite(metrics.excess20Percent) && metrics.excess20Percent < state.minStrength) return false;
-        }
+        if (finite(row.close) ? row.close < state.minPrice : !row.trendPosition || state.minPrice !== 5) return false;
+        const turnover = finite(metrics.dollarVolume20) ? metrics.dollarVolume20 : metrics.dollarVolume20Proxy;
+        if (finite(turnover) ? turnover < state.minTurnover * 1e6 : state.minTurnover !== 10) return false;
+        if (finite(metrics.excess20Percent) ? metrics.excess20Percent < state.minStrength : state.minStrength !== 0) return false;
         return !state.shortStatus || shortStatus(row) === state.shortStatus;
       }
       if (state.mode === 'value') {
@@ -165,12 +185,12 @@
           const rank = row.sectorValue?.[rankKey(valueView)];
           return rank?.qualifies === true && finite(rank.rank) && finite(rank.sampleCount) && rank.rank >= 1 && rank.rank <= rank.sampleCount;
         }
-        if (state.valueStatus === 'candidate' && row.financialPassed !== true) return false;
+        if (state.valueStatus === 'candidate') return row.financialPassed === true;
         if (state.valueStatus === 'pending') return row.status === 'pending';
         if (state.valueStatus === 'excluded') return row.status === 'excluded';
         if (state.valueStatus === '') return true;
-        if (state.valueStatus === 'relative_discount' && !sectorQualified(row)) return false;
-        if (state.valueStatus === 'trough_value' && !(sectorQualified(row) && row.sectorValue.opportunity === true)) return false;
+        if (state.valueStatus === 'relative_discount') return sectorQualified(row);
+        if (state.valueStatus === 'trough_value') return sectorQualified(row) && row.sectorValue.opportunity === true;
         if (state.valueStatus === 'low_multiple' && !(row.valuationStatus === 'low_multiple' && row.status === 'candidate' && row.financialPassed === true)) return false;
         if (finite(metrics.normalizedPe) && (metrics.normalizedPe <= 0 || metrics.normalizedPe > state.valuePe)) return false;
         if (finite(metrics.normalizedFcfYield) && metrics.normalizedFcfYield < state.valueFcf) return false;
@@ -233,28 +253,31 @@
     } catch { return null; }
   }
 
-  function chartUrl(value, symbol, window) {
+  function chartUrl(value, symbol, window, rule) {
     try {
       const url = new URL(value, 'https://45-77-39-98.sslip.io');
       if (url.origin !== 'https://45-77-39-98.sslip.io' || url.pathname !== '/api/us-selection/chart' || url.searchParams.get('symbol') !== symbol || ![60, 120].includes(window)) return null;
       url.searchParams.set('window', String(window));
+      if (rule) url.searchParams.set('rule', rule);
       return url.pathname + url.search;
     } catch { return null; }
   }
 
   function taskParts(task) {
     if (!task) return [];
-    const names = { not_started: '尚未运行', collecting: '采集中', computing: '计算中', ready: '已完成', complete: '已完成', idle: '已有最新批次', waiting_source: '等待来源更新', source_pending: '等待可用来源', source_blocked: '来源已停止', error: '本轮失败' };
-    const phases = { universe: '读取名册', daily_bars: '日线采集', episodic_pivot: '核对跳空公告', tracking: '后续跟踪', fundamentals: '财报核对', valuation_history: '核对估值历史', complete: '完成' };
-    const progress = task.progress && typeof task.progress === 'object' ? task.progress : task;
+    const names = { not_started: '尚未运行', collecting: '采集中', computing: '计算中', ready: '已完成', complete: '已完成', idle: '已有最新批次', waiting_source: '等待来源更新', source_pending: '等待可用来源', source_blocked: '来源已停止', coverage_pending: '行情覆盖不足', source_cooldown: '等待来源限流恢复', error: '本轮失败' };
+    const phases = { universe: '读取名册', daily_bars: '日线采集', episodic_pivot: '核对跳空公告', tracking: '后续跟踪', fundamentals: '财报核对', fundamentals_universe: '核对财报名册', fundamentals_complete: '财报核对完成', valuation_history: '核对估值历史', complete: '完成' };
+    const progress = (task.phase === 'fundamentals' && task.fundamentalsProgress) || task.progress || task;
     const processed = finite(progress.processed) ? progress.processed : progress.completed;
     const total = finite(progress.total) ? progress.total : finite(progress.expected) ? progress.expected : task.expected;
     const parts = [];
     if (task.status) parts.push('任务 ' + (names[task.status] || task.status));
     if (progress.phase) parts.push('阶段 ' + (phases[progress.phase] || progress.phase));
-    if (finite(processed) && finite(total) && total > 0) parts.push(number(processed, 0) + '/' + number(total, 0));
+    if (progress.phase !== 'valuation_history' && finite(processed) && finite(total) && total > 0) parts.push(number(processed, 0) + '/' + number(total, 0));
     if (typeof task.message === 'string' && task.message) parts.push(task.message);
     if (task.error || task.failureReason) parts.push('失败原因 ' + String(task.error || task.failureReason));
+    if (task.coverageGate?.passed === false) parts.push('有效日线 ' + task.coverageGate.covered + '/' + task.coverageGate.eligible);
+    if (task.sourceCooldown?.retryAt) parts.push('来源冷却至 ' + time(task.sourceCooldown.retryAt));
     const failures = Array.isArray(task.fundamentalsFailures) ? task.fundamentalsFailures : [];
     if (task.fundamentalsStatus === 'partial' || failures.length) parts.push('公开财报部分失败 · ' + failures.length + '项');
     else if (task.fundamentalsStatus === 'unavailable') parts.push('公开财报暂不可用');
@@ -305,6 +328,7 @@
     if (!host) return null;
     const state = initialState();
     const desktop = env.matchMedia?.('(min-width: 1051px)');
+    let lookupTimer, lookupToken = 0;
     const get = id => doc.getElementById(id);
     const node = (tag, text, className) => {
       const element = doc.createElement(tag);
@@ -410,7 +434,7 @@
       let activeImage;
       function draw(window) {
         select.value = String(window);
-        const url = chartUrl(row.chartUrl, row.symbol, window), key = row.symbol + ':' + window;
+        const url = chartUrl(row.chartUrl, row.symbol, window, row.chartRule), key = url;
         activeImage = null;
         if (!url || state.chartErrors[key]) {
           renderChartError(figure, url ? '日K暂未读取成功，更新结果后可重新核对。' : '本批日K尚未生成；等待真实日线采集完成。');
@@ -444,7 +468,7 @@
     function companyDetails(row) {
       const details = node('details', null, 'us-selection-inline');
       details.append(node('summary', '公司、财报与核验详情'));
-      const fundamental = state.snapshot.fundamentals.rows.find(item => item.symbol === row.symbol);
+      const fundamental = state.snapshot.fundamentals.rows.find(item => item.symbol === row.symbol) || row.financialReview;
       const financial = fundamental || row;
       if (state.mode !== 'short' && row.name) details.append(node('p', row.name));
       if (row.description) details.append(node('p', row.description));
@@ -619,7 +643,7 @@
         items = view === 'industry_leader' ? [
           ranking, ['营业收入 · TTM', money(rank.revenueTtm)], ['自由现金流 · TTM', money(rank.fcfTtm)], ['净利率 · TTM', percent(rank.netMarginPct)]
         ] : [
-          ranking, ['近20日相对同行', asPp(rank.industryExcess20Pp)], ['近60日相对同行', asPp(rank.industryExcess60Pp)], ['20日均成交额', money(rank.dollarVolume20)]
+          ranking, ['近20日相对同行', asPp(rank.industryExcess20Pp)], ['近60日相对同行', asPp(rank.industryExcess60Pp)], ['20日均成交额', (rank.dollarVolumeBasis === 'close_times_provider_volume_proxy' ? '约 ' : '') + money(rank.dollarVolume20)]
         ];
         evidence.append(node('p', view === 'industry_leader'
           ? '同行排名按近12月营收 · 财报期 ' + time(rank.financialPeriod) + ' · 披露 ' + time(rank.sourceTime)
@@ -702,8 +726,8 @@
           : status === 'industry_leader' ? '同业近 12 个月营收居前，且净利、自由现金流为正'
             : '短期领涨，近 20／60 日均跑赢同行样本与 SPY';
         const coverage = summary?.coverage > 0 ? ' · 已比较 ' + number(summary.coverage, 0) + (finite(summary.total) ? '／' + number(summary.total, 0) : '') + ' 家' : '';
-        target.append(node('p', scope + coverage + (summary?.reason ? ' · ' + summary.reason : ''), 'us-review-scope'));
-      } else target.append(node('p', ['low_multiple', 'candidate', 'relative_discount', 'trough_value'].includes(status) ? '当前名单应用所选数值条件。上方数量为本批总数。' : '浏览本批核验结果，可按产业或股票搜索。', 'us-review-scope'));
+        target.append(node('p', scope + coverage + (summary?.reason ? ' · ' + summary.reason : '') + ' · 当前筛选 ' + number(page.total, 0) + ' 家', 'us-review-scope'));
+      } else target.append(node('p', status === 'low_multiple' ? '数值条件作用于本批低倍数候选。上方数量为本批总数。' : '上方为本批总数，可按产业或股票搜索。', 'us-review-scope'));
       if (mode === 'value' && status === 'pending') {
         const counts = new Map();
         for (const row of filterRows(state.snapshot, state)) for (const gap of valueGaps(row)) counts.set(gap, (counts.get(gap) || 0) + 1);
@@ -802,7 +826,10 @@
       for (const row of modeRows(state.snapshot, state.mode)) {
         const key = strategyKey(row, state.mode);
         if (key) choices.set(key, state.mode === 'short' ? row.label || key : state.mode === 'dca' ? key === 'etf' ? 'ETF' : '个股' : sectorName(key));
-        if (state.mode === 'short') for (const hit of row.hits || []) if (hit.rule) choices.set(hit.rule, hit.label || hit.rule);
+        if (state.mode === 'short') {
+          for (const hit of row.hits || []) if (hit.rule) choices.set(hit.rule, hit.label || hit.rule);
+          for (const [rule, view] of Object.entries(row.strategyViews || {})) if (!choices.has(rule)) choices.set(rule, view.label || rule);
+        }
       }
       if (state.mode === 'short') {
         const counts = state.snapshot?.short.hitCounts || {};
@@ -868,6 +895,7 @@
         if (source.stale === true || snapshot.status === 'stale') parts.push('保留上次成功批次');
       }
       parts.push(...taskParts(state.progress));
+      if (snapshot?.asOf && state.progress?.targetDate > snapshot.asOf) parts.push('当前展示 ' + snapshot.asOf + ' · 等待 ' + state.progress.targetDate + ' 批次');
       if (state.progress?.lastSuccess) parts.push('最近成功 ' + time(state.progress.lastSuccess.asOf) + ' · ' + time(state.progress.lastSuccess.generatedAt));
       if (state.error) parts.push(state.error + (snapshot ? '；保留当前已完成结果' : ''));
       if (state.readAt) parts.push('页面读取 ' + time(state.readAt));
@@ -938,7 +966,7 @@
       get('us-dca-status').value = state.dcaStatus;
       get('us-short-access').hidden = state.snapshot?.short.requiresAuth !== true;
       if (mode === 'value') {
-        for (const id of ['us-value-pe', 'us-value-fcf', 'us-value-debt']) get(id).disabled = board;
+        for (const id of ['us-value-pe', 'us-value-fcf', 'us-value-debt']) get(id).disabled = state.valueStatus !== 'low_multiple';
         get('us-value-sectors').hidden = board;
         if (!board) renderSectors();
       }
@@ -946,7 +974,7 @@
         resetShortTable();
         get('us-short-results').replaceChildren();
       }
-      if (!state.snapshot) {
+      if (!state.snapshot || !state.loadedViews.has(mode)) {
         if (mode === 'short') resetShortTable();
         empty(target, state.phase === 'loading' ? '正在读取已完成结果' : '结果暂未取得', state.error || '页面直接读取服务器批次，不在浏览器逐股扫描。');
         get('us-selection-count').textContent = state.phase === 'loading' ? '读取批次中' : '尚未取得可显示的批次';
@@ -988,6 +1016,7 @@
       get('us-selection-page').textContent = page.page + ' / ' + page.pages;
       get('us-selection-prev').disabled = page.page <= 1;
       get('us-selection-next').disabled = page.page >= page.pages;
+      refreshSearch(rows.length);
     }
 
     function render() {
@@ -1002,21 +1031,62 @@
       renderStrategies(); renderContext(); renderResults(); renderSource();
     }
 
-    async function load() {
+    function refreshSearch(count) {
+      const target = get('us-selection-lookup');
+      if (!target) return;
+      const query = state.search.trim(), mode = state.mode, token = ++lookupToken;
+      env.clearTimeout(lookupTimer);
+      target.hidden = true; target.replaceChildren();
+      if (count || !query || query.length > 80 || state.snapshot?.short.requiresAuth && mode === 'short') return;
+      lookupTimer = env.setTimeout(async () => {
+        try {
+          const response = await env.fetch('/api/us-selection/symbol-search?' + new URLSearchParams({ q: query }), { credentials: 'same-origin', signal: AbortSignal.timeout(8000) });
+          if (!response.ok) throw Error('查询暂不可用');
+          const data = await response.json();
+          if (data.schema !== 'books.us.selection.symbol-search.v1' || !Array.isArray(data.rows)) throw Error('查询暂不可用');
+          if (token !== lookupToken) return;
+          target.hidden = false;
+          if (!data.rows.length) {
+            target.textContent = data.readAt ? '名册未找到匹配证券' : '名册暂未核验';
+            return;
+          }
+          const list = node('ul');
+          for (const row of data.rows) list.append(node('li', [row.symbol, row.name, row[mode]].filter(Boolean).join(' · ')));
+          target.append(node('strong', '证券查询 · 批次 ' + time(data.asOf)), list);
+          if (data.readAt) target.append(node('span', 'SEC 名册读取 ' + time(data.readAt)));
+        } catch {
+          if (token === lookupToken) { target.hidden = false; target.textContent = '证券查询暂不可用'; }
+        }
+      }, 300);
+    }
+
+    async function load(view = state.mode) {
       const requestId = ++state.requestId;
       state.phase = 'loading'; state.error = ''; render();
       const controller = new AbortController(), deadline = env.setTimeout(() => controller.abort(), 15000);
       try {
-        const response = await env.fetch('/api/us-selection/snapshot', { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' }, signal: controller.signal });
+        const response = await env.fetch('/api/us-selection/snapshot?view=' + view, { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' }, signal: controller.signal });
         if (requestId !== state.requestId) return;
         if (response.status === 401) {
           state.snapshot = { schema: SCHEMA, short: { requiresAuth: true, rows: [] }, fundamentals: { rows: [] }, dca: { rows: [] } };
+          state.loadedViews = new Set(MODES);
         } else {
           if (!response.ok) throw Error('选股结果读取失败（HTTP ' + response.status + '）');
           const snapshot = validateSnapshot(await response.json());
           if (requestId !== state.requestId) return;
-          if (!state.snapshot && snapshot.fundamentals.sectors?.candidateCounts?.confirmedRelative > 0) state.valueStatus = 'relative_discount';
-          state.snapshot = snapshot;
+          if (snapshot.view && snapshot.view !== view) throw Error('选股视图与请求不一致');
+          if ((view === 'value' || !snapshot.view) && !state.loadedViews.has('value') && snapshot.fundamentals.sectors?.candidateCounts?.confirmedRelative > 0) state.valueStatus = 'relative_discount';
+          if (!snapshot.view) {
+            state.snapshot = snapshot; state.loadedViews = new Set(MODES);
+          } else {
+            const sameBatch = state.snapshot?.generatedAt === snapshot.generatedAt && state.snapshot?.asOf === snapshot.asOf;
+            if (sameBatch) {
+              for (const [mode, key] of [['short', 'short'], ['value', 'fundamentals'], ['dca', 'dca']]) {
+                if (mode !== view && state.loadedViews.has(mode)) snapshot[key] = state.snapshot[key];
+              }
+            } else state.loadedViews.clear();
+            state.loadedViews.add(view); state.snapshot = snapshot;
+          }
           if (snapshot.task) state.progress = snapshot.task;
         }
         state.chartErrors = {}; state.phase = 'ready'; state.readAt = new Date().toISOString();
@@ -1028,14 +1098,27 @@
         env.clearTimeout(deadline);
         if (requestId === state.requestId) render();
       }
+      await loadProgress(requestId);
+    }
+
+    async function loadProgress(requestId = state.requestId, follow = false) {
+      if (follow && (doc.hidden || state.phase === 'loading')) return;
       try {
-        const response = await env.fetch('/api/us-selection/state', { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' } });
+        const response = await env.fetch('/api/us-selection/state', { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(8000) });
         if (!response.ok || requestId !== state.requestId) return;
         const progress = await response.json();
         if (requestId !== state.requestId) return;
         state.progress = progress;
         renderSource();
+        if (follow && progress.lastSuccess?.generatedAt && progress.lastSuccess.generatedAt !== state.snapshot?.generatedAt) await load();
       } catch { /* The completed snapshot stays usable when the progress endpoint is unavailable. */ }
+    }
+
+    function selectMode(mode) {
+      state.mode = mode; state.search = ''; state.strategy = ''; state.page = 1;
+      refreshSearch(0);
+      if (state.loadedViews.has(mode)) render();
+      else void load(mode);
     }
 
     host.addEventListener('click', event => {
@@ -1043,7 +1126,13 @@
       if (status && Object.hasOwn(status.dataset, 'usReviewStatus')) {
         if (status.dataset.usReviewMode === 'value') state.valueStatus = status.dataset.usReviewStatus;
         else state.dcaStatus = status.dataset.usReviewStatus;
-        state.page = 1; renderResults(); return;
+        const focused = doc.activeElement === status;
+        state.page = 1; renderResults();
+        if (focused) {
+          const bar = get('us-' + state.mode + '-results').children[0];
+          Array.from(bar?.children || []).find(button => button.dataset.usReviewStatus === status.dataset.usReviewStatus)?.focus({ preventScroll: true });
+        }
+        return;
       }
       const sector = event.target.closest('[data-us-sector]');
       if (state.mode === 'value' && sector?.dataset.usSector) {
@@ -1052,15 +1141,15 @@
       }
       const tab = event.target.closest('[data-us-tab]');
       if (!tab) return;
-      state.mode = tab.dataset.usTab; state.search = ''; state.strategy = ''; state.page = 1; render();
+      selectMode(tab.dataset.usTab);
     });
     host.addEventListener('keydown', event => {
       const tab = event.target.closest('[data-us-tab]');
       if (!tab || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
       event.preventDefault();
       const index = MODES.indexOf(state.mode);
-      state.mode = event.key === 'Home' ? MODES[0] : event.key === 'End' ? MODES.at(-1) : MODES[(index + (event.key === 'ArrowRight' ? 1 : 2)) % MODES.length];
-      state.search = ''; state.strategy = ''; state.page = 1; render(); get('us-tab-' + state.mode).focus();
+      const mode = event.key === 'Home' ? MODES[0] : event.key === 'End' ? MODES.at(-1) : MODES[(index + (event.key === 'ArrowRight' ? 1 : 2)) % MODES.length];
+      selectMode(mode); get('us-tab-' + mode).focus();
     });
     get('us-selection-search').addEventListener('input', event => { state.search = event.target.value; state.page = 1; renderResults(); });
     get('us-selection-strategy').addEventListener('change', event => { state.strategy = event.target.value; state.page = 1; renderResults(); });
@@ -1101,9 +1190,11 @@
     desktop?.addEventListener?.('change', () => { if (state.mode === 'short') renderResults(); });
     get('us-selection-prev').addEventListener('click', () => { state.page--; renderResults(); });
     get('us-selection-next').addEventListener('click', () => { state.page++; renderResults(); });
-    get('us-selection-refresh').addEventListener('click', load);
+    get('us-selection-refresh').addEventListener('click', () => load());
+    env.setInterval?.(() => { void loadProgress(state.requestId, true); }, 45000);
+    doc.addEventListener?.('visibilitychange', () => { void loadProgress(state.requestId, true); });
     const ready = load();
-    return { state, ready, refresh: load };
+    return { state, ready, refresh: () => load() };
   }
 
   return { initialState, validateSnapshot, filterRows, reviewCounts, paginate, shortStatus, chartUrl, sourceUrl, taskParts, etfLabel, valueLabel, sourceTimeLabel, number, percent, money, time, mount };

@@ -365,11 +365,11 @@
       "versions": []
     },
     "us.html": {
-      "sha256": "3acc1db81e3aa284d3999a903632267bffda6b653f7b70cf67e2493c0190f283",
-      "bytes": 22669,
+      "sha256": "dd813c5e975eda51c831786af75b061b44a000e352c6aa1cd8c1cd9bfcb22fe0",
+      "bytes": 22772,
       "versions": [],
-      "sourceSha256": "6a773954156e5b004f9d2a5681b5136f174788721f4b21ffed85047dbf04bff0",
-      "change": "Add point-in-time valuation history, same-industry rankings and closing price bands to US valuation research."
+      "sourceSha256": "3acc1db81e3aa284d3999a903632267bffda6b653f7b70cf67e2493c0190f283",
+      "change": "Apply the US screening search, price and strategy fixes with paginated results and view-specific fetching."
     },
     "stock-workspace.js": {
       "sha256": "ba06ed4af22eac005374eaec82b420a3b4f86004244d1578de35df5390506ca7",

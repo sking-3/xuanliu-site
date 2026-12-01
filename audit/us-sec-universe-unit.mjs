@@ -88,3 +88,21 @@ test('expansion preserves prior companies and fills seeded SIC peers before spar
   assert.equal(result.counts.priced, members.length - 2);
   assert.deepEqual(result.members[2].industryEvidence, {sic: '3674'});
 });
+
+test('a full pool rotates priced outside issuers while retaining the reference and qualified companies',()=>{
+  const stocks=Array.from({length:14},(_,i)=>({...tick('STOCK'+i),cik:String(i+1).padStart(10,'0')}));
+  const priorRows=stocks.slice(0,12).map((stock,i)=>({...stock,financialPassed:i===11}));
+  const requiredRows=[stocks[10]];
+  const prices=Object.fromEntries(stocks.map((stock,i)=>[stock.symbol,{close:10,sourceDate:'2026-11-25',turnover20:14-i}]));
+  const industryByCik=new Map(stocks.map(stock=>[stock.cik,{sic:'3674'}]));
+  const cachedCiks=new Set(stocks.slice(0,12).map(stock=>stock.cik));
+  const options={asOf:'2026-11-25',priorRows,requiredRows,prices,industryByCik,cachedCiks,maxTotal:12,maxNew:2};
+  const expanded=pickExpandingMembers(stocks,options);
+  assert.equal(expanded.members.length,12);
+  assert.equal(expanded.counts.new,1);
+  const selected=new Set(expanded.members.map(member=>member.symbol));
+  for(const symbol of ['STOCK10','STOCK11','STOCK12'])assert(selected.has(symbol));
+  assert(!selected.has('STOCK9'));
+  const sameBatch=pickExpandingMembers(stocks,{...options,rotate:false,priorRows:expanded.members});
+  assert.deepEqual(new Set(sameBatch.members.map(member=>member.symbol)),selected);
+});

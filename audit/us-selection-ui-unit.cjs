@@ -129,7 +129,7 @@ for (const mode of ['short', 'value', 'dca']) {
   assert.ok(html.includes('id="us-tab-' + mode + '"'));
   assert.ok(html.includes('id="us-panel-' + mode + '"'));
 }
-assert.ok(html.includes('value="all">全部展示'));
+assert.ok(html.includes('value="24" selected>每页24只'));
 assert.ok(html.indexOf('id="us-selection"') < html.indexOf('class="stock-public-market"'));
 assert.ok(html.includes('auth.html?next=us.html'));
 assert.ok(html.includes('value="low_multiple" selected>低倍数候选'));
@@ -212,11 +212,12 @@ async function stateFlow() {
   const eventCard = elements.get('us-short-results').children[0];
   assert.equal(eventCard.dataset.usSymbol, 'FIRST', 'EP remains selectable when it is a secondary rule for the same stock');
   assert.match(eventCard.textContent, /公告跳空观察 · 突破观察价 21 · 失效参考位 17 · 跳空 \+8% · 量比 2倍/);
-  assert.match(eventCard.textContent, /短线动量突增.*当日涨幅 \+5% · 前 3 日区间 4% · 成交量为前一日 2\.1 倍/);
+  assert.doesNotMatch(eventCard.textContent, /短线动量突增/, 'another strategy cannot supply the selected card evidence');
   const provenance = eventCard.children.find(child => child.textContent.includes('SEC 接收'));
   assert.match(provenance.textContent, /SEC EDGAR 公告.*本站读取.*SEC 接收.*北京/);
   assert.equal(provenance.children[0].href, 'https://www.sec.gov/Archives/edgar/data/12345/');
   selector.listeners.change({ target: { value: '' } });
+  assert.match(elements.get('us-short-results').textContent, /短线动量突增.*当日涨幅 \+5% · 前 3 日区间 4% · 成交量为前一日 2\.1 倍/);
   app.state.snapshot.short.rows[0].close = 281.34;
   elements.get('us-selection-search').listeners.input({ target: { value: 'FIRST' } });
   elements.get('us-short-status').listeners.change({ target: { type: 'select-one', value: 'triggered' } });
@@ -260,7 +261,7 @@ async function stateFlow() {
   assert.ok(!waitingTracking.textContent.includes('+77%'));
   assert.ok(elements.get('us-short-context').textContent.includes('观察后3日成熟2条'));
   assert.ok(elements.get('us-short-context').textContent.includes('突破后3日成熟1条'));
-  assert.deepEqual(requests, ['/api/us-selection/snapshot', '/api/us-selection/state']);
+  assert.deepEqual(requests.filter(url => !url.includes('symbol-search')), ['/api/us-selection/snapshot?view=short', '/api/us-selection/state']);
   const tracked = app.state.snapshot.short.rows[0];
   tracked.trendPosition = {
     state: 'sold', entry: { date: '2026-11-20', price: 18 },
@@ -271,7 +272,10 @@ async function stateFlow() {
   tracked.metrics.excess20Percent = -5;
   elements.get('us-short-status').listeners.change({ target: { type: 'select-one', value: 'sold' } });
   const soldResults = elements.get('us-short-results');
-  assert.equal(soldResults.children.length, 1, 'a sale remains visible after relative strength weakens');
+  assert.match(soldResults.textContent, /当前条件下没有结果/, 'tracking uses the chosen strength threshold');
+  const strengthInput = elements.get('us-min-strength');
+  Object.assign(strengthInput, { type: 'number', value: '-10', validity: { valid: true } });
+  strengthInput.listeners.input({ target: strengthInput });
   assert.match(soldResults.textContent, /失效观察.*突破观察价17\.5失效参考位16\.5/);
   assert.match(soldResults.textContent, /突破记录 · 2026-11-2018 USD观察交易日3日失效记录 · 2026-11-2519\.8 USD突破至失效参考变化\+10%/);
   assert.match(soldResults.textContent, /失效依据 · 收盘低于防守结构.*突破后跟踪.*触发后15个交易日待形成/);
@@ -391,7 +395,7 @@ async function stateFlow() {
   assert.match(review.textContent, /行业领涨—.*行业领涨资料待核/);
   fundamentals.sectors.asOf = asOf;
   statusClick('trough_value');
-  assert.equal(elements.get('us-value-pe').disabled, false);
+  assert.equal(elements.get('us-value-pe').disabled, true, 'relative evidence is not filtered by absolute multiples');
   const sectorButton = leading.children.find(child => child.tagName === 'article').children[0].children[0].children[0];
   elements.get('us-selection').listeners.click({ target: { closest: selector => selector === '[data-us-sector]' ? sectorButton : null } });
   assert.equal(app.state.strategy, 'Semiconductors');
@@ -432,7 +436,7 @@ async function refreshRace() {
   const document = { getElementById: id => elements.get(id), createElement: tag => new Element(tag) };
   const snapshots = [], progress = [];
   const env = { document, setTimeout, clearTimeout, fetch: url => {
-    const queue = url.endsWith('/snapshot') ? snapshots : progress;
+    const queue = url.includes('/snapshot?view=') ? snapshots : progress;
     return new Promise(resolve => queue.push(resolve));
   } };
   const success = () => ({ ok: true, json: async () => structuredClone(snapshot) });

@@ -7,12 +7,12 @@ const horizons = [60, 120];
 const thresholdPct = 20;
 const nominalSource = 'tickflow-free-us-nominal-v1';
 const positive = value => Number.isFinite(value) && value > 0;
-const dayMs = 86400000;
+const adjustmentJump = 1.25;
 
 function sessionAnchor(calendar, day) {
   const close = calendar?.latestClosed('US', Date.parse(day + 'T23:59:59Z'));
   if (close?.date !== day || !Number.isFinite(Date.parse(close.closeTime))) return null;
-  return {day, closeTime: close.closeTime, filingCutoff: new Date(Date.parse(day) - dayMs).toISOString().slice(0, 10)};
+  return {day, closeTime: close.closeTime};
 }
 
 function tradingAnchors(reference, asOf, calendar) {
@@ -32,6 +32,12 @@ async function readSecCache(directory, key) {
   return {data: JSON.parse(record.body), readAt: record.readAt};
 }
 
+async function readForwardPrices(directory, symbol, sourceId) {
+  const path=join(directory,'raw','history',encodeURIComponent(symbol)+'.json.gz');
+  const data=JSON.parse(gunzipSync(await readFile(path)).toString('utf8'));
+  return data.sourceId===sourceId&&Array.isArray(data.bars)?data.bars:[];
+}
+
 function valuationPoint(stock, anchor, bars, facts, submissions, parameters, readAt) {
   if (!anchor) return null;
   const close = bars.get(anchor.day);
@@ -39,14 +45,28 @@ function valuationPoint(stock, anchor, bars, facts, submissions, parameters, rea
   const basis = {close, asOf: anchor.closeTime, sourceId: nominalSource, permissionsVerified: true, derivedPublic: true};
   const {fundamental: row} = evaluateCompany({
     stock, facts, submissions, parameters, readAt, price: basis,
-    now: Date.parse(anchor.closeTime), filingCutoff: anchor.filingCutoff,
+    now: Date.parse(anchor.closeTime),
   });
   const {normalizedPe: pe, normalizedNetIncome: earnings, normalizedFcfYield: fcfYield} = row.metrics;
-  if (!row.filedAt || row.filedAt >= anchor.day || !row.valuationBasis || !positive(pe) ||
+  if (!row.filedAt || !row.valuationBasis || !positive(pe) ||
       !positive(earnings) || row.reasons.some(reason => ['sector_method_pending', 'financial_period_stale'].includes(reason.code))) return null;
   const cap = pe * earnings;
   if (!positive(cap)) return null;
-  return {close, pe, earnings, cap, pfcf: positive(fcfYield) ? 100 / fcfYield : null, reportPeriod: row.asOf, filedAt: row.filedAt};
+  return {close, pe, earnings, cap, pfcf: positive(fcfYield) ? 100 / fcfYield : null, reportPeriod: row.asOf, filedAt: row.filedAt, filingTime: row.sourceTime, shareCountAsOf: row.valuationBasis.shareCountAsOf};
+}
+
+function adjustmentPeriods(nominal, forward) {
+  const periods=[],aligned=new Set();
+  let last=null;
+  for(const [date,close] of nominal){
+    const adjusted=forward.get(date);
+    if(!positive(close)||!positive(adjusted))continue;
+    aligned.add(date);
+    const ratio=close/adjusted;
+    if(last&&Math.max(ratio/last.ratio,last.ratio/ratio)>=adjustmentJump)periods.push({previous:last.date,date});
+    last={date,ratio};
+  }
+  return {periods,aligned};
 }
 
 function changePct(before, after) {
@@ -62,10 +82,12 @@ function pendingHistory(asOf, start, reason) {
   return {asOf, status: 'pending', windows};
 }
 
-function observeStock(stock, history, anchors, facts, submissions, parameters) {
+function observeStock(stock, history, forwardHistory, anchors, facts, submissions, parameters) {
   const {start, end} = anchors;
   const result = pendingHistory(end.day, start, '缺确切交易日报价或当时已申报的盈利、股本资料');
   const bars = new Map(history.bars.map(bar => [bar.date, bar.close]));
+  const forward = new Map(forwardHistory.map(bar => [bar.date, bar.close]));
+  const {periods,aligned}=adjustmentPeriods(bars,forward);
   const close = valuationPoint(stock, end, bars, facts.data, submissions.data, parameters, facts.readAt);
   if (!close) return result;
   let compared = 0;
@@ -73,6 +95,16 @@ function observeStock(stock, history, anchors, facts, submissions, parameters) {
     const open = valuationPoint(stock, start[horizon], bars, facts.data, submissions.data, parameters, facts.readAt);
     const peChangePct = changePct(open?.pe, close.pe);
     if (peChangePct === null) continue;
+    const window=result.windows[horizon];
+    if(!aligned.has(window.startDate)||!aligned.has(window.endDate)){
+      window.reason='缺同日复权与不复权行情，股本变动待核验';
+      continue;
+    }
+    if(periods.some(period=>(period.date>open.shareCountAsOf&&period.previous<window.startDate)||
+        (period.date>close.shareCountAsOf&&period.previous<window.endDate))){
+      window.reason='复权因子明显变化，相关时点披露股本需与拆并股或分派核对';
+      continue;
+    }
     compared++;
     result.windows[horizon] = {
       status: 'ready', startDate: start[horizon].day, endDate: end.day,
@@ -83,6 +115,7 @@ function observeStock(stock, history, anchors, facts, submissions, parameters) {
       startPfcf: open.pfcf, endPfcf: close.pfcf, pfcfChangePct: changePct(open.pfcf, close.pfcf),
       startReportPeriod: open.reportPeriod, endReportPeriod: close.reportPeriod,
       startFilingDate: open.filedAt, endFilingDate: close.filedAt,
+      startFilingTime:open.filingTime,endFilingTime:close.filingTime,
     };
   }
   result.status = compared === horizons.length ? 'ready' : compared ? 'partial' : 'pending';
@@ -96,7 +129,8 @@ export async function attachValuationHistory(fundamentals, {directory, reference
   const summary = {
     asOf, status: 'pending', requested: 0, compared: 0, candidateCount: 0,
     comparedByWindow: {60: 0, 120: 0},
-    thresholdPct, adjustment: 'none', filingBasis: 'filed_before_trade_date',
+    thresholdPct, adjustment: 'none', filingBasis: 'accepted_at_or_before_close_or_prior_filing_day',
+    corporateActionCheck: 'nominal_vs_forward_ratio_discontinuity',
     priceSource: nominalSource, financialSource: 'SEC companyfacts', reason: null,
   };
   let reason = '当前批次尚无可核对的估值记录';
@@ -147,7 +181,8 @@ export async function attachValuationHistory(fundamentals, {directory, reference
       try {
         const facts = await readSecCache(secDirectory, 'facts-' + stock.cik);
         const submissions = await readSecCache(secDirectory, 'submissions-' + stock.cik);
-        observed = observeStock(stock, history, anchors, facts, submissions, fundamentals.parameters);
+        const forwardHistory=await readForwardPrices(directory,stock.symbol,source.id);
+        observed = observeStock(stock, history, forwardHistory, anchors, facts, submissions, fundamentals.parameters);
       } catch {
         results.set(stock.symbol, pendingHistory(asOf, anchors.start, 'SEC 历史财报缓存或估值计算待核验'));
         continue;
@@ -161,7 +196,7 @@ export async function attachValuationHistory(fundamentals, {directory, reference
   summary.status = summary.compared === eligible.length && horizons.every(horizon => summary.comparedByWindow[horizon] === eligible.length)
     ? 'ready' : summary.compared ? 'partial' : 'pending';
   summary.reason = sourceUnavailable ? '部分不复权报价暂不可用' :
-    summary.status === 'ready' ? null : '部分股票缺少同日报价或当时已申报的盈利、股本资料';
+    summary.status === 'ready' ? null : '部分股票缺同日报价或已申报的盈利、股本资料，或复权变动待核';
   if (sourceUnavailable) reason = '同批不复权报价暂不可用';
   return finish();
 }

@@ -108,21 +108,30 @@ export function parseSecIndustrySub(text, asOf) {
 }
 
 export function pickExpandingMembers(members, {
-  prices, asOf, industryByCik, priorRows = [], cachedCiks = new Set(), maxNew = 360, maxTotal = 750,
+  prices, asOf, industryByCik, priorRows = [], requiredRows = [], cachedCiks = new Set(), maxNew = 360, maxTotal = 750, rotate = true,
 }) {
   const closeDay = String(asOf).slice(0, 10);
-  const priorBySymbol = new Map(priorRows.map(row => [row.symbol, row]));
-  const priorCiks = new Set(priorRows.map(row => cikKey(row.cik)));
+  const priorBySymbol = new Map([...requiredRows,...priorRows].map(row => [tickerKey(row.symbol), row]));
+  const priorCiks = new Set([...priorBySymbol.values()].map(row => cikKey(row.cik)));
+  const requiredSymbols = new Set(requiredRows.map(row => tickerKey(row.symbol)));
   const preferredSics = new Set(priorRows.filter(row => row.status === 'candidate' || row.financialPassed).map(row => sicKey(row.sic)));
   const retained = [], groups = new Map(), unclassified = [];
   const counts = {matched: members.length, priced: 0, classified: 0, selected: 0, companyCount: 0, new: 0};
   const turnover = new Map();
   maxNew = Math.min(maxNew, 360);
   maxTotal = Math.min(maxTotal, 750);
+  const rotating = rotate && new Set(priorRows.map(row => cikKey(row.cik)).filter(Boolean)).size >= maxTotal;
+  const addToQueue = member => {
+    if (!member.sic) unclassified.push(member);
+    else {
+      if (!groups.has(member.sic)) groups.set(member.sic, []);
+      groups.get(member.sic).push(member);
+    }
+  };
 
   for (const stock of members) {
     const filing = industryByCik.get(stock.cik);
-    const previous = priorBySymbol.get(stock.symbol);
+    const previous = priorBySymbol.get(tickerKey(stock.symbol));
     const prior = cikKey(previous?.cik) === stock.cik ? previous : null;
     const sic = filing?.sic || sicKey(prior?.sic);
     const price = prices[stock.symbol] || prices[stock.symbol + '.US'];
@@ -133,14 +142,11 @@ export function pickExpandingMembers(members, {
     if (sic) counts.classified++;
     const member = {...stock, sic, industryEvidence: filing || null};
     const warm = cachedCiks.has(stock.cik) || priorCiks.has(stock.cik);
-    if (prior || (warm && priced)) {
-      retained.push({member, prior: Boolean(prior), priced});
-    } else if (priced && sic) {
-      if (!groups.has(sic)) groups.set(sic, []);
-      groups.get(sic).push(member);
-    } else if (priced) {
-      unclassified.push(member);
-    }
+    if (prior || (warm && priced && !rotating)) {
+      const required = Boolean(prior) && requiredSymbols.has(tickerKey(stock.symbol));
+      const protect = required || prior?.status === 'candidate' || prior?.financialPassed === true;
+      retained.push({member, required, protect, prior: Boolean(prior), priced});
+    } else if (priced) addToQueue(member);
   }
 
   const selected = [], companies = new Set(), selectedBySic = new Map();
@@ -153,12 +159,21 @@ export function pickExpandingMembers(members, {
     if (fresh) counts.new++;
   }
   const liquidityOrder = (a, b) => (turnover.get(b.symbol) || 0) - (turnover.get(a.symbol) || 0) || a.symbol.localeCompare(b.symbol);
-  retained.sort((a, b) => Number(b.prior) - Number(a.prior) || Number(b.priced) - Number(a.priced) || liquidityOrder(a.member, b.member));
-  for (const {member} of retained) include(member);
+  const isNew = member => !cachedCiks.has(member.cik) && !priorCiks.has(member.cik);
+  retained.sort((a, b) => Number(b.required) - Number(a.required) || Number(b.protect) - Number(a.protect) ||
+    Number(b.prior) - Number(a.prior) || Number(b.priced) - Number(a.priced) || liquidityOrder(a.member, b.member));
+  const outside = new Set([...groups.values()].flat().concat(unclassified).map(member => member.cik));
+  for (const {member} of retained) outside.delete(member.cik);
+  const reserve = rotating ? Math.min(maxNew, outside.size, Math.max(1, Math.floor(maxTotal * 0.08))) : 0;
+  const fallback = [];
+  for (const {member,protect} of retained) {
+    if (protect || selected.length < maxTotal - reserve) include(member);
+    else fallback.push(member);
+  }
 
   const queues = [...groups].map(([sic, stocks]) => {
     const unique = new Map();
-    for (const stock of stocks.sort(liquidityOrder)) {
+    for (const stock of stocks.sort((a,b)=>Number(isNew(b))-Number(isNew(a))||liquidityOrder(a,b))) {
       if (!companies.has(stock.cik) && !unique.has(stock.cik)) unique.set(stock.cik, stock);
     }
     return {sic, stocks: [...unique.values()]};
@@ -173,20 +188,25 @@ export function pickExpandingMembers(members, {
     const count = selectedBySic.get(group.sic) || 0;
     const take = Math.min(12 - count, group.stocks.length, maxNew - counts.new, maxTotal - selected.length);
     if (take <= 0 || count + take < 6) continue;
-    for (let index = 0; index < take; index++) include(group.stocks.shift(), true);
+    for (let index = 0; index < take; index++) {
+      const member=group.stocks.shift();
+      include(member,isNew(member));
+    }
   }
   let remaining = queues.filter(group => group.stocks.length);
   while (room() && remaining.length) {
     for (const group of remaining) {
       if (!room()) break;
-      include(group.stocks.shift(), true);
+      const member=group.stocks.shift();
+      include(member,isNew(member));
     }
     remaining = remaining.filter(group => group.stocks.length);
   }
-  for (const member of unclassified.sort(liquidityOrder)) {
+  for (const member of unclassified.sort((a,b)=>Number(isNew(b))-Number(isNew(a))||liquidityOrder(a,b))) {
     if (!room()) break;
-    include(member, true);
+    include(member,isNew(member));
   }
+  for (const member of fallback) include(member);
 
   counts.selected = selected.length;
   counts.companyCount = companies.size;
