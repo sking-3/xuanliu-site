@@ -8,7 +8,7 @@ import {createUSSelectionCache,publicSnapshot,renderUSChart} from '../server/us-
 import {trendExitVersion} from '../server/us-selection-engine.mjs';
 
 const bars=Array.from({length:130},(_,i)=>({date:new Date(Date.UTC(2026,0,i+1)).toISOString().slice(0,10),open:100+i/10,high:102+i/10,low:99+i/10,close:101+i/10,volume:1000+i}));
-const snapshot={schema:'books.us.selection.v1',asOf:bars.at(-1).date,generatedAt:'2026-11-26T10:00:00.000Z',source:{derivedPublic:true,rawPublic:false},short:{rows:[{symbol:'TEST',name:'Test company',trigger:114,invalidation:111,bars,markers:[{date:bars.at(-1).date,type:'B'}]}]},fundamentals:{rows:[{symbol:'TEST',metrics:{pe:12},companyFacts:{raw:'private'}}]},dca:{rows:[]}};
+const snapshot={schema:'books.us.selection.v1',asOf:bars.at(-1).date,generatedAt:'2026-11-26T10:00:00.000Z',source:{provider:'TickFlow',derivedPublic:true,rawPublic:false},short:{rows:[{symbol:'TEST',name:'Test company',asOf:bars.at(-1).date,close:bars.at(-1).close,trigger:114,invalidation:111,bars,markers:[{date:bars.at(-1).date,type:'B'}]}]},fundamentals:{rows:[{symbol:'TEST',metrics:{pe:12},companyFacts:{raw:'private'}}]},dca:{rows:[]}};
 test('public projection retains computed research and removes nested raw data',()=>{
   const result=publicSnapshot(snapshot);
   assert.equal(result.short.rows[0].bars,undefined);assert.equal(result.fundamentals.rows[0].companyFacts,undefined);
@@ -17,20 +17,42 @@ test('public projection retains computed research and removes nested raw data',(
   const privateData=publicSnapshot({...snapshot,source:{derivedPublic:false},market:{benchmarks:{SPY:{close:100}}},tracking:{rows:[{referenceClose:100}]}});
   assert.equal(privateData.market.benchmarks,undefined);assert.deepEqual(privateData.tracking.rows,[]);
 });
-test('chart window is trading-bar count and markers use their original dates',()=>{
-  const svg=renderUSChart(snapshot.short.rows[0],60);
-  assert.match(svg,/近60个交易日/);assert.ok(svg.includes(bars.at(-60).date));assert.ok(!svg.includes(bars[0].date));
-  assert.ok(svg.includes(`data-signal="B"><title>B 买入信号 ${bars.at(-1).date}</title>`));assert.match(svg,/前复权 · USD/);assert.equal(renderUSChart({bars:[]}),null);
+test('public quote metrics keep verified daily scope and distinguish turnover from its proxy',()=>{
+  const row=snapshot.short.rows[0],last=bars.at(-1),prior=bars.at(-2);
+  const exact={...row,symbol:'EXACT',bars:[...bars.slice(0,-1),{...last,amount:2941000}]};
+  const stale={...row,symbol:'STALE',trackingOnly:true,asOf:prior.date,close:prior.close,bars:bars.slice(0,-1)};
+  const gap={...row,symbol:'GAP',trackingOnly:true,bars:[...bars.slice(0,-2),last]};
+  const noVolume={...row,symbol:'NOVOL',trackingOnly:true,bars:[...bars.slice(0,-1),{...last,volume:0}]};
+  const data=publicSnapshot({...snapshot,short:{rows:[row,exact,stale,gap,noVolume]}}).short.rows;
+  const expected={asOf:snapshot.asOf,amount:last.close*last.volume,amountBasis:'close_times_provider_volume_proxy',changePercent:(last.close/prior.close-1)*100};
+  assert.deepEqual(data[0].quoteMetrics,expected);
+  assert.deepEqual(data[1].quoteMetrics,{...expected,amount:2941000,amountBasis:'provider_amount'});
+  assert.equal(data[2].quoteMetrics,null);
+  assert.deepEqual(data[3].quoteMetrics,{...expected,changePercent:null});
+  assert.deepEqual(data[4].quoteMetrics,{...expected,amount:null,amountBasis:null});
+  assert(data.every(row=>row.bars===undefined));
+  assert.equal(publicSnapshot({...snapshot,short:{rows:[gap]}}).short.rows[0].quoteMetrics.changePercent,null);
 });
-test('buy threshold and defense labels avoid each other and price ticks without moving the reference lines',()=>{
+test('chart window is trading-bar count and markers use their original dates',()=>{
+  const svg=renderUSChart(snapshot.short.rows[0],60,snapshot.source);
+  assert.match(svg,/近60个交易日/);assert.ok(svg.includes(bars.at(-60).date));assert.ok(!svg.includes(bars[0].date));
+  assert.ok(svg.includes(`data-signal="B"><title>B 突破观察记录 ${bars.at(-1).date}</title>`));
+  assert.match(svg,/viewBox="0 0 960 480" data-normalization="first-close-percent"/);
+  assert.match(svg,/前复权 · 窗口首日收盘为 0% · TickFlow/);assert.match(svg,/成交量 · 股/);
+  assert.equal(renderUSChart({bars:[]}),null);
+});
+test('observation labels stay separate without moving their true lines in both chart windows',()=>{
   const row={...snapshot.short.rows[0],trigger:110,invalidation:109.99};
-  const svg=renderUSChart(row,120);
-  const labels=[...svg.matchAll(/data-reference="(entry|defense)" data-price-y="([\d.]+)" data-label-y="([\d.]+)"/g)].map(([,kind,priceY,labelY])=>({kind,priceY:Number(priceY),labelY:Number(labelY)}));
-  assert.equal(labels.length,2);assert(Math.abs(labels[0].labelY-labels[1].labelY)>=28);
-  assert(Math.abs(labels[0].priceY-labels[1].priceY)<1,'close reference prices must retain their true chart positions');
-  for(const [,tickY]of svg.matchAll(/data-axis-label="price" x="[\d.]+" y="([\d.]+)"/g))for(const label of labels)assert(Math.abs(Number(tickY)-6-label.labelY)>=24);
-  assert.match(svg,/买入门槛 110/);assert.match(svg,/防守位 109\.99/);
-  assert.doesNotMatch(svg,/data-reference="[BS]"|data-signal="S"/);
+  for(const window of [60,120]){
+    const svg=renderUSChart(row,window);
+    const labels=[...svg.matchAll(/data-reference="(entry|defense)" data-price-y="([\d.]+)" data-label-y="([\d.]+)"/g)].map(([,kind,priceY,labelY])=>({kind,priceY:Number(priceY),labelY:Number(labelY)}));
+    assert.equal(labels.length,2);assert(Math.abs(labels[0].labelY-labels[1].labelY)>=28);
+    assert(Math.abs(labels[0].priceY-labels[1].priceY)<1,'close reference prices must retain their true chart positions');
+    assert.equal([...svg.matchAll(/data-axis-label="percent" x="74"/g)].length,5);
+    assert.match(svg,/B 突破观察价 110 USD/);assert.match(svg,/S 失效参考位 109\.99 USD/);
+    assert.doesNotMatch(svg,/data-reference="[BS]"|data-signal="S"|买入门槛|防守位/);
+    assert.doesNotMatch(svg,/<g data-reference="entry"[^>]*>[^]*?<rect[^]*?<\/g>/);
+  }
   assert.equal(row.trigger,110);assert.equal(row.invalidation,109.99);assert.equal(row.markers[0].date,bars.at(-1).date);
 });
 test('a recorded exit has its own candle and price while a legacy S remains a historical risk',()=>{
@@ -44,10 +66,10 @@ test('a recorded exit has its own candle and price while a legacy S remains a hi
   assert.equal(result.markers[0].date,oldDate);
   assert.equal(result.markers[1].type,'S');
   const svg=renderUSChart(row,120);
-  assert.ok(svg.includes(`data-signal="X"><title>X 风险记录 ${oldDate} · 110.1 USD · 历史防守位触及</title>`));
-  assert.ok(svg.includes(`data-signal="S"><title>S 卖出信号 ${exitDate} · 112.15 USD · 连续两个交易日收盘低于MA20</title>`));
+  assert.ok(svg.includes(`data-signal="X"><title>X 风险记录 ${oldDate} · 110.1 USD · 历史触及失效参考位</title>`));
+  assert.ok(svg.includes(`data-signal="S"><title>S 失效观察记录 ${exitDate} · 112.15 USD · 连续两个交易日收盘低于MA20</title>`));
   assert.equal([...svg.matchAll(/data-signal="S"/g)].length,1);
-  assert.match(svg,/买入门槛 112/);assert.match(svg,/防守位 108/);
+  assert.match(svg,/B 突破观察价 112 USD/);assert.match(svg,/S 失效参考位 108 USD/);
   assert.deepEqual(row,before);
 });
 test('a failed current task retains the completed snapshot and never starts collection',async()=>{

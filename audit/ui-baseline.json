@@ -365,11 +365,11 @@
       "versions": []
     },
     "us.html": {
-      "sha256": "90e19ff72f5eeb5c916b524fabb3872fb6c3ce07f145134c284a8d1b08b46024",
-      "bytes": 20552,
+      "sha256": "3a9434f74a824455b45603edd2c4caffa16302b580600eeb2ea8a7af1d7e3bfe",
+      "bytes": 22132,
       "versions": [],
-      "sourceSha256": "fefceb2e2d3418d2030a0a0e25555af869e7c043f93fb61a54cf08eec58081fe",
-      "change": "Show US selection research context and add the Finviz cross-check link."
+      "sourceSha256": "90e19ff72f5eeb5c916b524fabb3872fb6c3ce07f145134c284a8d1b08b46024",
+      "change": "Show the US shortlist as a sortable desktop table with a single stock detail pane."
     },
     "stock-workspace.js": {
       "sha256": "ba06ed4af22eac005374eaec82b420a3b4f86004244d1578de35df5390506ca7",

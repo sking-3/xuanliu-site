@@ -11,6 +11,12 @@
   const SCHEMA = 'books.us.selection.v1';
   const MODES = ['short', 'value', 'dca'];
   const shortResearchRules = { MOMENTUM_BURST: '短线动量突增', EP: '公告跳空观察' };
+  const shortStatusLabels = {
+    sold: '失效观察', invalidated: '条件失效', data_missing: '跟踪资料待核',
+    overextended: '超过观察上限', tracking: '突破后跟踪', watch: '等待触发', triggered: '突破观察价已越过'
+  };
+  const shortStatusOrder = Object.keys(shortStatusLabels);
+  const shortSortKeys = ['distance', 'amount', 'change', 'status'];
   const finite = Number.isFinite;
   const reasonText = reason => typeof reason === 'string' ? reason : reason.message;
   const modeRows = (snapshot, mode) => snapshot ? (mode === 'short' ? snapshot.short : mode === 'value' ? snapshot.fundamentals : snapshot.dca).rows : [];
@@ -28,6 +34,7 @@
   function initialState() {
     return {
       mode: 'short', search: '', strategy: '', pageSize: 'all', page: 1,
+      shortSort: { key: 'status', direction: 'descending' }, detailSymbol: null,
       minPrice: 5, minTurnover: 10, minStrength: 0, shortStatus: '',
       valuePe: 20, valueFcf: 4, valueDebt: 3, valueStatus: 'low_multiple',
       dcaFee: .2, dcaYears: 3, dcaStatus: 'candidate',
@@ -54,6 +61,34 @@
     if (row.status === 'B' || row.status === 'triggered') return 'triggered';
     if (row.status === 'overextended' || finite(row.close) && finite(row.maxEntry) && row.close > row.maxEntry) return 'overextended';
     return 'watch';
+  }
+
+  function shortReference(row) {
+    return row.trendPosition?.reference || { trigger: row.trigger, defense: row.invalidation, maxEntry: row.maxEntry };
+  }
+
+  function shortTableMetrics(row, asOf) {
+    const { trigger } = shortReference(row);
+    const quote = row.quoteMetrics?.asOf === asOf ? row.quoteMetrics : null;
+    return {
+      distance: row.asOf === asOf && finite(row.close) && row.close > 0 && finite(trigger) && trigger > 0 ? (row.close / trigger - 1) * 100 : null,
+      amount: finite(quote?.amount) && quote.amount > 0 ? quote.amount : null,
+      approximate: quote?.amountBasis === 'close_times_provider_volume_proxy',
+      change: finite(quote?.changePercent) ? quote.changePercent : null,
+      status: shortStatusOrder.indexOf(shortStatus(row))
+    };
+  }
+
+  function sortShortRows(rows, sort, asOf) {
+    const { key, direction } = sort;
+    const order = direction === 'ascending' ? 1 : -1;
+    return rows.map(row => {
+      const value = shortTableMetrics(row, asOf)[key];
+      return { row, value: key === 'distance' && value !== null ? Math.abs(value) : value };
+    }).sort((a, b) => {
+      if ((a.value === null) !== (b.value === null)) return a.value === null ? 1 : -1;
+      return (a.value - b.value) * order || a.row.symbol.localeCompare(b.row.symbol, 'en');
+    }).map(({ row }) => row);
   }
 
   function strategyKey(row, mode) {
@@ -121,6 +156,12 @@
     if (Math.abs(value) >= 1e9) return number(value / 1e9) + '十亿美元';
     if (Math.abs(value) >= 1e6) return number(value / 1e6) + '百万美元';
     return number(value) + '美元';
+  }
+
+  function compactAmount(amount) {
+    if (amount >= 1e8) return number(amount / 1e8) + ' 亿';
+    if (amount >= 1e4) return number(amount / 1e4) + ' 万';
+    return number(amount, 0);
   }
 
   function time(value) {
@@ -209,6 +250,7 @@
     const doc = env.document, host = doc.getElementById('us-selection');
     if (!host) return null;
     const state = initialState();
+    const desktop = env.matchMedia?.('(min-width: 1051px)');
     const get = id => doc.getElementById(id);
     const node = (tag, text, className) => {
       const element = doc.createElement(tag);
@@ -253,59 +295,50 @@
       if (!position?.entry) return null;
       const group = node('div', null, 'us-selection-tracking us-selection-trend-position');
       const fields = [
-        ['B 买入信号 · ' + time(position.entry.date), number(position.entry.price) + ' USD'],
-        ['持有交易日', finite(position.heldSessions) ? number(position.heldSessions, 0) + '日' : '待核']
+        ['突破记录 · ' + time(position.entry.date), number(position.entry.price) + ' USD'],
+        ['观察交易日', finite(position.heldSessions) ? number(position.heldSessions, 0) + '日' : '待核']
       ];
       if (position.state === 'sold' && position.exit) {
-        fields.push(['S 卖出信号 · ' + time(position.exit.date), number(position.exit.price) + ' USD']);
-        fields.push(['B 至 S 参考变化', percent(position.returnPercent, true)]);
+        fields.push(['失效记录 · ' + time(position.exit.date), number(position.exit.price) + ' USD']);
+        fields.push(['突破至失效参考变化', percent(position.returnPercent, true)]);
       } else {
         fields.push(['截至本批收盘参考变化', percent(position.returnPercent, true)]);
       }
       group.append(levels(fields));
-      if (position.exit?.reason) group.append(node('p', 'S 卖出依据 · ' + reasonText(position.exit.reason)));
-      if (position.state === 'data_missing') group.append(node('p', '持有路径数据不足，等待补齐后核验。'));
+      if (position.exit?.reason) group.append(node('p', '失效依据 · ' + reasonText(position.exit.reason)));
+      if (position.state === 'data_missing') group.append(node('p', '跟踪路径数据不足，等待补齐后核验。'));
       return group;
     }
 
     function followup(row) {
-      const group = node('div', null, 'us-selection-tracking');
       const tracking = row.triggerFollowup;
-      if (!tracking) {
-        group.append(node('p', 'B触发后跟踪尚未生成，等待任务更新。'));
-        return group;
-      }
-      if (tracking.status === 'not_triggered') {
-        group.append(node('p', 'B尚未触发，收益待形成。触发样本0条。'));
-        return group;
-      }
-      if (tracking.status === 'price_missing') {
-        group.append(node('p', 'B触发收盘价记录不足，收益与回撤待核。'));
-        return group;
-      }
+      const pending = !tracking ? '突破后跟踪尚未生成。' : tracking.status === 'not_triggered' ? '等待触发突破观察价。' :
+        tracking.status === 'price_missing' ? '触发收盘价记录不足，参考变化待核。' : '';
+      const group = node(pending ? 'div' : 'details', null, 'us-selection-tracking');
+      if (pending) { group.append(node('p', pending)); return group; }
       const items = [];
       for (const horizon of ['1', '2', '3', '5', '15']) {
         const result = tracking.horizons?.[horizon];
-        items.push(['B后' + horizon + '个交易日', result?.status === 'ready' ? percent(result.returnPercent, true) : result?.status === 'data_missing' ? '数据缺口' : '待形成']);
+        items.push(['触发后' + horizon + '个交易日', result?.status === 'ready' ? percent(result.returnPercent, true) : result?.status === 'data_missing' ? '数据缺口' : '待形成']);
       }
       const three = tracking.horizons?.['3'];
-      items.push(['B后3日最大不利变动', three?.status === 'ready' ? percent(three.maxAdversePercent, true) : '待形成']);
-      items.push(['B后3日收盘回撤', three?.status === 'ready' ? percent(three.maxCloseDrawdownPercent, true) : '待形成']);
-      items.push(['B后3日成熟样本', three?.status === 'ready' ? '1条' : '0条']);
-      group.append(node('p', 'B 后固定观察窗'), levels(items));
-      group.append(node('p', 'B触发收盘 ' + time(tracking.referenceDate) + ' · 参考价 ' + number(tracking.referenceClose) + ' USD · 确认时间 ' + time(tracking.firstSeenAt) + ' · 本条触发观察1条；非实际成交收益。'));
+      items.push(['3日最大不利变动', three?.status === 'ready' ? percent(three.maxAdversePercent, true) : '待形成']);
+      items.push(['3日收盘回撤', three?.status === 'ready' ? percent(three.maxCloseDrawdownPercent, true) : '待形成']);
+      items.push(['3日成熟样本', three?.status === 'ready' ? '1条' : '0条']);
+      group.append(node('summary', '突破后跟踪'), levels(items));
+      group.append(node('p', '触发收盘 ' + time(tracking.referenceDate) + ' · 参考价 ' + number(tracking.referenceClose) + ' USD · 确认时间 ' + time(tracking.firstSeenAt) + ' · 以收盘价计算观察变化。'));
       return group;
     }
 
     function observationReview(row) {
       const tracking = row.followup, details = node('details', null, 'us-selection-inline');
-      details.append(node('summary', '首次观察后复盘 · 非B触发口径'));
+      details.append(node('summary', '首次观察后复盘'));
       const items = [];
       for (const horizon of ['1', '2', '3', '5', '15']) {
         const result = tracking.horizons?.[horizon];
         items.push(['观察后' + horizon + '个交易日', result?.status === 'ready' ? percent(result.returnPercent, true) : result?.status === 'data_missing' ? '数据缺口' : '待形成']);
       }
-      details.append(levels(items), node('p', '首次观察日 ' + time(tracking.referenceDate) + ' · 观察收盘 ' + number(tracking.referenceClose) + ' USD · 本条观察1条；与B触发后的统计分开。'));
+      details.append(levels(items), node('p', '首次观察日 ' + time(tracking.referenceDate) + ' · 观察收盘 ' + number(tracking.referenceClose) + ' USD'));
       return details;
     }
 
@@ -318,19 +351,34 @@
       for (const window of [60, 120]) {
         const option = node('option', '近' + window + '个交易日'); option.value = String(window); select.append(option);
       }
-      const window = state.chartWindows[row.symbol] || 60; select.value = String(window); heading.append(select);
+      heading.append(select);
       const figure = node('figure', null, 'us-selection-chart');
-      const url = chartUrl(row.chartUrl, row.symbol, window), key = row.symbol + ':' + window;
-      if (url && !state.chartErrors[key]) {
+      let activeImage;
+      function draw(window) {
+        select.value = String(window);
+        const url = chartUrl(row.chartUrl, row.symbol, window), key = row.symbol + ':' + window;
+        activeImage = null;
+        if (!url || state.chartErrors[key]) {
+          renderChartError(figure, url ? '日K暂未读取成功，更新结果后可重新核对。' : '本批日K尚未生成；等待真实日线采集完成。');
+          return;
+        }
         const image = doc.createElement('img');
-        image.src = url; image.alt = (row.name || row.symbol) + '近' + window + '个交易日日K、均线与已记录的买卖信号';
-        image.loading = 'lazy'; image.decoding = 'async'; image.width = 960; image.height = 540;
+        image.src = url; image.alt = (row.name || row.symbol) + '近' + window + '个交易日日K、均线与观察价位';
+        image.loading = 'lazy'; image.decoding = 'async'; image.width = 960; image.height = 480;
         image.addEventListener('error', () => {
           state.chartErrors[key] = true;
-          renderChartError(figure);
+          if (activeImage === image) renderChartError(figure);
         }, { once: true });
-        figure.append(image, node('figcaption', 'B 买入信号 · S 卖出信号 · X 风险记录。虚线为买入门槛和防守位。'));
-      } else renderChartError(figure, url ? '日K暂未读取成功，更新结果后可重新核对。' : '本批日K尚未生成；等待真实日线采集完成。');
+        activeImage = image;
+        figure.replaceChildren(image, node('figcaption', 'B 突破记录 · S 失效记录 · X 风险记录。虚线为突破观察价和失效参考位。'));
+      }
+      draw(state.chartWindows[row.symbol] || 60);
+      select.addEventListener('change', () => {
+        const window = Number(select.value);
+        if (![60, 120].includes(window)) return;
+        state.chartWindows[row.symbol] = window;
+        draw(window);
+      });
       container.append(heading, figure);
       return container;
     }
@@ -385,10 +433,10 @@
 
     function shortCard(row) {
       const card = node('article', null, 'us-selection-result'); card.dataset.usSymbol = row.symbol;
-      const status = shortStatus(row), labels = { triggered: '本批出现 B', tracking: row.trendPosition ? 'B 后持有中' : 'B 后跟踪', sold: '已出现 S', data_missing: '持有数据待核', watch: '等待买入信号', overextended: '超过追价上限', invalidated: '条件失效' };
-      card.append(resultHeading(row, labels[status] + (row.qualified === true ? '' : ' · 未验证'), ['invalidated', 'sold'].includes(status) ? 'negative' : ['overextended', 'data_missing'].includes(status) ? 'warning' : null));
-      const reference = row.trendPosition?.reference || { trigger: row.trigger, defense: row.invalidation, maxEntry: row.maxEntry };
-      card.append(levels([['参考收盘 · USD', number(row.close)], ['买入门槛', number(reference.trigger)], ['防守位', number(reference.defense)], ['最高观察价', number(reference.maxEntry)]]));
+      const status = shortStatus(row);
+      card.append(resultHeading(row, shortStatusLabels[status] + (row.qualified === true ? '' : ' · 未验证'), ['invalidated', 'sold'].includes(status) ? 'negative' : ['overextended', 'data_missing'].includes(status) ? 'warning' : null));
+      const reference = shortReference(row);
+      card.append(levels([['参考收盘 · USD', number(row.close)], ['突破观察价', number(reference.trigger)], ['失效参考位', number(reference.defense)], ['最高观察价', number(reference.maxEntry)]]));
       const m = row.metrics || {};
       card.append(node('p', (row.label || row.rule || '规则待核') + ' · ' + (row.membership === 'new' ? '新入选' : row.membership === 'continuing' ? '持续观察' : '本批观察') + ' · 20日 ' + percent(m.return20Percent, true) + ' · 相对SPY ' + percent(m.excess20Percent, true) + ' · 量比 ' + number(m.rvol) + '倍', 'us-selection-reasons'));
       for (const hit of row.hits || []) {
@@ -627,8 +675,8 @@
       const coverage = finite(scope.covered) && finite(scope.expected) ? number(scope.covered, 0) + '/' + number(scope.expected, 0) + '只覆盖' : '';
       const breadth = finite(market.breadth?.percent) ? '站上MA20占比 ' + percent(market.breadth.percent) : '';
       const tracking = snapshot.tracking || {};
-      const samples = finite(tracking.observations) ? '累计观察' + number(tracking.observations, 0) + '条 · 观察后3日成熟' + number(tracking.matured3 || 0, 0) + '条 · B触发后3日成熟' + (finite(tracking.maturedTriggered3) ? number(tracking.maturedTriggered3, 0) + '条' : '待形成') : '';
-      const triggeredReturn = finite(tracking.meanTriggeredReturn3Percent) ? 'B后3日平均 ' + percent(tracking.meanTriggeredReturn3Percent, true) : '';
+      const samples = finite(tracking.observations) ? '累计观察' + number(tracking.observations, 0) + '条 · 观察后3日成熟' + number(tracking.matured3 || 0, 0) + '条 · 突破后3日成熟' + (finite(tracking.maturedTriggered3) ? number(tracking.maturedTriggered3, 0) + '条' : '待形成') : '';
+      const triggeredReturn = finite(tracking.meanTriggeredReturn3Percent) ? '突破后3日平均 ' + percent(tracking.meanTriggeredReturn3Percent, true) : '';
       get('us-short-context').textContent = [scope.name, coverage, '数据日 ' + time(snapshot.asOf), labels[market.regime], breadth, samples, triggeredReturn].filter(Boolean).join(' · ');
       const participation = market.breadth || {};
       const counts = snapshot.short.hitCounts || {};
@@ -675,31 +723,96 @@
       get('us-selection-source').textContent = parts.join(' · ') || '正在读取已完成批次；本页不会逐股扫描。';
     }
 
-    function renderResults() {
+    function resetShortTable() {
+      state.detailSymbol = null;
+      get('us-short-table').hidden = true;
+      get('us-short-rows').replaceChildren();
+      get('us-short-layout').dataset.detailOpen = 'false';
+      get('us-short-details').hidden = false;
+      get('us-short-close-detail').hidden = true;
+    }
+
+    function renderShortRows(target, rows, focusSymbol) {
+      if (!desktop?.matches) {
+        resetShortTable();
+        target.replaceChildren(...rows.map(shortCard));
+        return;
+      }
+      const selected = rows.find(row => row.symbol === state.detailSymbol);
+      state.detailSymbol = selected?.symbol ?? null;
+      get('us-short-table').hidden = false;
+      get('us-short-layout').dataset.detailOpen = String(Boolean(selected));
+      get('us-short-details').hidden = !selected;
+      get('us-short-close-detail').hidden = !selected;
+      for (const key of shortSortKeys) {
+        const header = get('us-short-th-' + key), active = state.shortSort.key === key;
+        if (active) header.setAttribute('aria-sort', state.shortSort.direction);
+        else header.removeAttribute('aria-sort');
+        get('us-short-arrow-' + key).textContent = active ? (state.shortSort.direction === 'ascending' ? '↑' : '↓') : '↕';
+      }
+      const focused = focusSymbol || doc.activeElement?.dataset?.usShortSymbol;
+      let focusButton;
+      const tableRows = rows.map(row => {
+        const tr = node('tr'), stock = node('th'), button = node('button');
+        const expanded = row.symbol === state.detailSymbol, { distance, amount, approximate, change } = shortTableMetrics(row, state.snapshot.asOf);
+        tr.dataset.selected = String(expanded);
+        stock.setAttribute('scope', 'row');
+        button.type = 'button'; button.dataset.usShortSymbol = row.symbol; button.title = row.name || row.symbol;
+        button.setAttribute('aria-expanded', String(expanded)); button.setAttribute('aria-controls', 'us-short-results');
+        button.append(node('span', row.name || row.symbol, 'us-short-stock-name'), node('span', row.symbol, 'us-short-symbol'));
+        button.addEventListener('click', () => {
+          state.detailSymbol = expanded ? null : row.symbol;
+          renderResults(row.symbol);
+        });
+        if (row.symbol === focused) focusButton = button;
+        stock.append(button);
+        const turnover = node('td', amount === null ? '—' : (approximate ? '约 ' : '') + compactAmount(amount));
+        if (amount !== null) turnover.title = number(amount) + ' 美元 · ' + (approximate ? '收盘价乘成交量估算' : '来源成交额');
+        const priceChange = node('td', change === null ? '—' : percent(change, true));
+        if (change !== null && change !== 0) priceChange.dataset.change = change > 0 ? 'up' : 'down';
+        tr.append(stock, node('td', distance === null ? '—' : percent(distance, true)), turnover, priceChange, node('td', shortStatusLabels[shortStatus(row)]));
+        return tr;
+      });
+      get('us-short-rows').replaceChildren(...tableRows);
+      if (selected) target.replaceChildren(shortCard(selected));
+      else target.replaceChildren();
+      focusButton?.focus({ preventScroll: true });
+    }
+
+    function renderResults(focusSymbol) {
       const mode = state.mode, target = get('us-' + mode + '-results');
       target.className = 'us-selection-results' + (mode === 'short' ? '' : ' us-selection-ledger');
       get('us-value-status').value = state.valueStatus;
       get('us-dca-status').value = state.dcaStatus;
       get('us-short-access').hidden = state.snapshot?.short.requiresAuth !== true;
       if (mode === 'value') renderSectors();
+      if (mode !== 'short' && state.snapshot?.short.requiresAuth === true) {
+        resetShortTable();
+        get('us-short-results').replaceChildren();
+      }
       if (!state.snapshot) {
+        if (mode === 'short') resetShortTable();
         empty(target, state.phase === 'loading' ? '正在读取已完成结果' : '结果暂未取得', state.error || '页面直接读取服务器批次，不在浏览器逐股扫描。');
         get('us-selection-count').textContent = state.phase === 'loading' ? '读取批次中' : '尚未取得可显示的批次';
         get('us-selection-pages').hidden = true;
         return;
       }
       if (mode === 'short' && state.snapshot.short.requiresAuth === true) {
+        resetShortTable();
         empty(target, '短线数据限定本人研究', '登录后可查看当前候选与日K；公开财报和长期ETF研究可直接切换查看。');
         get('us-selection-count').textContent = '本人研究需要登录';
         get('us-selection-pages').hidden = true;
         return;
       }
-      const rows = filterRows(state.snapshot, state), page = paginate(rows, state.pageSize, state.page);
+      const rows = filterRows(state.snapshot, state);
+      const ordered = mode === 'short' && desktop?.matches ? sortShortRows(rows, state.shortSort, state.snapshot.asOf) : rows;
+      const page = paginate(ordered, state.pageSize, state.page);
       state.page = page.page;
       const group = mode === 'short' ? state.snapshot.short : mode === 'value' ? state.snapshot.fundamentals : state.snapshot.dca;
       if (mode !== 'short') {
         target.replaceChildren(); renderReview(target, page);
       } else if (!rows.length) {
+        resetShortTable();
         const strategy = group.strategyStatus?.[state.strategy];
         const unavailable = group.status === 'source_pending' || group.status === 'unavailable' || strategy?.status === 'unavailable';
         const noHits = finite(group.hitCounts?.[state.strategy]) && group.hitCounts[state.strategy] === 0;
@@ -708,7 +821,7 @@
         else if (noHits) title = strategy?.status === 'partial' ? '已核验部分没有命中' : '本批没有命中';
         const message = group.reason || group.message || ((unavailable || noHits) && strategy?.reason) || (noHits ? '选择其他策略可查看本批候选。' : '可调整条件查看本批其他记录。');
         empty(target, title, message);
-      } else target.replaceChildren(...page.rows.map(mode === 'short' ? shortCard : mode === 'value' ? valueCard : dcaCard));
+      } else renderShortRows(target, page.rows, focusSymbol);
       get('us-selection-count').textContent = number(rows.length, 0) + '只符合本页条件 · 本批' + number(modeRows(state.snapshot, mode).length, 0) + '条记录';
       get('us-selection-pages').hidden = state.pageSize === 'all' || page.pages <= 1;
       get('us-selection-page').textContent = page.page + ' / ' + page.pages;
@@ -811,10 +924,20 @@
     for (const id of ['us-value-status', 'us-dca-status']) {
       const option = node('option', '未通过记录'); option.value = 'excluded'; get(id).append(option);
     }
-    host.addEventListener('change', event => {
-      if (!event.target.dataset.usChartWindow) return;
-      state.chartWindows[event.target.dataset.usChartWindow] = Number(event.target.value); renderResults();
+    for (const key of shortSortKeys) get('us-short-sort-' + key).addEventListener('click', () => {
+      const direction = state.shortSort.key === key ? (state.shortSort.direction === 'ascending' ? 'descending' : 'ascending') : (key === 'distance' ? 'ascending' : 'descending');
+      state.shortSort = { key, direction }; state.page = 1; renderResults();
     });
+    function closeShortDetail() {
+      const focusSymbol = state.detailSymbol;
+      state.detailSymbol = null; renderResults(focusSymbol);
+    }
+    get('us-short-close-detail').addEventListener('click', closeShortDetail);
+    get('us-short-layout').addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || !state.detailSymbol) return;
+      event.preventDefault(); closeShortDetail();
+    });
+    desktop?.addEventListener?.('change', () => { if (state.mode === 'short') renderResults(); });
     get('us-selection-prev').addEventListener('click', () => { state.page--; renderResults(); });
     get('us-selection-next').addEventListener('click', () => { state.page++; renderResults(); });
     get('us-selection-refresh').addEventListener('click', load);

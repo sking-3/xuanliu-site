@@ -144,6 +144,7 @@ class Element {
   append(...children) { this.children.push(...children); }
   replaceChildren(...children) { this.children = children; this._text = ''; }
   setAttribute(key, value) { this.attributes[key] = value; }
+  removeAttribute(key) { delete this.attributes[key]; }
   addEventListener(type, listener) { this.listeners[type] = listener; }
   focus() { this.focused = true; }
 }
@@ -239,23 +240,25 @@ async function stateFlow() {
   const visibleCopy = firstCard.children.filter(child => child.tagName !== 'details').map(child => child.textContent).join('');
   assert.ok(!visibleCopy.includes('普通股交易资格尚未独立核验'), 'repeated technical checks stay out of the main chart area');
   assert.ok(visibleCopy.includes('未验证'), 'the concise research qualification remains visible');
-  assert.ok(visibleCopy.includes('买入门槛'));
-  assert.ok(visibleCopy.includes('防守位'));
-  assert.ok(!visibleCopy.includes('S 卖出参考'));
-  assert.ok(firstCard.children.find(child => child.tagName === 'details').textContent.includes('普通股交易资格尚未独立核验'), 'technical checks remain available inside the existing details');
-  assert.ok(firstCard.children.find(child => child.tagName === 'details').textContent.includes('财报字段待核'), 'matched financial checks are preserved alongside the short-rule checks');
+  assert.ok(visibleCopy.includes('突破观察价'));
+  assert.ok(visibleCopy.includes('失效参考位'));
+  assert.doesNotMatch(visibleCopy, /买入门槛|卖出信号/);
+  const company = firstCard.children.find(child => child.tagName === 'details' && child.textContent.includes('公司、财报'));
+  assert.ok(company.textContent.includes('普通股交易资格尚未独立核验'), 'technical checks remain available inside the existing details');
+  assert.ok(company.textContent.includes('财报字段待核'), 'matched financial checks are preserved alongside the short-rule checks');
   const firstTracking = firstCard.children.find(child => child.className === 'us-selection-tracking');
-  assert.ok(firstTracking.textContent.includes('B后3个交易日+3%'));
-  assert.ok(firstTracking.textContent.includes('B后15个交易日待形成'));
+  assert.equal(firstTracking.tagName, 'details', 'fixed windows are available on demand');
+  assert.ok(firstTracking.textContent.includes('触发后3个交易日+3%'));
+  assert.ok(firstTracking.textContent.includes('触发后15个交易日待形成'));
   assert.ok(!firstTracking.textContent.includes('+99%'), 'first-observation return is not presented as a B-trigger return');
-  assert.ok(firstCard.textContent.includes('首次观察后复盘 · 非B触发口径'));
+  assert.ok(firstCard.textContent.includes('首次观察后复盘'));
   assert.ok(firstCard.textContent.includes('观察后1个交易日+99%'));
   const waitingCard = elements.get('us-short-results').children[1];
   const waitingTracking = waitingCard.children.find(child => child.className === 'us-selection-tracking');
-  assert.equal(waitingTracking.textContent, 'B尚未触发，收益待形成。触发样本0条。');
+  assert.equal(waitingTracking.textContent, '等待触发突破观察价。');
   assert.ok(!waitingTracking.textContent.includes('+77%'));
   assert.ok(elements.get('us-short-context').textContent.includes('观察后3日成熟2条'));
-  assert.ok(elements.get('us-short-context').textContent.includes('B触发后3日成熟1条'));
+  assert.ok(elements.get('us-short-context').textContent.includes('突破后3日成熟1条'));
   assert.deepEqual(requests, ['/api/us-selection/snapshot', '/api/us-selection/state']);
   const tracked = app.state.snapshot.short.rows[0];
   tracked.trendPosition = {
@@ -268,16 +271,16 @@ async function stateFlow() {
   elements.get('us-short-status').listeners.change({ target: { type: 'select-one', value: 'sold' } });
   const soldResults = elements.get('us-short-results');
   assert.equal(soldResults.children.length, 1, 'a sale remains visible after relative strength weakens');
-  assert.match(soldResults.textContent, /已出现 S.*买入门槛17\.5防守位16\.5/);
-  assert.match(soldResults.textContent, /B 买入信号 · 2026-11-2018 USD持有交易日3日S 卖出信号 · 2026-11-2519\.8 USDB 至 S 参考变化\+10%/);
-  assert.match(soldResults.textContent, /S 卖出依据 · 收盘低于防守结构.*B 后固定观察窗.*B后15个交易日待形成/);
+  assert.match(soldResults.textContent, /失效观察.*突破观察价17\.5失效参考位16\.5/);
+  assert.match(soldResults.textContent, /突破记录 · 2026-11-2018 USD观察交易日3日失效记录 · 2026-11-2519\.8 USD突破至失效参考变化\+10%/);
+  assert.match(soldResults.textContent, /失效依据 · 收盘低于防守结构.*突破后跟踪.*触发后15个交易日待形成/);
   tracked.trendPosition.state = 'data_missing';
   tracked.trendPosition.exit = null;
   tracked.close = null;
   elements.get('us-short-status').listeners.change({ target: { type: 'select-one', value: 'data_missing' } });
   assert.equal(soldResults.children.length, 1);
-  assert.match(soldResults.textContent, /持有数据待核.*持有路径数据不足/);
-  assert.doesNotMatch(soldResults.textContent, /S 卖出信号 · 2026/);
+  assert.match(soldResults.textContent, /跟踪资料待核.*跟踪路径数据不足/);
+  assert.doesNotMatch(soldResults.textContent, /失效记录 · 2026/);
   delete tracked.trendPosition;
   tracked.close = 281.34;
   tracked.metrics.excess20Percent = 5;
@@ -414,4 +417,79 @@ async function refreshRace() {
   assert.deepEqual(app.state.snapshot.short.rows, []);
 }
 
-stateFlow().then(refreshRace).catch(error => { console.error(error); process.exitCode = 1; });
+async function desktopFlow() {
+  const elements = new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(match => [match[1], new Element()]));
+  const get = id => elements.get(id);
+  const document = { getElementById: get, createElement: tag => new Element(tag) };
+  const display = { matches: true, addEventListener(type, listener) { this[type] = listener; } };
+  const data = structuredClone(snapshot);
+  const [first, second, third] = data.short.rows;
+  Object.assign(first, { asOf: data.asOf, trigger: 20.3, invalidation: 18,
+    chartUrl: '/api/us-selection/chart?symbol=FIRST&window=60',
+    quoteMetrics: { asOf: data.asOf, amount: 310e6, amountBasis: 'provider_amount', changePercent: 3.25 } });
+  second.metrics.excess20Percent = 1;
+  Object.assign(second, { asOf: '2026-11-24', trigger: 15,
+    quoteMetrics: { asOf: '2026-11-24', amount: 1e9, amountBasis: 'provider_amount', changePercent: 9 } });
+  Object.assign(third, { asOf: data.asOf, trigger: 12.1,
+    quoteMetrics: { asOf: data.asOf, amount: 1.1e6, amountBasis: 'close_times_provider_volume_proxy', changePercent: -1.25 } });
+  let requiresAuth = false;
+  const app = ui.mount({ document, setTimeout, clearTimeout, matchMedia(query) {
+    assert.equal(query, '(min-width: 1051px)'); return display;
+  }, fetch: async url => url.endsWith('/state') ? { ok: false } :
+    requiresAuth ? { ok: false, status: 401 } : { ok: true, json: async () => structuredClone(data) } });
+  await app.ready;
+  const table = get('us-short-rows'), detail = get('us-short-results'), pane = get('us-short-details'), close = get('us-short-close-detail');
+  const buttons = () => table.children.map(row => row.children[0].children[0]);
+  const codes = () => buttons().map(button => button.dataset.usShortSymbol);
+  const sort = key => get('us-short-sort-' + key).listeners.click();
+  assert.equal(get('us-short-table').hidden, false);
+  assert.equal(pane.hidden, true);
+  assert.equal(detail.children.length, 0, 'desktop list does not mount charts until a stock is selected');
+  assert.deepEqual(codes(), ['FIRST', 'SECOND', 'THIRD']);
+  assert.equal(get('us-short-th-status').attributes['aria-sort'], 'descending');
+  sort('amount');
+  assert.deepEqual(codes(), ['FIRST', 'THIRD', 'SECOND']);
+  assert.equal(get('us-short-th-status').attributes['aria-sort'], undefined);
+  assert.equal(table.children[0].children[2].textContent, '3.1 亿');
+  assert.equal(table.children[1].children[2].textContent, '约 110 万');
+  assert.match(table.children[1].children[2].title, /1,100,000.*收盘价乘成交量/);
+  assert.deepEqual(table.children[2].children.slice(1, 4).map(cell => cell.textContent), ['—', '—', '—'], 'stale quotes and distances stay unknown');
+  sort('amount');
+  assert.deepEqual(codes(), ['THIRD', 'FIRST', 'SECOND'], 'missing amount stays last even in ascending order');
+  sort('distance');
+  assert.deepEqual(codes(), ['THIRD', 'FIRST', 'SECOND'], 'distance uses the absolute gap and leaves stale rows last');
+  assert.equal(table.children[0].children[3].dataset.change, 'down');
+  buttons()[1].listeners.click();
+  assert.equal(pane.hidden, false);
+  assert.equal(detail.children.length, 1);
+  assert.equal(detail.children[0].dataset.usSymbol, 'FIRST');
+  assert.equal(buttons()[1].attributes['aria-expanded'], 'true');
+  assert.equal(get('us-short-layout').dataset.detailOpen, 'true');
+  const chart = detail.children[0].children.find(child => child.children.some(item => item.tagName === 'figure'));
+  const [heading, figure] = chart.children, window = heading.children[1];
+  window.value = '120'; window.listeners.change();
+  assert.match(figure.children[0].src, /window=120$/);
+  assert.equal(detail.children[0].children.includes(chart), true, 'changing the window updates the chart without remounting the pane');
+  let prevented = false;
+  get('us-short-layout').listeners.keydown({ key: 'Escape', preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.equal(pane.hidden, true);
+  assert.equal(buttons()[1].focused, true);
+  buttons()[1].listeners.click();
+  assert.match(detail.children[0].children.find(child => child.children.some(item => item.tagName === 'figure')).children[1].children[0].src, /window=120$/);
+  close.listeners.click();
+  assert.equal(detail.children.length, 0);
+  display.matches = false; display.change();
+  assert.equal(get('us-short-table').hidden, true);
+  assert.equal(table.children.length, 0);
+  assert.equal(detail.children.length, 3, 'narrow mode still uses the original card list');
+  display.matches = true; display.change();
+  buttons()[1].listeners.click();
+  requiresAuth = true;
+  await app.refresh();
+  assert.equal(table.children.length, 0, 'a newly private batch clears desktop table data');
+  assert.equal(get('us-short-table').hidden, true);
+  assert.match(detail.textContent, /登录/);
+}
+
+stateFlow().then(refreshRace).then(desktopFlow).catch(error => { console.error(error); process.exitCode = 1; });
