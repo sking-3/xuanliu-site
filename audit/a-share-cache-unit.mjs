@@ -56,6 +56,28 @@ test('public cache state observes first collection while missing results return5
   assert.equal(sourceCalls,0);assert.equal((await f.request('/api/research-control/state')).status,401);
   assert.equal(f.app.db.prepare("SELECT count(*) AS count FROM sqlite_master WHERE name='research_control_runs'").get().count,0);
 });
+test('shape overview is bound to the active same-source desk batch and keeps private features off the wire',async t=>{
+  const f=await fixture(t),sourceId='tickflow-free-forward-v1';
+  const batch={...lastSuccess,sourceId,completed:true,dataPolicy:{derivedPublic:true}};
+  const path='/api/a-share-daily/pattern-overview?generation='+generation;
+  writeJson(join(f.cache,'stock-desk-v1/current.json'),{schema:'books.a-share.desk.v1',generation,day:batch.day,asOf:batch.asOf,sourceId});
+  writeJson(join(f.cache,'generations',generation,'complete.json'),batch);
+  writeJson(join(f.cache,'private','generations',generation,'pattern-overview-v1.json'),{
+    schema:'books.a-share.pattern-overview.v1',generation,day:batch.day,asOf:batch.asOf,sourceId,computedAt:batch.finishedAt,
+    coverage:{total:batch.total,patternReady:1,similarityReady:1},patterns:[{id:'trend-up',label:'均线多头',status:'watch',matchCount:1}],
+    rows:[{code:'600519.SH',name:'示例',matches:{'trend-up':batch.day},similarity:{path:[1,2,3],preview:Array(12).fill([0,1,-1,0])}}]
+  });
+  const res=await f.request(path+'&pattern=trend-up');
+  assert.equal(res.status,200);
+  assert.equal(res.json().matches[0].code,'600519.SH');
+  assert.equal(res.json().matches[0].preview.length,12);
+  assert.equal(Object.hasOwn(res.json().matches[0],'similarity'),false);
+  assert.equal((await f.request(path+'&pattern=unknown')).status,400);
+  assert.equal((await f.request(path+'-changed')).status,400);
+  assert.equal((await f.request(path+'-1')).status,409);
+  writeJson(join(f.cache,'generations',generation,'complete.json'),{...batch,dataPolicy:{derivedPublic:false}});
+  assert.equal((await f.request(path)).status,404);
+});
 test('published cache preserves source dates and independent failed attempt without claiming fresh data',async t=>{
   const f=await fixture(t);f.publish();
   writeJson(join(f.cache,'status.json'),{...status,attempt:{...status.attempt,status:'failed',day:'2026-11-23',checked:8,error:'http_429'}});

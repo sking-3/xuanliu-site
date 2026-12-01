@@ -17,6 +17,9 @@ import {readHistoryLines} from './a-share-entry-precompute.mjs';
 import {createLimitLadder} from './a-share-limit-ladder.mjs';
 import {eventReview} from './a-share-event-review.mjs';
 import {readCandidateTurnover} from './a-share-turnover.mjs';
+import {precomputeAdaptiveMarketState,readAdaptiveMarketState} from './a-share-market-state.mjs';
+import {precomputePatternOverview} from './a-share-pattern-overview.mjs';
+import {createStrategyResearch} from './a-share-strategy-research.mjs';
 
 export const schema='books.a-share.desk.v1',directoryName='stock-desk-v1';
 const require=createRequire(import.meta.url),same=(a,b)=>['generation','sourceId','day','asOf'].every(key=>a?.[key]===b?.[key]);
@@ -189,6 +192,8 @@ export async function readStockDesk({dir,now=Date.now()}={}){
         const turnover=await readCandidateTurnover({dir,batch:complete,now}).catch(()=>null);
         view=enrichDecisionContext(view,context,position,analogues,now,turnover);
       }
+      const adaptiveState=await readAdaptiveMarketState({target,batch:marker,now}).catch(()=>null);
+      if(adaptiveState)view.marketContext={...view.marketContext,adaptiveState};
       try{
         const evidence=await readCardEvidence(target,marker);
         if(evidence){
@@ -310,6 +315,13 @@ export async function runStockDesk({dir,siteDir,now=Date.now,signal,onProgress=(
     const analogues=await precomputeDecisionAnalogues({historyFile,target,batch,position,now,signal,onProgress:progress});
     await progress({stage:'decision-context',checked:0,total:batch.total});
     await precomputeDecisionContext({dir,historyFile,target,batch,position,analogues,nextSessionDay:nextVerifiedSession(require(join(siteDir,'market-calendar.js')),batch.day),writeChart:writeIntradayCharts,now,signal,onProgress:progress});
+    const patternDirectory=join(dir,'private','generations',batch.generation);
+    const researchResults=await Promise.allSettled([
+      precomputeAdaptiveMarketState({dir,target,historyFile,batch,position,now,signal}),
+      precomputePatternOverview({directory:patternDirectory,historyFile,batch,patterns:require(join(siteDir,'screening/trend-patterns.js')),validationReport:await optional(join(target,'pattern-regimes.json')).catch(()=>null),createResearch:createStrategyResearch,now,signal})
+    ]);
+    signal?.throwIfAborted();
+    attempt.research=Object.fromEntries(researchResults.map((result,index)=>[['marketState','patternOverview'][index],result.status==='fulfilled'?{status:'ready'}:{status:'failed',reason:result.reason?.message||String(result.reason)}]));
     await progress({stage:'card-evidence',checked:0,total:batch.total,chartHistoryExcluded:watches.summary.chartHistoryExcluded||0});
     try{
       const evidence=await precomputeCardEvidence({target,historyFile,batch,position,institutions,now,signal,onProgress:progress});

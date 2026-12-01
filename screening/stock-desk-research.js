@@ -9,7 +9,7 @@
 })(globalThis,filters=>{
  const storageKey='books.stock-desk.research.v1',version=1,maxPresets=20,maxWatch=100;
  const phases=['close','a14'],strategies=['all','trend','short-term','institution','t-plan'];
- const sortKeys=['distance','amount','change','state'],sortDirections=['ascending','descending'];
+ const sortKeys=['priority','distance','amount','change','state'],sortDirections=['ascending','descending'];
  const localNote='方案与自选保存在当前浏览器。';
  const boardCodes={SH:/^(?:600|601|603|605)\d{3}$/,SZ:/^(?:000|001|002|003)\d{3}$/};
  const dateText=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'});

@@ -9,7 +9,8 @@ import {currentEntryDirectory} from './a-share-entry-current-precompute.mjs';
 import {entryPolicyVersion} from './a-share-entry-bars.mjs';
 import {entryValidationVersion} from './a-share-entry-validation.mjs';
 import {version as viprasolStudyVersion,familyId as viprasolFamilyId,definitions as viprasolRules,sourceCommit as viprasolSourceCommit} from './a-share-viprasol-study.mjs';
-import {readStockDesk,readA14Chart,readWorkbenchChart,readContextChart} from './a-share-desk.mjs';
+import {readStockDesk,readA14Chart,readWorkbenchChart,readContextChart,directoryName as deskDirectory,schema as deskSchema} from './a-share-desk.mjs';
+import {readPatternOverview} from './a-share-pattern-overview.mjs';
 import {readSelectionEvidence} from './a-share-symbol-evidence.mjs';
 import {readLiveSnapshot} from './a-share-live.mjs';
 import {readFilterEvidence} from './a-share-filter-evidence.mjs';
@@ -94,6 +95,29 @@ export function createAShareCache({directory,siteDir}){
       }
       const evidence=await readSelectionEvidence({dir:directory,siteDir,code,generation});
       reply(evidence.status==='batch_changed'?409:200,evidence);return true;
+    }
+    if(route==='pattern-overview'){
+      const generation=params.get('generation'),pattern=params.get('pattern'),code=params.get('code'),page=params.get('page');
+      if(!validQuery(params,['generation','pattern','code','page'])||!generationPattern.test(generation||'')||
+        pattern!==null&&!/^[a-z0-9-]{1,45}$/.test(pattern)||code!==null&&!/^\d{6}\.(SH|SZ)$/.test(code)||
+        page!==null&&!/^[1-9]\d{0,2}$/.test(page)){
+        reply(400,{error:'invalid_query'});return true;
+      }
+      try{
+        const marker=await readStoredJson(join(directory,deskDirectory,'current.json'));
+        if(marker.schema!==deskSchema||marker.generation!==generation){
+          reply(409,{error:'batch_changed'});return true;
+        }
+        const complete=(await generationDirectory(generation))?.completion;
+        if(complete?.dataPolicy?.derivedPublic!==true||!['day','sourceId','asOf'].every(key=>complete[key]===marker[key])){
+          reply(404,{error:'pattern_overview_not_published'});return true;
+        }
+        const value=await readPatternOverview({directory:join(directory,'private','generations',generation),batch:complete,pattern,code,page:page===null?1:Number(page)});
+        reply(value.status==='invalid_query'?400:200,value);
+      }catch(error){
+        reply(error.code==='ENOENT'?404:503,{error:'pattern_overview_unavailable'});
+      }
+      return true;
     }
     if(!['state','result','dataset','market','patterns','entries','entry-chart','coverage','entry-validation','signals','signal-chart','entry-current','entry-current-chart','viprasol-study','viprasol-current-chart','workbench','a14-chart','workbench-chart','context-chart'].includes(route)){reply(404,{error:'not_found'});return true;}
     const allowed=['state','workbench'].includes(route)?[]:route==='a14-chart'?['day','code','window']:route==='context-chart'?['generation','code','kind','window']:route==='result'?['mode','lookback','sampleSize','benchmark','generation']:route==='dataset'?['sampleSize','benchmark','generation']:['entries','signals'].includes(route)?['generation','code']:route==='entry-chart'?['generation','code','setup']:['signal-chart','workbench-chart'].includes(route)?['generation','code','window']:route==='entry-current-chart'?['generation','code','setup','window']:route==='viprasol-current-chart'?['generation','code','rule','window']:['generation'];

@@ -67,3 +67,12 @@ test('trigger state outranks qualification and ordering keeps representatives an
  assert.notEqual(sortCandidates(groups,'','ascending'),groups);
  assert.deepEqual(sortCandidates(groups,'','ascending'),groups);
 });
+
+test('research priority puts verification first and follows market ordering only within that tier',()=>{
+ const features={position:{strength:{return20Percentile:70},metrics:{atr14:1,volumeRatio20:1.5,rangePosition60Percent:20}}};
+ const item=(code,kind,qualified=false)=>group(row(code,{qualified,reference:{trigger:11,invalidation:10},research:{...features,plan:{kind}}}));
+ const groups=[item('600001.SH','range-support'),item('600002.SH','trend-pullback'),item('600003.SH','trend-continuation',true)];
+ assert.deepEqual(codes(sortCandidates(groups,'priority','descending',null,'mixed_or_transition')),['600003.SH','600001.SH','600002.SH']);
+ assert.deepEqual(codes(sortCandidates(groups,'priority','descending',null,'broad_uptrend')),['600003.SH','600002.SH','600001.SH']);
+ assert.equal(groups[1].row.qualified,false);
+});

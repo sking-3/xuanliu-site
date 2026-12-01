@@ -13,7 +13,7 @@
  const progressView=typeof module==='object'&&module.exports?require('./stock-desk-progress.js'):globalThis.BooksStockDeskProgress;
  const tableView=typeof module==='object'&&module.exports?require('./stock-desk-table.js'):globalThis.BooksStockDeskTable;
  const filterView=typeof module==='object'&&module.exports?require('./stock-desk-filters.js'):globalThis.BooksStockDeskFilters;
- const sortKeys=['distance','amount','change','state'];
+ const sortKeys=['priority','distance','amount','change','state'];
  const liveLabels={waiting:'等待首轮行情',ready:'已更新',partial:'部分股票缺报价',unavailable:'读取失败',restricted:'来源暂停',closed:'非交易时段',reserved:'14:00 复核进行中',stale:'报价已陈旧'};
  const contextKinds=['trend-pullback','trend-continuation','range-support','support-reclaim'];
  const eventKinds={repurchase:'回购',shareholder_increase:'股东增持',shareholder_decrease:'股东减持',research_visit:'机构调研'};
@@ -205,11 +205,11 @@
   }
   return [...merged.values()];
  }
- function groupRows(rows){
+ function groupRows(rows,preferVerified=false){
   const groups=new Map(),rank={triggered_B:0,near_B:1,watch:2};
   const distance=row=>finite(row.reference.trigger)&&row.reference.trigger>0?Math.abs(row.reference.close/row.reference.trigger-1):Infinity;
   for(const row of rows){if(!groups.has(row.code))groups.set(row.code,[]);groups.get(row.code).push(row);}
-  return [...groups.values()].map(values=>{values.sort((a,b)=>rank[a.state]-rank[b.state]||Number(b.qualified)-Number(a.qualified)||distance(a)-distance(b)||a.id.localeCompare(b.id));return {row:values[0],alternatives:values.slice(1)};});
+  return [...groups.values()].map(values=>{values.sort((a,b)=>(preferVerified?Number(b.qualified)-Number(a.qualified):0)||rank[a.state]-rank[b.state]||Number(b.qualified)-Number(a.qualified)||distance(a)-distance(b)||a.id.localeCompare(b.id));return {row:values[0],alternatives:values.slice(1)};});
  }
  const intradayClose=report=>Date.parse(report.day+'T15:00:00+08:00');
  function defaultPhase(reports,now){
@@ -238,12 +238,15 @@
   if(!el(''))return null;
   const now=options.now||Date.now,listeners=[];
   const desktop=env.matchMedia?.('(min-width:1051px)');
+  const hasPriority=Boolean(el('sort-priority'));
+  const insights=env.BooksStockDeskInsights?.mount(doc,options);
   const state={reports:{close:null,a14:null},slots:{close:{status:'unavailable'},a14:{status:'not_collected'}},institutions:{status:'not_collected',byCode:{}},phase:'close',phaseExplicit:false,tab:'candidates',pages:{candidates:1,tracking:1},strategy:'all',shape:'all',query:'',lookup:null,showPast:false,pastMode:'auto',sort:{key:'state',direction:'descending'},detailCode:null,progress:null,loading:false,error:null,readAt:null,a14Tracks:new Map(),cards:new Map(),expanded:new Map(),windows:new Map(),chartErrors:new Set()};
   state.watched=new Set();
   state.lookupEnabled=true;
   state.live={status:'waiting',snapshot:null,byCode:new Map(),readAt:null,enabled:true};
   state.combination={...filterView.defaults};
   state.filterEvidence={generation:null,status:'waiting',snapshot:null,nextRead:0};
+  if(hasPriority)state.sort.key='priority';
   const combinationFields={board:'board',sector:'sector','min-amount':'minAmountWan','max-deviation':'maxMa20Deviation','positive-profit':'positiveProfit','min-roe':'minRoe'};
   let filterRequest=null;
   let rowFocus=null;
@@ -551,13 +554,15 @@
   function renderTable(page,hasRows,quotes){
    const table=el('table'),tbody=el('table-rows');
    if(el('live-price'))el('live-price').hidden=!quotes;
+   if(hasPriority)el('sort-priority').disabled=state.phase==='a14';
    const basis=el('table-basis');
-   if(basis)basis.textContent=(quotes?'距离、成交额和涨幅采用本次盘中报价，状态沿用批次。':'距离、成交额、涨幅和状态采用所选批次。')+'距离按绝对值排序，正号表示已越过观察价。缺资料排在最后。';
+   if(basis)basis.textContent=(quotes?'距离、成交额和涨幅采用本次盘中报价，状态沿用批次。':'距离、成交额、涨幅和状态采用所选批次。')+'距离按绝对值排序，正号表示已越过观察价。缺资料排在最后。'+(hasPriority&&state.phase==='close'?'研究排序先分验证状态和策略，再比较同策略内的强弱、量能和风险。':'');
    table.hidden=!desktop?.matches||!hasRows;
    if(table.hidden){if(tbody.firstElementChild)tbody.replaceChildren();return;}
-   const {key,direction}=state.sort;
+   const {key,direction}=currentSort();
    for(const field of sortKeys){
     const th=el('th-'+field),selected=field===key;
+    if(!th)continue;
     if(selected)th.setAttribute('aria-sort',direction);else th.removeAttribute('aria-sort');
     el('arrow-'+field).textContent=selected?(direction==='ascending'?'↑':'↓'):'↕';
    }
@@ -570,6 +575,11 @@
     action.setAttribute('aria-expanded',String(expanded));action.setAttribute('aria-controls','stock-desk-results');
     action.append(text('span',row.code));action.addEventListener('click',()=>dispatch({type:'detail',value:row.code}));
     buttons.set(row.code,action);stock.append(action);tr.append(stock);
+    if(hasPriority){
+     const rank=tableView.candidatePriority(row);
+     const cell=text('td',rank.score===null?'—':rank.score.toFixed(0),'stock-desk-priority');
+     cell.append(text('small',rank.label));cell.title=rank.reason;tr.append(cell);
+    }
     const quote=quotes?.get(row.code);
     const {distance,amount,change}=tableView.candidateMetrics(row,quotes?quote||null:undefined);
     const values=[[distance,percent(distance)],[amount,amountText(amount)],[change,percent(change)]];
@@ -608,8 +618,12 @@
    });
    if(host.children.length!==cards.length||cards.some((node,index)=>host.children[index]!==node))host.replaceChildren(...cards);
   }
+  function currentSort(){
+   return state.phase==='a14'&&state.sort.key==='priority'?{key:'state',direction:'descending'}:state.sort;
+  }
   function renderCandidates(report,rows,stockCount,expired,hasPast,live){
-   const groups=groupRows(rows);
+   const sort=currentSort(),ranked=sort.key==='priority';
+   const groups=groupRows(rows,ranked);
    const intraday=state.phase==='a14';
    renderIntradayBatch(intraday?report:null);
    el('past').hidden=!hasPast;
@@ -619,7 +633,7 @@
    const archive=report&&state.showPast?report.day+(intraday?' 14:00':' 收盘')+'归档 · 条件已过期 · ':null;
    el('count').textContent=report?(archive??(intraday?'当前显示 ':''))+count:pendingResults();
    const quotes=state.live.enabled?live:null;
-   const page=pageRows('candidates',desktop?.matches?tableView.sortCandidates(groups,state.sort.key,state.sort.direction,quotes):groups);
+   const page=pageRows('candidates',desktop?.matches||ranked?tableView.sortCandidates(groups,sort.key,sort.direction,quotes,report?.marketContext?.adaptiveState?.direction):groups);
    const selected=desktop?.matches?page.find(group=>group.row.code===state.detailCode):null;
    if(!selected)state.detailCode=null;
    el('candidate-layout').dataset.detailOpen=String(!!selected);
@@ -789,6 +803,7 @@
    el('').dataset.state=state.loading?'loading':state.error?'error':report?'ready':'unavailable';
    el('date').textContent=report?'数据日 '+report.day:'数据日待核验';
    renderProgress();
+   insights?.setBatch(state.reports.close);
    el('status').textContent=report?(intraday?'14:00 复核批次'+(report.method?.partial?' · 报价覆盖不完整':''):'收盘批次 · '+new Set(report.current.map(row=>row.code)).size+' 只候选')+(slot.status!=='ready'?' · '+reasonFor(state.phase)+' 保留上次数据。':''):pendingResults();
    el('source').textContent=report?'来源 '+report.sourceId+' · '+(intraday&&report.current.length===0?'批次时点 ':'来源时点 ')+stamp(report.asOf)+' · 计算 '+stamp(report.computedAt)+' · 页面读取 '+stamp(state.readAt):pendingResults();
    if(intraday&&report?.method?.partial&&typeof report.method.reason==='string')el('source').textContent+=' · '+report.method.reason;
@@ -979,7 +994,7 @@
   listen(el('reset-filters'),'click',()=>{dispatch({type:'reset-filters'});el('query').focus();});
   listen(el('past'),'click',()=>dispatch({type:'past'}));
   if(el('live-toggle'))listen(el('live-toggle'),'change',()=>dispatch({type:'live',value:el('live-toggle').checked}));
-  for(const key of sortKeys)listen(el('sort-'+key),'click',()=>dispatch({type:'sort',value:key}));
+  for(const key of sortKeys)if(el('sort-'+key))listen(el('sort-'+key),'click',()=>dispatch({type:'sort',value:key}));
   listen(el('close-detail'),'click',()=>dispatch({type:'detail',value:null}));
   listen(el('details'),'keydown',event=>{if(event.key==='Escape'&&state.detailCode){event.preventDefault();dispatch({type:'detail',value:null});}});
   if(desktop)listen(desktop,'change',()=>{state.detailCode=null;render();});
@@ -999,7 +1014,7 @@
     if(applied&&filterView.hasFilters(state.combination))el('combination').open=true;
     return applied;
    },
-   destroy(){destroyed=true;stop();for(const remove of listeners)remove();state.cards.clear();}};
+   destroy(){destroyed=true;stop();insights?.destroy();for(const remove of listeners)remove();state.cards.clear();}};
  }
  return {schema,version,validate,validateReport,stockMatcher,selectRows,selectTracks,mergeTracking,groupRows,defaultPhase,observationLabel,mount};
 });
