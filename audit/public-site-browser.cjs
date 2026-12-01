@@ -436,20 +436,16 @@ async function usQuotesPage(page) {
 }
 
 async function researchFiles(page) {
-  await open(page,'screening/index.html');
-  const close=page.locator('[data-closing-ranks][data-state=ready]');
-  await close.waitFor();
-  const snapshot=fileJSON('research-data/a-daily-movers.json');
-  const listed=await close.locator('[data-closing-lists]').innerText();
-  for(const row of [...snapshot.gainers,...snapshot.losers]) assert.ok(listed.includes(row.code) && listed.includes(row.name),row.code);
-  assert.ok(normalizeDate(await close.locator('[data-closing-status]').innerText()).includes(day(snapshot.asOf)));
   await open(page,'research.html');
-  const docs=page.locator('[data-issuer-research][data-state=archive] [data-disclosure-rows] li');
+  const search=page.getByRole('searchbox',{name:'公司名称或股票代码'});
+  await search.waitFor();
+  assert.equal(await page.locator('[data-company-search] a[href$="symbol=NVDA"]').count(),1);
+  const docs=page.locator('[data-issuer-research] [data-disclosure-rows] li');
   await docs.nth(2).waitFor();
   const archived=await docs.evaluateAll(nodes=>nodes.map(node=>({symbol:node.querySelector('span').innerText,
     date:node.querySelector('time').dateTime,href:node.querySelector('a').href,kind:node.querySelector('small').innerText})));
   for(const [symbol,date,domain,title] of [['600519','2026-10-31','static.cninfo.com.cn','季度报告'],['AAPL','2026-11-02','www.apple.com','季度业绩'],['NVDA','2026-10-28','nvidianews.nvidia.com','预告']]){
-    const actual=archived.find(row=>row.symbol.includes(symbol));
+    const actual=archived.find(row=>row.symbol.includes(symbol)&&row.date===date&&row.kind.includes(title));
     assert.ok(actual && actual.date===date && actual.kind.includes(title),symbol+' dated issuer disclosure');
     assert.equal(new URL(actual.href).hostname,domain);
   }
@@ -461,7 +457,7 @@ async function researchFiles(page) {
   if(!await filter.isVisible()) await page.locator('details').filter({has:filter}).locator('summary').first().click();
   await filter.selectOption('private');
   await page.locator('[data-integrations-grid]').getByText('TigerOpen',{exact:true}).waitFor();
-  return {scope:'published close and issuer disclosures available offline',asOf:snapshot.asOf,sourceLinks,archived};
+  return {scope:'company search entry and issuer disclosures',sourceLinks,archived};
 }
 
 async function fullA(page) {

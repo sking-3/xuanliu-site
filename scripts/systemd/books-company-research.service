@@ -1,0 +1,18 @@
+[Unit]
+Description=Publish Books company research from local market and SEC archives
+After=books-vps.service
+
+[Service]
+Type=oneshot
+User=books
+Group=books
+WorkingDirectory=/opt/books/company-research
+ExecStart=/usr/bin/node /opt/books/company-research/scripts/publish-books-company-research.mjs --out /opt/books/site/research-data/company
+TimeoutStartSec=120
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ReadWritePaths=/opt/books/site/research-data/company
+MemoryMax=256M

@@ -195,9 +195,11 @@
       "versions": []
     },
     "company-dossier.html": {
-      "sha256": "6e9e5bdbc2176abfaed8978ec9e5f6ebf1a19af1a167454d4149430edad548dd",
-      "bytes": 7161,
-      "versions": []
+      "sha256": "f293ddc372a61fecdea7a7f16e34e61d9877c421a6726c412c41ff52d26e08d8",
+      "bytes": 8562,
+      "versions": [],
+      "sourceSha256": "6e9e5bdbc2176abfaed8978ec9e5f6ebf1a19af1a167454d4149430edad548dd",
+      "change": "Share ticker and name search and surface published company financials."
     },
     "content-materials.css": {
       "sha256": "3de2e45f635ae78b3dbaf537b99c124d5e3324b68f58173720fe474421bbbe86",
@@ -299,9 +301,11 @@
       "change": "Bind the updated quote strip stylesheet while keeping data, timestamps and pause behavior."
     },
     "research.html": {
-      "sha256": "15e1c8c91b97b2c4cc60adbaa1d2cf73b238c3a21a0eedbdf0daf49b1a5cd11e",
-      "bytes": 16396,
-      "versions": []
+      "sha256": "7e8f911a96eb49a425062bc1b9c9fc1c13ed4aa4ddf5b0f3c78ef7c4fb6392e7",
+      "bytes": 17369,
+      "versions": [],
+      "sourceSha256": "15e1c8c91b97b2c4cc60adbaa1d2cf73b238c3a21a0eedbdf0daf49b1a5cd11e",
+      "change": "Share ticker and name search and surface published company financials."
     },
     "screening/history.html": {
       "sha256": "358ea85c988d70b02f2a5d60ceb95316e23cfe97ad75b56d093b3adf95edb7d7",

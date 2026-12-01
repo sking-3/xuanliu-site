@@ -1,0 +1,31 @@
+.company-search{font-variant-numeric:tabular-nums}
+.company-search-home{max-width:52rem;margin:0 0 26px;padding:0 0 18px;border-bottom:1px solid var(--content-border,#dce3e4)}
+.company-search .company-search-form{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:end}
+.company-search-field{min-width:0}
+.company-search-field label{display:block;margin-bottom:5px;font-size:13px;font-weight:600}
+.company-search-field input{width:100%;min-height:43px;padding:8px 12px;border:1px solid var(--content-border,#c8d2d4);border-radius:6px;background:var(--surface,#fff);color:var(--content-text,#1b2d30);font:inherit}
+.company-search .company-search-form button{min-height:43px;padding:8px 16px;white-space:nowrap}
+.company-search :is(a,button,input):focus-visible{outline:2px solid var(--content-link,#25586a);outline-offset:3px}
+.company-search [hidden]{display:none!important}
+.company-search [data-company-search-status]{margin:9px 0 0;font-size:13px;color:var(--content-muted,#46585c)}
+.company-search-shortcuts{display:flex;flex-wrap:wrap;gap:6px 14px;margin:10px 0 0;font-size:13px}
+.company-search-shortcuts small{margin-inline-start:3px;color:var(--content-muted,#46585c)}
+.company-search-results{margin:9px 0 0;padding:0;list-style:none;border-top:1px solid var(--content-border,#dce3e4)}
+.company-search-results li{border-bottom:1px solid var(--content-border,#dce3e4)}
+.company-search-results a{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:3px 16px;padding:9px 2px;text-decoration:none}
+.company-search-results a:hover{text-decoration:underline}
+.company-search-results span{font-size:12px;color:var(--content-muted,#46585c)}
+
+.public-company-finance{font-variant-numeric:tabular-nums}
+.public-company-finance [hidden],#private-finance-section[hidden]{display:none!important}
+.public-company-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));gap:12px 18px;margin:14px 0 0}
+.public-company-metrics:empty{display:none}
+.public-company-metrics>div{border-top:1px solid var(--content-border,#dce3e4);padding-top:9px}
+.public-company-metrics dt{font-size:13px;color:var(--content-muted,#46585c)}
+.public-company-metrics dd{margin:4px 0 0;font-size:18px;font-weight:650}
+.company-private-summary{font-size:14px;padding:12px 16px;cursor:pointer}
+#private-finance form{margin-top:10px}
+.company-search #symbol-form.company-search-form{display:grid;width:100%}
+.dossier #public-finance-metrics{margin:14px 0 0;grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr))}
+.dossier #public-finance-metrics :is(dt,dd){padding:0;border:0;text-align:start}
+.dossier #public-finance-metrics dd{margin-top:4px;font-size:18px}

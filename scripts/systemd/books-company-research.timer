@@ -1,0 +1,11 @@
+[Unit]
+Description=Check locally published Books company research inputs twice an hour
+
+[Timer]
+OnActiveSec=15s
+AccuracySec=5s
+OnCalendar=*-*-* *:20,50:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
