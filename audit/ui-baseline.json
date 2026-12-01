@@ -365,11 +365,11 @@
       "versions": []
     },
     "us.html": {
-      "sha256": "6a773954156e5b004f9d2a5681b5136f174788721f4b21ffed85047dbf04bff0",
-      "bytes": 22132,
+      "sha256": "3acc1db81e3aa284d3999a903632267bffda6b653f7b70cf67e2493c0190f283",
+      "bytes": 22669,
       "versions": [],
-      "sourceSha256": "90e19ff72f5eeb5c916b524fabb3872fb6c3ce07f145134c284a8d1b08b46024",
-      "change": "Show the US shortlist as a sortable desktop table with a single stock detail pane."
+      "sourceSha256": "6a773954156e5b004f9d2a5681b5136f174788721f4b21ffed85047dbf04bff0",
+      "change": "Add point-in-time valuation history, same-industry rankings and closing price bands to US valuation research."
     },
     "stock-workspace.js": {
       "sha256": "ba06ed4af22eac005374eaec82b420a3b4f86004244d1578de35df5390506ca7",

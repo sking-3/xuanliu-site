@@ -95,6 +95,7 @@ assert.equal(ui.sourceUrl('https://www.sec.gov/Archives/'), 'https://www.sec.gov
 assert.ok(ui.taskParts({ status: 'collecting', processed: 50, expected: 200, phase: 'daily_bars', message: '采集中' }).includes('50/200'));
 assert.ok(ui.taskParts({ status: 'computing', progress: { processed: 3, total: 10, phase: 'tracking' } }).includes('阶段 后续跟踪'));
 assert.ok(ui.taskParts({ status: 'computing', phase: 'episodic_pivot' }).includes('阶段 核对跳空公告'));
+assert.ok(ui.taskParts({ status: 'computing', phase: 'valuation_history' }).includes('阶段 核对估值历史'));
 assert.ok(ui.taskParts({ status: 'error', error: 'HTTP 503' }).includes('失败原因 HTTP 503'));
 const idleParts = ui.taskParts({ status: 'idle', processed: 0, expected: 0, error: '保留旧失败记录' });
 assert.ok(idleParts.includes('任务 已有最新批次'));
@@ -339,6 +340,58 @@ async function stateFlow() {
   statusClick('trough_value');
   assert.match(review.textContent, /低谷中的相对低估.*PE 折价 33%.*市值／FCF 折价 37.5%/);
   assert.ok(!review.textContent.includes('UNKNOWN'), 'the trough opportunity view only shows qualified rows');
+  statusClick('de_rating');
+  assert.match(review.textContent, /估值下杀—.*估值下杀资料待核/);
+  assert.equal(elements.get('us-selection-count').textContent, '该项资料待核', 'older batches show missing evidence rather than zero selections');
+  const [low, expensive, unknown] = fundamentals.rows;
+  const asOf = app.state.snapshot.asOf;
+  const readyWindow = { status: 'ready', startDate: '2026-08-31', endDate: asOf, peChangePct: -22, priceChangePct: -5, earningsChangePct: 21, startPe: 15, endPe: 11.7, startReportPeriod: '2026-06-30', endReportPeriod: '2026-09-30', startFilingDate: '2026-08-01', endFilingDate: '2026-10-28' };
+  const history = peChangePct => ({ asOf, status: 'partial', windows: { 60: { ...readyWindow, peChangePct }, 120: { status: 'pending', reason: '资料缺失' } } });
+  fundamentals.valuationHistory = { asOf, status: 'partial', requested: 3, compared: 2, candidateCount: 2, thresholdPct: 20 };
+  fundamentals.sectors.leaderCounts = { businessLeaders: 1, priceLeaders: 1 };
+  low.valuationBasis = { priceBandUsd: '10_to_under_20', priceAsOf: asOf + 'T21:00:00Z' };
+  low.valuationHistory = history(-22);
+  low.sectorValue.peerDetails = [{ symbol: 'AAA', pe: 18, priceToFcf: 20, financialPeriod: '2026-09-30', sourceTime: '2026-10-28T12:30:00Z', filingUrl: 'https://www.sec.gov/Archives/edgar/data/12345/' }];
+  expensive.valuationBasis = { priceBandUsd: '50_or_more', priceAsOf: asOf + 'T21:00:00Z' };
+  expensive.valuationHistory = history(-38);
+  expensive.sectorValue = {
+    sector: 'Energy',
+    businessRank: { rank: 1, sampleCount: 6, qualifies: true, revenueTtm: 12e9, fcfTtm: 1.5e9, netMarginPct: 15, financialPeriod: '2026-09-30', sourceTime: '2026-10-27' },
+    priceRank: { rank: 3, sampleCount: 6, qualifies: true, industryExcess20Pp: 5, industryExcess60Pp: 11, spyExcess20Pp: 2, spyExcess60Pp: 7, dollarVolume20: 50e6 }
+  };
+  unknown.stale = true;
+  unknown.valuationHistory = history(-50);
+  unknown.valuationBasis = { priceBandUsd: '10_to_under_20', priceAsOf: '2026-11-24T21:00:00Z' };
+  const shown = () => review.children.filter(row => row.dataset.usSymbol).map(row => row.dataset.usSymbol);
+  statusClick('de_rating');
+  assert.equal(elements.get('us-value-status').value, 'de_rating');
+  assert.equal(elements.get('us-value-pe').disabled, true);
+  assert.deepEqual(shown(), ['EXPENSIVE', 'LOW'], 'largest same-batch compression first and stale rows ignored');
+  assert.match(review.textContent, /估值下杀2.*已比较 2／3 家.*-38%.*不复权股价变化.*中周期净利变化.*60／120 交易日估值对照.*120 日资料待核/);
+  assert.match(review.textContent, /同行对照 · 1／5 家.*AAA.*中周期 PE 18 倍.*财报期 2026-09-30/);
+  const priceBand = elements.get('us-value-price-band');
+  priceBand.listeners.change({ target: { type: 'select-one', value: '10_to_under_20' } });
+  assert.deepEqual(shown(), ['LOW']);
+  assert.match(review.textContent, /收盘股价 · 10 至不足 20 美元/);
+  priceBand.listeners.change({ target: { type: 'select-one', value: '' } });
+  statusClick('industry_leader');
+  assert.deepEqual(shown(), ['EXPENSIVE'], 'company leaders bypass valuation multiples');
+  assert.match(review.textContent, /行业龙头1.*第 1／6 家.*12十亿美元/);
+  const statusDropdown = elements.get('us-value-status');
+  statusDropdown.listeners.change({ target: { type: 'select-one', value: 'industry_strength' } });
+  assert.deepEqual(shown(), ['EXPENSIVE']);
+  assert.match(review.textContent, /行业领涨1.*第 3／6 家.*近20日相对同行\+5 个百分点.*近20／60日相对 SPY \+2 个百分点／\+7 个百分点/);
+  selector.listeners.change({ target: { value: 'Semiconductors' } });
+  assert.deepEqual(shown(), []);
+  assert.match(review.textContent, /当前筛选下没有记录/);
+  selector.listeners.change({ target: { value: '' } });
+  fundamentals.sectors.asOf = '2026-11-24';
+  statusClick('industry_strength');
+  assert.deepEqual(shown(), []);
+  assert.match(review.textContent, /行业领涨—.*行业领涨资料待核/);
+  fundamentals.sectors.asOf = asOf;
+  statusClick('trough_value');
+  assert.equal(elements.get('us-value-pe').disabled, false);
   const sectorButton = leading.children.find(child => child.tagName === 'article').children[0].children[0].children[0];
   elements.get('us-selection').listeners.click({ target: { closest: selector => selector === '[data-us-sector]' ? sectorButton : null } });
   assert.equal(app.state.strategy, 'Semiconductors');

@@ -216,8 +216,9 @@ function containsFiling(facts,accession) {
   return false;
 }
 
-export function evaluateCompany({stock,facts,submissions,price,now=Date.now(),parameters,readAt}) {
-  const cutoff=new Date(now).toISOString().slice(0,10),cik=String(stock.cik||'').padStart(10,'0');
+export function evaluateCompany({stock,facts,submissions,price,now=Date.now(),parameters,readAt,filingCutoff}) {
+  const clockDay=new Date(now).toISOString().slice(0,10);
+  const cutoff=validDay(filingCutoff)&&filingCutoff<clockDay?filingCutoff:clockDay,cik=String(stock.cik||'').padStart(10,'0');
   const filings=recentFilings(submissions).filter(row=>row.filed<=cutoff).sort((a,b)=>b.filed.localeCompare(a.filed)),latest=filings[0];
   const row={symbol:stock.symbol,name:submissions?.name||stock.name,kind:'stock',cik,industry:stock.industry||submissions?.sicDescription||null,status:'pending',financialPassed:false,valuationStatus:'pending',asOf:null,filedAt:latest?.filed||null,sourceTime:latest?.accepted||latest?.filed||null,sourceTimePrecision:latest?.accepted?'timestamp':'day',readAt,metrics:{},reasons:[],sources:[]};
   const source=reportSource(cik,latest);if(source)row.sources.push(source);
@@ -276,7 +277,8 @@ export function evaluateCompany({stock,facts,submissions,price,now=Date.now(),pa
   else if(latest?.accepted&&Date.parse(latest.accepted)>priceStamp)row.reasons.push(issue('price_before_latest_filing','价格早于最新财报公开时点，估值待新报价核验'));
   else if(profit?.value>0&&fcf>0){
     const cap=price.close*shares.val;row.metrics.pe=cap/profit.value;row.metrics.fcfYield=100*fcf/cap;row.metrics.normalizedPe=normalizedProfit>0?cap/normalizedProfit:null;row.metrics.normalizedFcfYield=normalizedFcf>0?100*normalizedFcf/cap:null;
-    row.valuationBasis={priceAsOf:price.asOf,priceSource:price.sourceId,shareCountAsOf:shares.end,shareCountTag:shares.tag,financialPeriod:anchor,marketCapIsEstimate:true};
+    const priceBandUsd=price.close<5?'under_5':price.close<10?'5_to_under_10':price.close<20?'10_to_under_20':price.close<50?'20_to_under_50':'50_or_more';
+    row.valuationBasis={priceBandUsd,priceAsOf:price.asOf,priceSource:price.sourceId,shareCountAsOf:shares.end,shareCountTag:shares.tag,financialPeriod:anchor,marketCapIsEstimate:true};
     if(Number.isFinite(row.metrics.normalizedPe)&&Number.isFinite(row.metrics.normalizedFcfYield))row.valuationStatus=row.metrics.normalizedPe<=parameters.maxNormalizedPe&&row.metrics.normalizedFcfYield>=parameters.minNormalizedFcfYield?'low_multiple':'not_low';
   }
   const unknown=row.reasons.some(item=>/pending|missing|stale|short/.test(item.code));

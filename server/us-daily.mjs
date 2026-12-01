@@ -11,6 +11,7 @@ import {createTickflowUSSource,dataPolicy,sourceId} from './us-tickflow.mjs';
 import {analyzeStock,buildSelection,latestSession,needsTrendHistory,validBars,createBreadthCounts,addBreadthStock} from './us-selection-engine.mjs';
 import {collectEpisodicCatalysts} from './us-episodic-pivot.mjs';
 import {sectorBenchmark,observeSectorPrice,evaluateSectorValue} from './us-sector-value.mjs';
+import {attachValuationHistory} from './us-valuation-history.mjs';
 
 const require=createRequire(import.meta.url),defaultSite=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 export const SCHEDULE='按America/New_York交易日历收盘后定时检查；具体时刻由timer安排，数据完成按批次校验；失败保留上次完成结果';
@@ -78,7 +79,8 @@ export async function runDaily(options={}){
    if([401,403,418,429,451].includes(response.status)){state.sourceHold={reason:'HTTP '+response.status,httpStatus:response.status,stoppedAt:new Date(now()).toISOString(),retryAfter:response.headers.get('retry-after')};throw Error('来源拒绝访问 HTTP '+response.status+'；停止，不自动重试');}
    return response;
   };
-  const provider=options.fromCache?await cachedProvider(directory,pointer,previousSnapshot):options.provider||createTickflowUSSource({request,now});
+  const quoteProvider=options.provider||createTickflowUSSource({request,now});
+  const provider=options.fromCache?await cachedProvider(directory,pointer,previousSnapshot):quoteProvider;
   state.collectionMode=options.fromCache?'from_cache':'tickflow_collection';
   await progress({status:'collecting',phase:'universe',covered:0,missing:0,candidates:0,countsAsOf:target.date,countsBasis:'current_collection',message:'读取来源美股目录'});
   const listed=await provider.universe();await atomicJson(join(batchDir,'universe.json.gz'),{...listed,sourceId});
@@ -148,7 +150,19 @@ export async function runDaily(options={}){
    if(latest.scope?.expansionFailed&&previous?.scope?.basis==='sec_exchange_listing_and_report_industry'){
     snapshot.fundamentals={...previous,status:'partial',scope:{...previous.scope,stale:true,expansionFailure:latest.scope.expansionFailure},lastAttemptAt:latest.lastAttemptAt,failures:latest.failures};
    }else{
-    snapshot.fundamentals=evaluateSectorValue(latest,{priceObservations:industryPrices,benchmark:industryReference,asOf:target.date,source});
+    const sectorResults=evaluateSectorValue(latest,{priceObservations:industryPrices,benchmark:industryReference,asOf:target.date,source});
+    const canReadNominal=(!options.fromCache||options.refreshValuationPrices)&&quoteProvider.nominalHistory;
+    if(!canReadNominal&&previous?.valuationHistory?.asOf===target.date&&!previous.scope?.stale&&!sectorResults.scope?.stale){
+      const actual=new Map(previous.rows.filter(row=>row.valuationHistory).map(row=>[row.cik+'|'+row.symbol,row.valuationHistory]));
+      snapshot.fundamentals={...sectorResults,valuationHistory:previous.valuationHistory,rows:sectorResults.rows.map(row=>{
+        const valuationHistory=actual.get(row.cik+'|'+row.symbol);
+        return valuationHistory?{...row,valuationHistory}:row;
+      })};
+    }else{
+      if(canReadNominal)await progress({phase:'valuation_history',message:'核对历史收盘估值'});
+      const loadQuotes=canReadNominal?stocks=>quoteProvider.nominalHistory(stocks,{...target,close:session.close}):null;
+      snapshot.fundamentals=await attachValuationHistory(sectorResults,{directory,reference,asOf:target.date,calendar,source,loadQuotes,signal:options.signal});
+    }
    }
   }
   state.fundamentalsStatus=snapshot.fundamentals?.status||'not_configured';state.dcaStatus=snapshot.dca?.status||'not_configured';
@@ -168,6 +182,6 @@ export async function runDaily(options={}){
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  const controller=new AbortController();for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>controller.abort(Error('US worker interrupted by '+signal)));
- const result=await runDaily({signal:controller.signal,force:process.argv.includes('--force'),fromCache:process.argv.includes('--from-cache'),onProgress:state=>process.stdout.write(JSON.stringify({status:state.status,phase:state.phase,processed:state.processed,expected:state.expected,message:state.message})+'\n')});
+ const result=await runDaily({signal:controller.signal,force:process.argv.includes('--force'),fromCache:process.argv.includes('--from-cache'),refreshValuationPrices:process.argv.includes('--refresh-valuation-prices'),onProgress:state=>process.stdout.write(JSON.stringify({status:state.status,phase:state.phase,processed:state.processed,expected:state.expected,message:state.message})+'\n')});
  if(['error','source_blocked'].includes(result.status))process.exitCode=1;
 }

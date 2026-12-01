@@ -30,13 +30,16 @@
   const sectorName = name => sectorNames[name] || name;
   const sectorLabels = { trough: '低谷条件成立', weak_price: '行情偏弱', weak_business: '经营承压', not_trough: '低谷条件未达', pending: '证据不足' };
   const sectorQualified = row => row.sectorValue?.state === 'confirmed_relative';
+  const valueViews = { de_rating: '估值下杀', industry_leader: '行业龙头', industry_strength: '行业领涨' };
+  const isValueView = status => Object.hasOwn(valueViews, status);
+  const priceBands = { under_5: '低于 5', '5_to_under_10': '5 至不足 10', '10_to_under_20': '10 至不足 20', '20_to_under_50': '20 至不足 50', '50_or_more': '50 及以上' };
 
   function initialState() {
     return {
       mode: 'short', search: '', strategy: '', pageSize: 'all', page: 1,
       shortSort: { key: 'status', direction: 'descending' }, detailSymbol: null,
       minPrice: 5, minTurnover: 10, minStrength: 0, shortStatus: '',
-      valuePe: 20, valueFcf: 4, valueDebt: 3, valueStatus: 'low_multiple',
+      valuePe: 20, valueFcf: 4, valueDebt: 3, valuePriceBand: '', valueStatus: 'low_multiple',
       dcaFee: .2, dcaYears: 3, dcaStatus: 'candidate',
       snapshot: null, progress: null, phase: 'loading', error: '', readAt: null,
       chartWindows: {}, chartErrors: {}, requestId: 0
@@ -95,8 +98,52 @@
     return mode === 'short' ? row.rule : mode === 'value' ? row.sectorValue?.sector || row.industry : row.kind;
   }
 
+  function batchPriceBand(row, snapshot) {
+    const basis = row.valuationBasis;
+    return snapshot.asOf && !snapshot.fundamentals.scope?.stale && !row.stale && typeof basis?.priceAsOf === 'string' &&
+      basis.priceAsOf.slice(0, 10) === snapshot.asOf && Object.hasOwn(priceBands, basis.priceBandUsd) ? basis.priceBandUsd : null;
+  }
+
+  function compressionWindows(row, asOf) {
+    if (!asOf || row.stale || row.valuationHistory?.asOf !== asOf) return [];
+    return [60, 120].flatMap(sessions => {
+      const evidence = row.valuationHistory.windows?.[sessions];
+      return evidence?.status === 'ready' && evidence.endDate === asOf && finite(evidence.peChangePct)
+        ? [{ sessions, ...evidence }] : [];
+    }).sort((a, b) => a.peChangePct - b.peChangePct);
+  }
+
+  function rankKey(view) {
+    return view === 'industry_leader' ? 'businessRank' : 'priceRank';
+  }
+
+  function valueViewSummary(snapshot, view) {
+    const { fundamentals, asOf } = snapshot || {};
+    if (!asOf || !fundamentals || fundamentals.scope?.stale) return null;
+    if (view === 'de_rating') {
+      const history = fundamentals.valuationHistory;
+      return history?.asOf === asOf ? {
+        count: history.compared > 0 ? history.candidateCount : null,
+        coverage: history.compared, total: history.requested, reason: history.reason,
+        threshold: finite(history.thresholdPct) ? history.thresholdPct : 20
+      } : null;
+    }
+    const sectors = fundamentals.sectors;
+    if (sectors?.asOf !== asOf || !sectors.leaderCounts) return null;
+    const business = view === 'industry_leader', key = rankKey(view);
+    const coverage = fundamentals.rows?.filter(row => !row.stale && finite(row.sectorValue?.[key]?.rank)).length;
+    return { count: coverage ? sectors.leaderCounts[business ? 'businessLeaders' : 'priceLeaders'] : null, coverage, reason: sectors.reason };
+  }
+
+  function sortValueView(rows, view, asOf) {
+    const rank = row => view === 'de_rating' ? compressionWindows(row, asOf)[0]?.peChangePct : row.sectorValue?.[rankKey(view)]?.rank;
+    return rows.slice().sort((a, b) => rank(a) - rank(b) || a.symbol.localeCompare(b.symbol, 'en'));
+  }
+
   function filterRows(snapshot, state) {
     const search = state.search.trim().toLocaleLowerCase();
+    const valueView = state.mode === 'value' && isValueView(state.valueStatus) ? state.valueStatus : null;
+    const summary = valueView ? valueViewSummary(snapshot, valueView) : null;
     return modeRows(snapshot, state.mode).filter(row => {
       if (search && !(row.symbol + ' ' + (row.name || '')).toLocaleLowerCase().includes(search)) return false;
       if (state.strategy && strategyKey(row, state.mode) !== state.strategy && !(state.mode === 'short' && row.hits?.some(hit => hit.rule === state.strategy))) return false;
@@ -111,6 +158,13 @@
         return !state.shortStatus || shortStatus(row) === state.shortStatus;
       }
       if (state.mode === 'value') {
+        if (state.valuePriceBand && batchPriceBand(row, snapshot) !== state.valuePriceBand) return false;
+        if (valueView) {
+          if (!(summary?.coverage > 0) || row.stale) return false;
+          if (valueView === 'de_rating') return compressionWindows(row, snapshot.asOf).some(window => window.peChangePct <= -summary.threshold);
+          const rank = row.sectorValue?.[rankKey(valueView)];
+          return rank?.qualifies === true && finite(rank.rank) && finite(rank.sampleCount) && rank.rank >= 1 && rank.rank <= rank.sampleCount;
+        }
         if (state.valueStatus === 'candidate' && row.financialPassed !== true) return false;
         if (state.valueStatus === 'pending') return row.status === 'pending';
         if (state.valueStatus === 'excluded') return row.status === 'excluded';
@@ -191,7 +245,7 @@
   function taskParts(task) {
     if (!task) return [];
     const names = { not_started: '尚未运行', collecting: '采集中', computing: '计算中', ready: '已完成', complete: '已完成', idle: '已有最新批次', waiting_source: '等待来源更新', source_pending: '等待可用来源', source_blocked: '来源已停止', error: '本轮失败' };
-    const phases = { universe: '读取名册', daily_bars: '日线采集', episodic_pivot: '核对跳空公告', tracking: '后续跟踪', fundamentals: '财报核对', complete: '完成' };
+    const phases = { universe: '读取名册', daily_bars: '日线采集', episodic_pivot: '核对跳空公告', tracking: '后续跟踪', fundamentals: '财报核对', valuation_history: '核对估值历史', complete: '完成' };
     const progress = task.progress && typeof task.progress === 'object' ? task.progress : task;
     const processed = finite(progress.processed) ? progress.processed : progress.completed;
     const total = finite(progress.total) ? progress.total : finite(progress.expected) ? progress.expected : task.expected;
@@ -469,6 +523,8 @@
       const evidence = node('div', null, 'us-value-evidence');
       const value = row.sectorValue;
       const facts = [];
+      const priceBand = batchPriceBand(row, state.snapshot);
+      if (priceBand) facts.push('收盘股价 · ' + priceBands[priceBand] + ' 美元');
       if (value?.sector) facts.push(sectorName(value.sector) + ' · ' + (sectorLabels[value.sectorState] || '景气待核'));
       if (value?.peerGroup && row.status === 'candidate') {
         const companyCount = value.peerGroup.memberCompanies;
@@ -485,13 +541,95 @@
       ])];
       if (reasons.length) evidence.append(node('p', reasons.join('。'), 'us-sector-note'));
       if (row.status === 'candidate' && !sectorQualified(row) && !value?.reasons?.length) evidence.append(node('p', '财务与低倍数门槛已通过，同业折价待核。', 'us-sector-note'));
-      if (value?.peerSymbols?.length) evidence.append(node('p', '可比样本 ' + value.peerSymbols.join('、'), 'us-sector-note'));
-      return researchRow(row, '估值研究', valueLabel(row), [
+      const peers = peerReview(row);
+      if (!peers && value?.peerSymbols?.length) evidence.append(node('p', '可比样本 ' + value.peerSymbols.join('、'), 'us-sector-note'));
+      const card = researchRow(row, '估值研究', valueLabel(row), [
         ['中周期PE', finite(m.normalizedPe) ? number(m.normalizedPe) + '倍' : '待核'],
         ['中周期FCF收益率', finite(m.normalizedFcfYield) ? percent(m.normalizedFcfYield) : '待核'],
         ['净负债／FCF', finite(m.netDebtToFcf) ? number(m.netDebtToFcf) + '倍' : '待核'],
         ['年度营收同比', finite(m.annualRevenueGrowthPct) ? percent(m.annualRevenueGrowthPct, true) : '待核']
       ], evidence);
+      if (peers) card.append(peers);
+      return card;
+    }
+
+    function peerReview(row) {
+      const sectors = state.snapshot.fundamentals.sectors, value = row.sectorValue;
+      if (!state.snapshot.asOf || row.stale || state.snapshot.fundamentals.scope?.stale || sectors?.asOf !== state.snapshot.asOf || !value?.peerDetails?.length) return null;
+      const details = node('details', null, 'us-selection-inline');
+      const list = node('ul');
+      for (const peer of value.peerDetails) {
+        const line = node('li', [
+          peer.symbol, '中周期 PE ' + number(peer.pe) + ' 倍', '市值／FCF ' + number(peer.priceToFcf) + ' 倍',
+          '财报期 ' + time(peer.financialPeriod), peer.sourceTime ? '披露 ' + time(peer.sourceTime) : ''
+        ].filter(Boolean).join(' · '));
+        const url = sourceUrl(peer.filingUrl);
+        if (url) {
+          const link = node('a', ' SEC 财报 ↗');
+          link.href = url; link.target = '_blank'; link.rel = 'noopener noreferrer';
+          line.append(link);
+        }
+        list.append(line);
+      }
+      const coverage = finite(value.peerCount) ? value.peerDetails.length + '／' + value.peerCount : String(value.peerDetails.length);
+      details.append(node('summary', '同行对照 · ' + coverage + ' 家'), list);
+      return details;
+    }
+
+    function valueBoardCard(row, view) {
+      const label = valueViews[view], asOf = state.snapshot.asOf;
+      const evidence = node('div', null, 'us-value-evidence');
+      const industry = row.sectorValue?.sector;
+      if (industry) evidence.append(node('p', sectorName(industry) + ' · 行情日 ' + time(asOf), 'us-sector-note'));
+      const priceBand = batchPriceBand(row, state.snapshot);
+      if (priceBand) evidence.append(node('p', '收盘股价 · ' + priceBands[priceBand] + ' 美元', 'us-sector-note'));
+      const asPp = value => finite(value) ? (value > 0 ? '+' : '') + number(value) + ' 个百分点' : '待核';
+      let items, details;
+      if (view === 'de_rating') {
+        const [strongest] = compressionWindows(row, asOf);
+        const dates = time(strongest.startDate) + ' 至 ' + time(strongest.endDate);
+        items = [
+          ['近' + strongest.sessions + '日中周期 PE 变化', percent(strongest.peChangePct, true)],
+          ['中周期 PE 对照', number(strongest.startPe) + ' → ' + number(strongest.endPe) + ' 倍'],
+          ['不复权股价变化', percent(strongest.priceChangePct, true)],
+          ['中周期净利变化', percent(strongest.earningsChangePct, true)]
+        ];
+        evidence.append(node('p', dates + ' · 按两端当时已公开的财报计算', 'us-sector-note'));
+        details = node('details', null, 'us-selection-inline');
+        details.append(node('summary', '60／120 交易日估值对照'));
+        for (const sessions of [60, 120]) {
+          const window = row.valuationHistory.windows?.[sessions];
+          if (window?.status === 'ready' && window.endDate === asOf) {
+            details.append(node('p', [
+              sessions + ' 日 ' + time(window.startDate) + ' 至 ' + time(window.endDate),
+              '中周期 PE ' + number(window.startPe) + ' → ' + number(window.endPe) + ' 倍',
+              'PE 变化 ' + percent(window.peChangePct, true), '股价 ' + percent(window.priceChangePct, true),
+              '中周期净利 ' + percent(window.earningsChangePct, true),
+              '财报期 ' + time(window.startReportPeriod) + ' → ' + time(window.endReportPeriod),
+              '披露日 ' + time(window.startFilingDate) + ' → ' + time(window.endFilingDate)
+            ].join(' · ')));
+          } else details.append(node('p', sessions + ' 日资料待核' + (window?.reason ? ' · ' + window.reason : '')));
+        }
+        const history = state.snapshot.fundamentals.valuationHistory, { quoteReadAt, factsReadAt } = row.valuationHistory;
+        const provenance = [history.priceSource, quoteReadAt ? '行情读取 ' + time(quoteReadAt) : '', history.financialSource, factsReadAt ? '财报读取 ' + time(factsReadAt) : ''].filter(Boolean);
+        if (provenance.length) details.append(node('p', provenance.join(' · '), 'us-sector-note'));
+      } else {
+        const rank = row.sectorValue[rankKey(view)];
+        const ranking = ['同行样本内排名', '第 ' + number(rank.rank, 0) + '／' + number(rank.sampleCount, 0) + ' 家'];
+        items = view === 'industry_leader' ? [
+          ranking, ['营业收入 · TTM', money(rank.revenueTtm)], ['自由现金流 · TTM', money(rank.fcfTtm)], ['净利率 · TTM', percent(rank.netMarginPct)]
+        ] : [
+          ranking, ['近20日相对同行', asPp(rank.industryExcess20Pp)], ['近60日相对同行', asPp(rank.industryExcess60Pp)], ['20日均成交额', money(rank.dollarVolume20)]
+        ];
+        evidence.append(node('p', view === 'industry_leader'
+          ? '同行排名按近12月营收 · 财报期 ' + time(rank.financialPeriod) + ' · 披露 ' + time(rank.sourceTime)
+          : '近20／60日相对 SPY ' + asPp(rank.spyExcess20Pp) + '／' + asPp(rank.spyExcess60Pp), 'us-sector-note'));
+      }
+      const card = researchRow(row, label, label + '观察', items, evidence, false);
+      if (details) card.append(details);
+      const peers = peerReview(row);
+      if (peers) card.append(peers);
+      return card;
     }
 
     function dcaCard(row) {
@@ -506,7 +644,7 @@
       ]);
     }
 
-    function researchRow(row, label, status, items, evidence) {
+    function researchRow(row, label, status, items, evidence, warn = row.status !== 'candidate') {
       const card = node('article', null, 'us-research-row'); card.dataset.usSymbol = row.symbol;
       const identity = node('header', null, 'us-research-identity');
       const title = row.nameZh || row.shortName || row.symbol;
@@ -515,7 +653,7 @@
       const name = node('p', row.name || row.symbol, 'us-research-name'); name.title = row.name || row.symbol;
       identity.append(heading, name);
       const badge = node('span', status, 'us-research-status');
-      if (row.status !== 'candidate') badge.dataset.tone = 'warning';
+      if (warn) badge.dataset.tone = 'warning';
       const etf = row.kind === 'etf', dates = etf ? '持仓资料 ' + time(row.asOf) + (finite(row.metrics?.portfolioPe) ? ' · 组合PE截至 ' + time(row.metrics.portfolioPeAsOf) : '') : '财报期／TTM截至 ' + time(row.asOf) + ' · 财报公开 ' + time(row.filedAt) + (row.valuationBasis?.priceAsOf ? ' · 估值日期 ' + time(row.valuationBasis.priceAsOf) : '');
       const details = etf ? etfDetails(row) : companyDetails(row);
       card.append(identity, levels(items), badge, node('p', dates, 'us-research-dates'));
@@ -543,6 +681,9 @@
         ['trough_value', '低谷折价', candidateCounts.troughOpportunities],
         ['relative_discount', '相对低估', candidateCounts.confirmedRelative]
       ] : [];
+      if (mode === 'value') {
+        for (const [view, label] of Object.entries(valueViews)) choices.push([view, label, valueViewSummary(state.snapshot, view)?.count]);
+      }
       choices.push([mode === 'value' ? 'low_multiple' : 'candidate', mode === 'value' ? '低倍数' : '条件通过', counts.candidate], ['pending', '待核', counts.pending], ['excluded', '未通过', counts.excluded], ['', '全部', counts.all]);
       for (const [value, label, count] of choices) {
         const button = node('button', label); button.type = 'button';
@@ -553,9 +694,16 @@
       return bar;
     }
 
-    function renderReview(target, page) {
+    function renderReview(target, page, board, summary, priceBandMissing) {
       const mode = state.mode, status = mode === 'value' ? state.valueStatus : state.dcaStatus;
-      target.append(reviewStatusBar(mode), node('p', ['low_multiple', 'candidate', 'relative_discount', 'trough_value'].includes(status) ? '当前名单应用所选数值条件。上方数量为本批总数。' : '浏览本批核验结果，可按产业或股票搜索。', 'us-review-scope'));
+      target.append(reviewStatusBar(mode));
+      if (board) {
+        const scope = status === 'de_rating' ? '近 60／120 交易日中周期 PE 压缩至少 ' + number(summary?.threshold ?? 20, 0) + '%'
+          : status === 'industry_leader' ? '同业近 12 个月营收居前，且净利、自由现金流为正'
+            : '短期领涨，近 20／60 日均跑赢同行样本与 SPY';
+        const coverage = summary?.coverage > 0 ? ' · 已比较 ' + number(summary.coverage, 0) + (finite(summary.total) ? '／' + number(summary.total, 0) : '') + ' 家' : '';
+        target.append(node('p', scope + coverage + (summary?.reason ? ' · ' + summary.reason : ''), 'us-review-scope'));
+      } else target.append(node('p', ['low_multiple', 'candidate', 'relative_discount', 'trough_value'].includes(status) ? '当前名单应用所选数值条件。上方数量为本批总数。' : '浏览本批核验结果，可按产业或股票搜索。', 'us-review-scope'));
       if (mode === 'value' && status === 'pending') {
         const counts = new Map();
         for (const row of filterRows(state.snapshot, state)) for (const gap of valueGaps(row)) counts.set(gap, (counts.get(gap) || 0) + 1);
@@ -563,11 +711,14 @@
         if (frequent.length) target.append(node('p', '主要待补项（可重叠） ' + frequent.join(' · '), 'us-review-scope'));
       }
       if (!page.rows.length) {
+        const boardMissing = board && !(summary?.coverage > 0);
         const block = node('div', null, 'us-selection-empty');
-        block.append(node('strong', '当前筛选下没有记录'), node('span', '可直接选择上方待核、未通过或全部，查看本批资料与原因。'));
+        if (boardMissing) block.append(node('strong', valueViews[status] + '资料待核'), node('span', '等待含同日核验资料的新批次。'));
+        else if (priceBandMissing) block.append(node('strong', '本批股价区间待核'), node('span', '可选择全部区间，查看本批已核验的记录。'));
+        else block.append(node('strong', '当前筛选下没有记录'), node('span', '可调整筛选，或切换上方研究范围查看本批资料。'));
         target.append(block); return;
       }
-      if (mode === 'value') { target.append(...page.rows.map(valueCard)); return; }
+      if (mode === 'value') { target.append(...page.rows.map(row => board ? valueBoardCard(row, status) : valueCard(row))); return; }
       for (const [kind, title] of [['etf', '基金定投'], ['stock', '个股长期观察']]) {
         const rows = page.rows.filter(row => row.kind === kind);
         if (!rows.length) continue;
@@ -781,11 +932,16 @@
 
     function renderResults(focusSymbol) {
       const mode = state.mode, target = get('us-' + mode + '-results');
+      const board = mode === 'value' && isValueView(state.valueStatus);
       target.className = 'us-selection-results' + (mode === 'short' ? '' : ' us-selection-ledger');
       get('us-value-status').value = state.valueStatus;
       get('us-dca-status').value = state.dcaStatus;
       get('us-short-access').hidden = state.snapshot?.short.requiresAuth !== true;
-      if (mode === 'value') renderSectors();
+      if (mode === 'value') {
+        for (const id of ['us-value-pe', 'us-value-fcf', 'us-value-debt']) get(id).disabled = board;
+        get('us-value-sectors').hidden = board;
+        if (!board) renderSectors();
+      }
       if (mode !== 'short' && state.snapshot?.short.requiresAuth === true) {
         resetShortTable();
         get('us-short-results').replaceChildren();
@@ -805,12 +961,15 @@
         return;
       }
       const rows = filterRows(state.snapshot, state);
-      const ordered = mode === 'short' && desktop?.matches ? sortShortRows(rows, state.shortSort, state.snapshot.asOf) : rows;
+      const summary = board ? valueViewSummary(state.snapshot, state.valueStatus) : null;
+      const priceBandMissing = mode === 'value' && state.valuePriceBand && !state.snapshot.fundamentals.rows.some(row => batchPriceBand(row, state.snapshot));
+      const ordered = mode === 'short' && desktop?.matches ? sortShortRows(rows, state.shortSort, state.snapshot.asOf)
+        : board ? sortValueView(rows, state.valueStatus, state.snapshot.asOf) : rows;
       const page = paginate(ordered, state.pageSize, state.page);
       state.page = page.page;
       const group = mode === 'short' ? state.snapshot.short : mode === 'value' ? state.snapshot.fundamentals : state.snapshot.dca;
       if (mode !== 'short') {
-        target.replaceChildren(); renderReview(target, page);
+        target.replaceChildren(); renderReview(target, page, board, summary, priceBandMissing);
       } else if (!rows.length) {
         resetShortTable();
         const strategy = group.strategyStatus?.[state.strategy];
@@ -822,7 +981,9 @@
         const message = group.reason || group.message || ((unavailable || noHits) && strategy?.reason) || (noHits ? '选择其他策略可查看本批候选。' : '可调整条件查看本批其他记录。');
         empty(target, title, message);
       } else renderShortRows(target, page.rows, focusSymbol);
-      get('us-selection-count').textContent = number(rows.length, 0) + '只符合本页条件 · 本批' + number(modeRows(state.snapshot, mode).length, 0) + '条记录';
+      get('us-selection-count').textContent = board && !(summary?.coverage > 0) ? '该项资料待核'
+        : priceBandMissing ? '股价区间待核'
+          : number(rows.length, 0) + '只符合本页条件 · 本批' + number(modeRows(state.snapshot, mode).length, 0) + '条记录';
       get('us-selection-pages').hidden = state.pageSize === 'all' || page.pages <= 1;
       get('us-selection-page').textContent = page.page + ' / ' + page.pages;
       get('us-selection-prev').disabled = page.page <= 1;
@@ -906,7 +1067,7 @@
     get('us-selection-page-size').addEventListener('change', event => { state.pageSize = event.target.value; state.page = 1; renderResults(); });
     const filters = {
       'us-min-price': 'minPrice', 'us-min-turnover': 'minTurnover', 'us-min-strength': 'minStrength', 'us-short-status': 'shortStatus',
-      'us-value-pe': 'valuePe', 'us-value-fcf': 'valueFcf', 'us-value-debt': 'valueDebt', 'us-value-status': 'valueStatus',
+      'us-value-pe': 'valuePe', 'us-value-fcf': 'valueFcf', 'us-value-debt': 'valueDebt', 'us-value-status': 'valueStatus', 'us-value-price-band': 'valuePriceBand',
       'us-dca-fee': 'dcaFee', 'us-dca-years': 'dcaYears', 'us-dca-status': 'dcaStatus'
     };
     for (const [id, property] of Object.entries(filters)) {

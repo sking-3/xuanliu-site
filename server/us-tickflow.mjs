@@ -40,19 +40,19 @@ export function createTickflowUSSource({request,now=Date.now}){
   const payload=await response.json();return {payload,fetchedAt:new Date(now()).toISOString()};
  }
  async function universe(){const {payload,fetchedAt}=await json(endpoint+'/exchanges/US/instruments?type=stock');return {...filterUniverse(payload),payload,fetchedAt};}
- async function history(stocks,{date,closeTime,close='160000'}){
+ async function history(stocks,{date,closeTime,close='160000'},{adjust='forward',count=500}={}){
   if(!Array.isArray(stocks)||stocks.length<1||stocks.length>50)throw Error('TickFlow US batch requires 1–50 instruments');
   const symbols=stocks.map(stock=>stock.providerSymbol||stock.symbol+'.US');
   if(symbols.some(symbol=>!/^[-A-Z0-9.]+\.US$/.test(symbol))||new Set(symbols).size!==symbols.length)throw Error('TickFlow US symbols are malformed or duplicated');
   const closeHour=Number(close.slice(0,2)),closeMinute=Number(close.slice(2,4));
   const endTime=Date.parse(closeTime)+(24-closeHour)*3600000-closeMinute*60000;
   const url=new URL(endpoint+'/klines/batch');
-  for(const [key,value] of Object.entries({symbols:symbols.join(','),period:'1d',count:'500',end_time:String(endTime),adjust:'forward'}))url.searchParams.set(key,value);
+  for(const [key,value] of Object.entries({symbols:symbols.join(','),period:'1d',count:String(count),end_time:String(endTime),adjust}))url.searchParams.set(key,value);
   const {payload,fetchedAt}=await json(url.href);
   if(!object(payload?.data))throw Error('TickFlow US batch has no data map');
   const result=new Map();
-  for(const stock of stocks){const key=stock.providerSymbol||stock.symbol+'.US',series=payload.data[key];result.set(stock.symbol,{bars:series?parseSeries(series,date):[],fetchedAt,sourceBarTime:series?.timestamp?.length?new Date(series.timestamp.at(-1)).toISOString():null,reason:series?null:'来源未返回该证券日线'});}
+  for(const stock of stocks){const key=stock.providerSymbol||stock.symbol+'.US',series=payload.data[key];result.set(stock.symbol,{bars:series?parseSeries(series,date):[],fetchedAt,adjustment:adjust,sourceBarTime:series?.timestamp?.length?new Date(series.timestamp.at(-1)).toISOString():null,reason:series?null:'来源未返回该证券日线'});}
   return result;
  }
- return {universe,history};
+ return {universe,history,nominalHistory:(stocks,target)=>history(stocks,target,{adjust:'none',count:121})};
 }

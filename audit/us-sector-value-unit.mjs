@@ -36,6 +36,14 @@ function evaluate(rows, priceObservations = new Map(rows.map(stock => [stock.sym
 test('sector price observations align 61 consecutive reference sessions and never fill gaps', () => {
   assert.equal(weakPrice.belowMa50, true);
   assert(Math.abs(weakPrice.return60Pct + 15) < 1e-10);
+  assert(Math.abs(weakPrice.return20Pct - (85 / 90 - 1) * 100) < 1e-10);
+  assert.equal(weakPrice.dollarVolume20, null);
+  const dollars = observeSectorPrice(reference.map(bar => ({...bar, amount: 1e7, volume: 2e5})), benchmark);
+  assert.equal(dollars.dollarVolume20, 1e7);
+  assert.equal(dollars.dollarVolumeBasis, 'provider_amount');
+  const proxy = observeSectorPrice(reference.map(bar => ({...bar, volume: 2e5})), benchmark);
+  assert.equal(proxy.dollarVolume20, 2e7);
+  assert.equal(proxy.dollarVolumeBasis, 'close_times_provider_volume_proxy');
   assert.equal(observeSectorPrice(reference.slice(1), benchmark), null);
   const wrongDay = reference.map((bar, index) => index === 2 ? {...bar, date: dates[1]} : bar);
   assert.equal(observeSectorPrice(wrongDay, benchmark), null);
@@ -64,6 +72,63 @@ test('trough and relative discounts both require source-backed evidence and coun
   assert.equal(item.fcfMultipleDiscountPct, 50);
   assert.equal(item.opportunity, true);
   assert.equal(result.rows[5].status, 'excluded');
+});
+
+test('same-close peer details remain available above the old low-multiple cut and never invent poor samples', () => {
+  const stocks = Array.from({length: 8}, (_, index) => row(index + 1, {
+    sources: [{name: 'SEC 10-Q', url: `https://www.sec.gov/Archives/edgar/data/${index}/latest.htm`}],
+  }));
+  stocks[0].sourceTime = '2026-11-25T22:00:00Z';
+  const result = evaluate([...stocks, {...stocks[2], symbol: 'TEST3.SECOND'}]);
+  const aboveThreshold = result.rows[1].sectorValue;
+  assert.equal(aboveThreshold.state, 'not_candidate');
+  assert.equal(aboveThreshold.peerCount, 6);
+  assert.equal(aboveThreshold.peerDetails.length, 5);
+  assert.equal(aboveThreshold.peerMedianPe, 20);
+  assert.equal(aboveThreshold.peDiscountPct, 0);
+  assert.deepEqual(aboveThreshold.peerDetails[0], {
+    symbol: 'TEST3', pe: 20, priceToFcf: 25, financialPeriod: '2026-09-30', sourceTime: '2026-10-30T22:00:00Z',
+    filingUrl: 'https://www.sec.gov/Archives/edgar/data/2/latest.htm',
+  });
+  assert(!aboveThreshold.peerSymbols.includes('TEST2'));
+  assert(!aboveThreshold.peerSymbols.includes('TEST1'));
+  assert(!aboveThreshold.peerSymbols.includes('TEST3.SECOND'));
+  assert.equal(result.sectors.candidateCounts.confirmedRelative, 0);
+});
+
+test('leadership is independently scoped to verified companies, with explicit profitability and price gates', () => {
+  const stocks = [1, 2, 3, 4, 5, 6].map(index => row(index, {
+    financialPassed: false,
+    metrics: {currency: 'USD', revenueTtm: 7 - index, netIncomeTtm: 1, fcfTtm: index === 1 ? -1 : 1},
+  }));
+  const prices = new Map(stocks.map((stock, index) => [stock.symbol, observeSectorPrice(dates.map((date, day) => ({
+    date, close: 100 + (2.8 - index) * day / 6, volume: index === 0 ? 10_000 : 200_000,
+  })), benchmark)]));
+  prices.set('DUPLICATE', prices.get('TEST2'));
+  prices.set('TEST7', prices.get('TEST1'));
+  const result = evaluate([...stocks, {...stocks[1], symbol: 'DUPLICATE'}, row(7, {stale: true})], prices);
+  const [unprofitable, second, third, fourth] = result.rows.map(stock => stock.sectorValue);
+  assert.equal(unprofitable.businessRank.rank, 1);
+  assert.equal(unprofitable.businessRank.qualifies, false);
+  assert.equal(second.businessRank.rank, 2);
+  assert.equal(second.businessRank.sampleCount, 6);
+  assert.equal(second.businessRank.qualifies, true);
+  assert.equal(second.businessRank.financialPeriod, '2026-09-30');
+  assert.equal(unprofitable.priceRank.qualifies, false);
+  assert.equal(second.priceRank.rank, 2);
+  assert.equal(second.priceRank.qualifies, true);
+  assert.equal(second.priceRank.sampleCount, 6);
+  assert(second.priceRank.industryExcess20Pp > 0);
+  assert(second.priceRank.spyExcess60Pp > 0);
+  assert.equal(second.priceRank.dollarVolumeBasis, 'close_times_provider_volume_proxy');
+  assert.equal(third.priceRank.qualifies, true);
+  assert.equal(fourth.priceRank.qualifies, false);
+  assert(result.rows.slice(-2).every(stock => stock.sectorValue.businessRank === null && stock.sectorValue.priceRank === null));
+  assert.equal(result.sectors.groups[0].businessSamples, 6);
+  assert.equal(result.sectors.groups[0].priceLeaderSamples, 6);
+  assert.deepEqual(result.sectors.leaderCounts, {businessLeaders: 2, priceLeaders: 2});
+  const insufficient = evaluate(stocks.slice(0, 4), prices);
+  assert(insufficient.rows.every(stock => stock.sectorValue.businessRank === null && stock.sectorValue.priceRank === null));
 });
 
 test('future filings, stale prices and other industries cannot supply missing peer observations', () => {
@@ -129,6 +194,8 @@ test('miscellaneous business services cannot establish industry troughs or compa
   assert.equal(result.rows[0].sectorValue.state, 'insufficient_peers');
   assert.equal(result.rows[0].sectorValue.peerCount, 0);
   assert.equal(result.rows[0].sectorValue.peerMedianPe, null);
+  assert.equal(result.rows[0].sectorValue.businessRank, null);
+  assert.equal(result.rows[0].sectorValue.priceRank, null);
   assert.equal(result.rows[0].status, 'candidate');
   assert.deepEqual(result.sectors.candidateCounts, {confirmedRelative: 0, troughOpportunities: 0});
 });
