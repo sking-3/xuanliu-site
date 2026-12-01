@@ -117,7 +117,9 @@ async function shell(page,route) {
     }
     assert.ok(await nav.locator('a[aria-current]').count()>=1,route+' active section');
     const targets=await nav.locator('a[href]').evaluateAll(links=>links.map(a=>a.href));
-    assert.equal(targets.length,7,route+' seven primary entrances');
+    const destinations=['index.html','screening/index.html','us.html','trader/index.html','research.html','academy/index.html','tools.html'];
+    if(route==='account.html') destinations.push('account.html');
+    assert.deepEqual(targets,destinations.map(destination=>new URL(destination,base).href),route+' primary entrances');
     const shortcuts=page.locator('.books-shortcuts');
     await shortcuts.waitFor();
     const quick=await shortcuts.locator('a').evaluateAll(links=>links.map(a=>new URL(a.href).pathname).sort());

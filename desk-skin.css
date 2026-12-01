@@ -51,6 +51,7 @@ body.books-shell {
 }
 .books-shell .books-brand { color: var(--desk-ink); }
 .books-shell .books-nav { gap: 4px; margin-top: 14px; }
+.books-shell .books-nav > a[href="../../screening/history.html"] { display: none; }
 .books-shell .books-nav a { padding-inline: 4px; border-radius: 4px; color: var(--desk-muted); }
 .books-shell .books-nav a:hover { background-color: var(--desk-fill); color: var(--desk-ink); }
 .books-shell .books-nav a:is([aria-current=page],[aria-current=location]) {

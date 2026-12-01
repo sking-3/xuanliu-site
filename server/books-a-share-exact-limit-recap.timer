@@ -1,0 +1,11 @@
+[Unit]
+Description=Books same-day A-share limit recap after the close roster is published
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 17:05:00 Asia/Shanghai
+OnCalendar=Mon..Fri *-*-* 21:05:00 Asia/Shanghai
+Persistent=true
+Unit=books-a-share-exact-limit-recap.service
+
+[Install]
+WantedBy=timers.target

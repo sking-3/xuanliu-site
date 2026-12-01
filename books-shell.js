@@ -27,11 +27,14 @@
     '美股选股': { label: '美股选股', key: 'us', path: 'M4 19h16M6 16V9m6 7V4m6 12v-6M4 6l4-3' },
     '带单员广场': { label: '带单广场', key: 'traders', path: 'M15 20v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2M9 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7M17 4a3 3 0 0 1 0 6m1 4a4 4 0 0 1 3 4v2' },
     '公司研究': { label: '公司研究', key: 'companies', path: 'M5 21V4h10v17M15 10h4v11M3 21h18M8 8h4M8 12h4M8 16h4' },
-    '历史研究': { label: '历史研究', key: 'history', path: 'M3 11a9 9 0 1 1 2.5 7M3 4v7h7M12 7v5l3 2' },
     '交易员研习': { label: '交易员研习', key: 'library', path: 'M4 4h6a3 3 0 0 1 3 3v14a4 4 0 0 0-4-2H4zM13 7a3 3 0 0 1 3-3h5v15h-5a3 3 0 0 0-3 2' },
     '研究工具': { label: '研究工具', key: 'tools', path: 'M4 6h16M4 18h16M8 3v6m8 6v6M4 12h16M15 9v6' },
   };
   nav.querySelectorAll('a').forEach((link) => {
+    if (link.getAttribute('href') === '../../screening/history.html') {
+      link.remove();
+      return;
+    }
     const name = link.textContent.trim();
     const item = navigation[name];
     if (!item || link.querySelector('.books-nav-icon')) return;

@@ -1,0 +1,15 @@
+[Unit]
+Description=Books A-share close limit recap from source quotes
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=books
+Group=books
+WorkingDirectory=/opt/books/app
+Environment=BOOKS_SITE_DIR=/opt/books/site
+Environment=BOOKS_A_SHARE_DIR=/var/lib/books/a-share-daily
+ExecStart=/usr/bin/node /opt/books/app/a-share-exact-limit-recap.mjs
+TimeoutStartSec=15min
+Nice=10

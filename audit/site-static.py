@@ -14,9 +14,10 @@ def check(ok,msg):
 
 excluded_dirs={'_source','private-follow','control','node_modules','audit','.git','work'}
 pages=sorted(p for p in root.rglob('*.html') if not excluded_dirs.intersection(p.relative_to(root).parts))
-nav_destinations=[('市场总览','index.html'),('A股选股','screening/index.html'),('美股选股','us.html'),('带单员广场','trader/index.html'),('公司研究','research.html'),('历史研究','screening/history.html'),('交易员研习','academy/index.html'),('研究工具','tools.html')]
+nav_destinations=[('市场总览','index.html'),('A股选股','screening/index.html'),('美股选股','us.html'),('带单员广场','trader/index.html'),('公司研究','research.html'),('交易员研习','academy/index.html'),('研究工具','tools.html')]
 ui_baseline=json.loads((root/'audit/ui-baseline.json').read_text())['files']
 source_manifest=json.loads((root/'academy/source-manifest.json').read_text())
+legacy_reader_pages={f'academy/{slug}/index.html' for slug in source_manifest['readers'] if slug!='laoemo'}
 check(source_manifest['repository']=='suoha888/Trader-Archives' and source_manifest['commit']=='5e18e9a752719264508dc00be093e75c8b7f1824','reader runtime assets retain the published pinned upstream')
 source_assets={}
 for record in source_manifest['files']:
@@ -77,6 +78,10 @@ for p in pages:
  navs=tree.xpath('//nav[contains(concat(" ",normalize-space(@class)," ")," books-nav ")]')
  check(len(navs)==1,f'{p}: one shared navigation landmark')
  links=navs[0].xpath('.//a')
+ if str(p.relative_to(root)) in legacy_reader_pages:
+  retired=navs[0].xpath('./a[@href="../../screening/history.html" and normalize-space(.)="历史研究" and not(@aria-current)]')
+  check(len(retired)<=1 and (not retired or bool(tree.xpath('//link[contains(@href,"/desk-skin.css?")]'))),f'{p}: legacy reader navigation has the shared no-script stylesheet')
+  links=[a for a in links if a not in retired]
  check([(a.text_content().strip(),str((p.parent/urlsplit(a.get('href')).path).resolve().relative_to(root))) for a in links]==nav_destinations+([("账户中心","account.html")] if p==root/"account.html" else []),f'{p}: common navigation names and destinations remain aligned')
  check(len(navs[0].xpath('.//a[@aria-current="page" or @aria-current="location"]'))==1,f'{p}: one active navigation destination')
  for name in ('books-shell.js','books-ui.css'):
@@ -225,6 +230,14 @@ check(not trader_page.xpath('//*[@id="import-trigger" or @id="export-records" or
 check(not trader_page.xpath('//script[contains(@src,"okx-import.js")]'), 'trader page does not load the offline file adapter')
 check('导入' not in trader_page.text_content() and '导出' not in trader_page.text_content(), 'trader page contains no removed import/export instructions')
 check('本页无外部请求' not in (root/'screening/history.html').read_text(),'External source disclosure correct')
+old_archive=html.fromstring((root/'screening/history.html').read_text())
+old_sample=old_archive.xpath('//section[@aria-labelledby="archive-sample-title"]')[0]
+research_archive=html.fromstring((root/'research.html').read_text()).xpath('//*[@id="historical-sample"]')[0]
+check(bool(old_archive.xpath('//nav[contains(concat(" ",normalize-space(@class)," ")," books-nav ")]/a[@aria-current="location" and @href="../research.html"]')),'legacy archive belongs to Company Research')
+check(bool(old_archive.xpath('//a[@href="../research.html#historical-sample"]')),'legacy archive points to the Company Research sample')
+for selector in ('.//h2/text()','.//time/@datetime','.//dl//dt/text()','.//dl//dd/text()','./p/text()'):
+ expected=old_sample.xpath(selector)
+ check(bool(expected) and expected==research_archive.xpath(selector),'Company Research preserves the dated archive evidence')
 check('"showChart":false' in (root/'index.html').read_text(),'Home compact market cards preserved')
 # The navigation is intentionally restyled; validate shared semantics and compact
 # sizing, while protecting the independent ticker behavior from incidental edits.

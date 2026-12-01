@@ -18,6 +18,9 @@ function test(mobileInitially, currentType = 'page', headStartup = false, withSh
       if(child.parentElement){const siblings=child.parentElement.children;siblings.splice(siblings.indexOf(child),1);}
       child.parentElement=this;this.children.push(child);return child;
     },
+    remove(){
+      const siblings=this.parentElement.children;siblings.splice(siblings.indexOf(this),1);this.parentElement=null;
+    },
     insertBefore(child,before){
       if(child.parentElement){const siblings=child.parentElement.children;siblings.splice(siblings.indexOf(child),1);}
       const index=this.children.indexOf(before);assert.notEqual(index,-1);
@@ -35,15 +38,17 @@ function test(mobileInitially, currentType = 'page', headStartup = false, withSh
     Object.defineProperty(node,'textContent',{get(){return this.children.length?this.children.map(x=>x.textContent).join(''):this.ownText},set(value){this.ownText=String(value);this.children=[]}});
     return node;
   };
-  const names=['市场总览','A股选股','美股选股','带单员广场','公司研究','历史研究','交易员研习','研究工具'];
-  const destinations=['index.html','screening/index.html','us.html','trader/index.html','research.html','screening/history.html','academy/index.html','tools.html'];
+  const names=['市场总览','A股选股','美股选股','带单员广场','公司研究','交易员研习','研究工具'];
+  const destinations=['index.html','screening/index.html','us.html','trader/index.html','research.html','academy/index.html','tools.html'];
   const links=names.map((name,i)=>{const node=makeElement('a');node.textContent=name;node.attrs.href=destinations[i];return node});
   const link=links[3];link.attrs['aria-current']=currentType;
   const unknown=makeElement('a');unknown.textContent='现有额外入口';unknown.attrs.href='existing.html';
   const skip = makeElement('a');skip.attrs.href='#content';
   const target = makeElement('main');
   const nav = makeElement('nav');nav.contains=x=>links.includes(x);
-  nav.querySelectorAll=selector=>selector==='a'?[...links,unknown]:[];
+  const retired=makeElement('a');retired.textContent='历史研究';retired.attrs.href='../../screening/history.html';nav.appendChild(retired);
+  const archiveLink=makeElement('a');archiveLink.attrs.href=retired.attrs.href;target.appendChild(archiveLink);
+  nav.querySelectorAll=selector=>selector==='a'?[...links,...nav.children,unknown]:[];
   nav.querySelector=selector=>selector==='[aria-current]'?link:links[0];
   let button,panel;
   const shortcuts=withShortcuts?makeElement('nav'):null;
@@ -90,6 +95,8 @@ function test(mobileInitially, currentType = 'page', headStartup = false, withSh
     document.body=body;document.readyState='interactive';document.events.DOMContentLoaded();
   }
   assert.equal(rootClasses.has('books-shell-preparing'),false);
+  assert.equal(retired.parentElement,null,'pre-generated reader history tab is removed');
+  assert.equal(archiveLink.parentElement,target,'archive links outside the primary navigation remain available');
   links.forEach((node,i)=>{
     assert.equal(node.attrs.href,destinations[i]);assert.equal(node.attrs['aria-label'],names[i]);
     assert.equal(node.attrs.title,names[i]);assert.equal(node.children.length,2);
@@ -216,6 +223,7 @@ for(const fails of [false,true]){
 }
 const css=fs.readFileSync(path.join(path.dirname(sourcePath),'books-ui.css'),'utf8');
 const ticker=fs.readFileSync(path.join(path.dirname(sourcePath),'index-ticker.css'),'utf8');
+const skin=fs.readFileSync(path.join(path.dirname(sourcePath),'desk-skin.css'),'utf8');
 assert.match(css,/\.books-menu-panel\{display:contents\}/);
 assert.match(css,/--books-side:92px/);assert.match(css,/padding:0 0 0 var\(--books-side\)/);
 assert.match(css,/\.books-nav a\{position:relative;flex-direction:column/);
@@ -225,10 +233,11 @@ assert.match(css,/\.books-nav\[hidden\]\{display:none\}/);
 assert.match(css,/@media\(max-width:760px\)\{\s*\.books-shell \.books-sidebar\{[^}]*min-height:82px/);
 assert.match(css,/\.books-shell-preparing \.books-shell-enhanced \.books-nav\{display:none\}/);
 assert.match(css,/\.books-shell \.books-nav\{grid-column:1\/-1;display:grid/); // No-JavaScript fallback stays visible.
+assert.match(skin,/\.books-nav > a\[href="\.\.\/\.\.\/screening\/history\.html"\] \{ display: none; \}/);
 assert.match(css,/@media\(prefers-reduced-motion:reduce\)\{[^}]*transition:none!important/);
 assert.match(ticker,/\.books-shell>\.index-ticker\{[^}]*inset:0 0 auto;[^}]*width:100%/);
 assert.match(ticker,/\.books-sidebar\{top:var\(--books-ticker-height\);height:calc\(100dvh - var\(--books-ticker-height\)\)/);
-console.log('PASS: head execution without body, DOMContentLoaded enhancement, preparing cleanup on success/early return/failure, stable mobile header and no-JavaScript navigation; 8 accessible local SVG icons, preserved destinations/current page, unknown-link fallback, mobile/desktop disclosure, Escape focus, viewport focus recovery, skip focus, ordinary pageshow preserves opened menu and BFCache pageshow resets, duplicate initialization.');
+console.log('PASS: head execution without body, DOMContentLoaded enhancement, preparing cleanup on success/early return/failure, stable mobile header and no-JavaScript navigation; 7 accessible local SVG icons, preserved destinations/current page, unknown-link fallback, mobile/desktop disclosure, Escape focus, viewport focus recovery, skip focus, ordinary pageshow preserves opened menu and BFCache pageshow resets, duplicate initialization.');
 
 console.log('PASS: delayed navigation hide, pointer recall, keyboard pin, mobile menu pin and touch recall.');
 

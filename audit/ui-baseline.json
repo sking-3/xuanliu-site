@@ -9,8 +9,8 @@
   "verifiedSource": "Published UI snapshots and HTTPS assets recovered 2026-11-24. A-share feature HTML is independently rebased against the published source.",
   "files": {
     "a-shares.html": {
-      "sha256": "38553a37ffec2a890417a9b530568c85404d200aca9d4f2463907f1ec7d90950",
-      "bytes": 15118,
+      "sha256": "65339d760aa99a84393f6656ee181611b833f860326a3389f84573fd28d36ce2",
+      "bytes": 15069,
       "versions": [],
       "linkMigration": {
         "previousSha256": "0ae65f528ee27dcb3ae46ac954a1eff3a328158b5bb1a7df890c2db596b54010",
@@ -51,8 +51,8 @@
       "versions": []
     },
     "academy/index.html": {
-      "sha256": "28229baf828321d1e268a42d8c503eedd846ac90590b3791f3c494cfcf4f0676",
-      "bytes": 27453,
+      "sha256": "e93c8cdd2ef77097fb321384456ae35abb7566bc422388bb272b507abafdba08",
+      "bytes": 27401,
       "versions": []
     },
     "academy/kuigas/index.html": {
@@ -61,8 +61,8 @@
       "versions": []
     },
     "academy/laoemo/index.html": {
-      "sha256": "e6d54c699359596560777ccab7b202994df26dfb6a8c7134e472a6f10af3c65b",
-      "bytes": 59520,
+      "sha256": "ca800dd6b3c233af8aa4cc54b2d9654cee98321ecc91a440942272fcd33a28cb",
+      "bytes": 59465,
       "versions": []
     },
     "academy/library.css": {
@@ -134,13 +134,13 @@
       "versions": []
     },
     "account.html": {
-      "sha256": "15899422467638bb6e1021fbfe0a809978b20ea9cfa1de5124f74c81ccfe4ecc",
-      "bytes": 16676,
+      "sha256": "764e0e62de3fcaa198c8b085f0a3802b7a6a5835b982e7cb3d265d81eceb91da",
+      "bytes": 16627,
       "versions": []
     },
     "agent-studio.html": {
-      "sha256": "6839209b308ad997474c551286f052e17ebe8aee28ecc5382104ae8220cce5df",
-      "bytes": 6927,
+      "sha256": "1234c1560836f86aac38f1890e37e5950cf82f6772bd47f437b13ff3d729dedb",
+      "bytes": 6878,
       "versions": []
     },
     "archive/thankucrypto/archive.css": {
@@ -158,8 +158,8 @@
       ]
     },
     "archive/thankucrypto/index.html": {
-      "sha256": "7c13198aa0d612b4cda26465cc2cebd5e178777449a76b7f77134f4894a62a95",
-      "bytes": 4769,
+      "sha256": "5b7e0b413e3b21317ccf8ad506b448c9f3a6ca5e3f6682cd3c790b08308e4a4b",
+      "bytes": 4707,
       "versions": []
     },
     "auth.html": {
@@ -168,11 +168,11 @@
       "versions": []
     },
     "books-shell.js": {
-      "sha256": "ca0febd53e4ef8673edd083fe32485b93463bedea5561d0b7eecc029d3536a8d",
+      "sha256": "dcc1a7878b94a5ef6cc76cfde2bfb0dd6d65fc86a705c14255b1c759058e898a",
       "bytes": 9789,
       "versions": [
         "shell-motion-20261124-2",
-        "ca0febd5"
+        "dcc1a787"
       ]
     },
     "books-ui.css": {
@@ -190,13 +190,13 @@
       ]
     },
     "chart.html": {
-      "sha256": "361eb6b2ab41d176e49fd7dc46c17c010062092339447886c6ce217afabbd100",
-      "bytes": 7844,
+      "sha256": "a50d27d25bcbc350e4dac20b989fe661ae3b4667b7d2492fc69f125f3d9bd0c3",
+      "bytes": 7795,
       "versions": []
     },
     "company-dossier.html": {
-      "sha256": "f293ddc372a61fecdea7a7f16e34e61d9877c421a6726c412c41ff52d26e08d8",
-      "bytes": 8562,
+      "sha256": "4f5c0974132fffd8a93176e2f850d77cbc1b711357aceb1f5b3de72a94ad6b2d",
+      "bytes": 8513,
       "versions": [],
       "sourceSha256": "6e9e5bdbc2176abfaed8978ec9e5f6ebf1a19af1a167454d4149430edad548dd",
       "change": "Share ticker and name search and surface published company financials."
@@ -213,13 +213,13 @@
       "change": "Resolve display colors from the shared palette and retain fallbacks for standalone material pages."
     },
     "crypto.html": {
-      "sha256": "566c5bd2231ebb679e64220c3fabbf1df0210168a6071ce191453b5cf13da30f",
-      "bytes": 5120,
+      "sha256": "68e76be6fdea93f320e233284152ac306de01041046f09ec674ba40046d5ad66",
+      "bytes": 5071,
       "versions": []
     },
     "desk-skin.css": {
-      "sha256": "2e2b268e72327ffae5fad4b345665ff9079b87f9d7549fb5a4b8d6d5dde5b4cf",
-      "bytes": 17597,
+      "sha256": "4e400efe0873ce168ed3e2daa0015e630dfe0edb3d9a6f2b0afd3d377f360340",
+      "bytes": 17681,
       "versions": [
         "ui-motion-20261124-1"
       ],
@@ -255,8 +255,8 @@
       ]
     },
     "index.html": {
-      "sha256": "492945b643011505999e644aeffd7c80881a7f03432b16698ea7102b8f70b7a6",
-      "bytes": 24529,
+      "sha256": "be5e2d806b54c19c5874d2e21ba43bdbdc35c33f76f67379d86576eece3faef9",
+      "bytes": 24480,
       "versions": [],
       "sourceSha256": "49736af6f530bd4b5b46719e756302a8f0d7972d31e2414af8ed6d5415cabd7c",
       "change": "Remove the homepage manual market retry buttons and retain source and chart links.",
@@ -301,15 +301,15 @@
       "change": "Bind the updated quote strip stylesheet while keeping data, timestamps and pause behavior."
     },
     "research.html": {
-      "sha256": "7e8f911a96eb49a425062bc1b9c9fc1c13ed4aa4ddf5b0f3c78ef7c4fb6392e7",
-      "bytes": 17369,
+      "sha256": "b3f22ea18935cc1265bf02a332d2f772076dd2fc53c5968fef7d1c2d3ffbbc11",
+      "bytes": 18065,
       "versions": [],
       "sourceSha256": "15e1c8c91b97b2c4cc60adbaa1d2cf73b238c3a21a0eedbdf0daf49b1a5cd11e",
-      "change": "Share ticker and name search and surface published company financials."
+      "change": "Consolidate the historical sample under Company Research and link to the daily limit recap."
     },
     "screening/history.html": {
-      "sha256": "358ea85c988d70b02f2a5d60ceb95316e23cfe97ad75b56d093b3adf95edb7d7",
-      "bytes": 2953,
+      "sha256": "9810e4fd770340544902b1ed46f101e356f3672e20fdd7591d4b562889d60064",
+      "bytes": 3015,
       "versions": [],
       "linkMigration": {
         "previousSha256": "c80ce30a4a4e25dcf519666b7713214d28191d0545d4c233047637699fd93dea",
@@ -325,8 +325,8 @@
       ]
     },
     "tools.html": {
-      "sha256": "26a09725610942c045a7d27d76fe8d42f79b0d8c69ed2d4af907c32f744a8544",
-      "bytes": 5032,
+      "sha256": "fae5b2bbd5859051772c7c9406265ccb0922882bcd2f232058008eb70047f6f3",
+      "bytes": 5012,
       "versions": [],
       "previousSha256": "96d2f6264e1e2afc55a4cd5c970afd43396ebdf3f827825870931410b2181513",
       "change": "Preserve current published layout and data; unify shared component styling and add explicit indicator research entry.",
@@ -342,8 +342,8 @@
       "versions": []
     },
     "trader/bitget-book-demo.html": {
-      "sha256": "8b4db5f5f4a6fdaf91dd79e2d239921c429d2a2af93f898535ecb916df2d8a75",
-      "bytes": 4773,
+      "sha256": "b2713b2c40ae39ec693bb371fc813f031b0ce32b69adfc5b2f526b7b202e2639",
+      "bytes": 4721,
       "versions": []
     },
     "trader/bitget-book-stream.js": {
@@ -352,25 +352,25 @@
       "versions": []
     },
     "trader/exchange.html": {
-      "sha256": "7b799a3468680ca5b1d62aab97e3d813a15974e25ebdaecb1bf26d4a4a48c07c",
-      "bytes": 4182,
+      "sha256": "7dad703630a0dbec2dc28b0257bbb1c826eb67068b212543efcd3b1a1207ecf1",
+      "bytes": 4130,
       "versions": []
     },
     "trader/index.html": {
-      "sha256": "df15fee784b6152dd2daef202318c768342d05a449b83fdf01c27196375253e1",
-      "bytes": 20261,
+      "sha256": "d86ebcac07cec303b673cbd74729f5183550185d497d13234088eb6ffbde74b7",
+      "bytes": 20202,
       "versions": [],
       "sourceSha256": "7ffef2e6818c5655d41e228a0c1adf45f2fe2153397ec34cba174d79b416d0ce",
       "change": "Add browser-local trader watchlist and sourced position changes."
     },
     "us-live.html": {
-      "sha256": "50ae5a7455007400bfddf1fd4c3f4898b814051bfdbd80a4655dc752a754d998",
-      "bytes": 8472,
+      "sha256": "5f51d33107a74feb7b1d3ac1662e9d48d073f103fd1398ba79cb1a9937f0f32c",
+      "bytes": 8423,
       "versions": []
     },
     "us.html": {
-      "sha256": "dd813c5e975eda51c831786af75b061b44a000e352c6aa1cd8c1cd9bfcb22fe0",
-      "bytes": 22772,
+      "sha256": "c0b77b315b8dfc718f323ce37fb6f798064a385fcb2068ed58e15ea4ceb04e8a",
+      "bytes": 22723,
       "versions": [],
       "sourceSha256": "3acc1db81e3aa284d3999a903632267bffda6b653f7b70cf67e2493c0190f283",
       "change": "Apply the US screening search, price and strategy fixes with paginated results and view-specific fetching."

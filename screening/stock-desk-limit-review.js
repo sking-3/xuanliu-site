@@ -1,0 +1,153 @@
+(() => {
+  const panel = document.getElementById('stock-desk-limit-review');
+  if (!panel) return;
+
+  const field = name => document.getElementById('stock-desk-limit-' + name);
+  const day = field('day');
+  const group = field('group');
+  const status = field('status');
+  const source = field('source');
+  const stocks = field('stocks');
+  const table = stocks.closest('table');
+  const pages = field('prev').parentElement;
+  const number = new Intl.NumberFormat('zh-CN');
+  const dateTime = new Intl.DateTimeFormat('zh-CN', {
+    timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+  });
+  const timestamp = value => Number.isFinite(Date.parse(value)) ? dateTime.format(new Date(value)) : '';
+  const pageSize = 24;
+  let rows = [];
+  let page = 0;
+  let wantedDay = '';
+  let request = null;
+  let loaded = false;
+
+  function ladderLabel(boards, observed) {
+    if (boards === 1) return '首板';
+    if (boards > 1) return `${boards} 连板`;
+    return observed > 1 ? `至少 ${observed} 连板` : '板数待确认';
+  }
+
+  function stockRow(stock) {
+    const row = document.createElement('tr');
+    const name = row.insertCell();
+    const link = document.createElement('a');
+    const code = document.createElement('small');
+    link.href = '../company-dossier.html?symbol=' + encodeURIComponent(stock.code);
+    link.textContent = stock.name;
+    code.textContent = stock.code;
+    name.append(link, ' ', code);
+    row.insertCell().textContent = stock.label;
+    row.insertCell().textContent = stock.ladder;
+    return row;
+  }
+
+  function renderRows() {
+    const list = group.value ? rows.filter(stock => stock.group === group.value) : rows;
+    const pageCount = Math.ceil(list.length / pageSize);
+    const start = page * pageSize;
+    stocks.replaceChildren(...list.slice(start, start + pageSize).map(stockRow));
+    table.hidden = list.length === 0;
+    pages.hidden = pageCount < 2;
+    field('prev').disabled = page === 0;
+    field('next').disabled = page + 1 >= pageCount;
+    field('page').textContent = `${start + 1}–${Math.min(start + pageSize, list.length)} / ${list.length} 只`;
+  }
+
+  function showExact(exact) {
+    const {coverage, prior} = exact;
+    const sealed = exact.stocks.filter(stock => stock.result === 'sealed').length;
+    const opened = exact.stocks.length - sealed;
+    const rate = sealed + opened ? ` · 样本封板率 ${(sealed / (sealed + opened) * 100).toFixed(1)}%` : '';
+    status.textContent = `收盘封板 ${number.format(sealed)} 只 · 触板未封 ${number.format(opened)} 只${rate}`;
+    const priorText = prior?.status === 'unavailable' ? ' · 前一交易日缺少同口径记录，连板待确认' :
+      ` · 前日封板中有 ${prior.comparable} 只可比，${prior.continued} 只续板`;
+    source.textContent = `腾讯行情 · 沪深主板股票池 · 收盘 ${timestamp(exact.asOf)} · 采集 ${timestamp(exact.capturedAt)}（北京） · 可比 ${number.format(coverage.comparable)}/${number.format(coverage.total)} 只${exact.status === 'partial' ? ' · 报价覆盖不完整' : ''}${priorText}`;
+    const data = exact.stocks.map(stock => ({
+      ...stock,
+      group: stock.result,
+      label: stock.result === 'sealed' ? stock.onePrice ? '收盘封板 · 一字' : '收盘封板' : '触板未封',
+      ladder: stock.result === 'sealed' ? ladderLabel(stock.boards, stock.observedBoards) : '—'
+    }));
+    data.sort((a, b) => Number(b.group === 'sealed') - Number(a.group === 'sealed') ||
+      (b.boards || b.observedBoards || 0) - (a.boards || a.observedBoards || 0) || a.code.localeCompare(b.code));
+    return {rows: data, groups: [['sealed', '收盘封板', sealed], ['touched_unsealed', '触板未封', opened]]};
+  }
+
+  function showProxy(proxy) {
+    const coverage = proxy.coverage;
+    status.textContent = `收盘近涨停 ${number.format(proxy.proxyCount)} 只（估算）`;
+    source.textContent = `TickFlow 前复权日线 · 沪深主板股票池 · 收盘 ${timestamp(proxy.asOf)} · 计算 ${timestamp(proxy.computedAt)}（北京） · 可比 ${number.format(coverage.currentComparable)}/${number.format(coverage.total)} 只 · 当日缺少涨停价和触板记录`;
+    const sections = proxy.sections.filter(section => section.count > 0)
+      .sort((a, b) => (b.boards || 0) - (a.boards || 0));
+    const data = sections.flatMap(section => section.stocks.map(stock => ({
+      ...stock,
+      group: String(section.boards),
+      label: '收盘近涨停',
+      ladder: ladderLabel(section.boards, stock.observedConsecutiveCount)
+    })));
+    return {rows: data, groups: sections.map(section => [String(section.boards), ladderLabel(section.boards), section.count])};
+  }
+
+  function render(data) {
+    const days = data.availableDays;
+    day.replaceChildren(...days.map(value => new Option(value, value)));
+    if (!days.includes(data.day)) day.prepend(new Option(data.day || '暂无收盘归档', data.day || ''));
+    day.value = data.day || '';
+    day.disabled = days.length === 0;
+    wantedDay = day.value;
+    if (!data.exact && !data.proxy) {
+      status.textContent = data.status === 'unavailable' ? '当日复盘归档暂不可用' : '当日暂无复盘归档';
+      return;
+    }
+    const result = data.exact ? showExact(data.exact) : showProxy(data.proxy);
+    group.replaceChildren(new Option(`全部 · ${result.rows.length} 只`, ''),
+      ...result.groups.filter(([, , count]) => count > 0).map(([value, label, count]) => new Option(`${label} · ${count} 只`, value)));
+    group.disabled = group.options.length < 2;
+    group.parentElement.hidden = group.disabled;
+    source.hidden = false;
+    rows = result.rows;
+    renderRows();
+  }
+
+  async function load(value) {
+    request?.abort();
+    const controller = new AbortController();
+    request = controller;
+    wantedDay = value;
+    loaded = false;
+    page = 0;
+    group.parentElement.hidden = source.hidden = table.hidden = pages.hidden = true;
+    status.textContent = '正在读取收盘归档…';
+    try {
+      const query = value ? '?' + new URLSearchParams({day: value}) : '';
+      const response = await fetch('/api/a-share-daily/limit-recap' + query, {signal: controller.signal});
+      if (!response.ok) throw new Error('复盘接口不可用');
+      const data = await response.json();
+      if (controller.signal.aborted) return;
+      if (data.schema !== 'books.a-share.limit-recap.v1' || !Array.isArray(data.availableDays) || (value && value !== data.day)) {
+        throw new Error('复盘归档身份不一致');
+      }
+      render(data);
+      loaded = true;
+    } catch {
+      if (controller.signal.aborted) return;
+      status.textContent = '复盘暂时无法读取，重新展开可再试。';
+    } finally {
+      if (request === controller) request = null;
+    }
+  }
+
+  day.addEventListener('change', () => load(day.value));
+  group.addEventListener('change', () => { page = 0; renderRows(); });
+  field('prev').addEventListener('click', () => { page -= 1; renderRows(); });
+  field('next').addEventListener('click', () => { page += 1; renderRows(); });
+  panel.addEventListener('toggle', () => {
+    if (panel.open && !loaded && !request) load(wantedDay);
+  });
+  const openLinkedReview = () => {
+    if (location.hash === '#' + panel.id) panel.open = true;
+  };
+  window.addEventListener('hashchange', openLinkedReview);
+  openLinkedReview();
+})();

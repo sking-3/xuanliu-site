@@ -19,7 +19,7 @@ SLUGS = ['thankucrypto', 'xiaomu', 'michael-liu', 'cj', 'yourquantguy', 'metabap
          '0xmagnolia', 'agintender', 'ztzzbtc', 'laoemo']
 NAV = [('index.html', '市场总览'), ('screening/index.html', 'A股选股'), ('us.html', '美股选股'),
        ('trader/index.html', '带单员广场'), ('research.html', '公司研究'),
-       ('screening/history.html', '历史研究'), ('academy/index.html', '交易员研习'), ('tools.html', '研究工具')]
+       ('academy/index.html', '交易员研习'), ('tools.html', '研究工具')]
 
 
 def esc(value):

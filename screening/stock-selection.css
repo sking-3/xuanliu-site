@@ -264,3 +264,68 @@ body.books-shell .stock-desk .stock-desk-candidate-table button[data-desk-code] 
   .stock-desk-insights-tool > summary { min-height: 44px; }
   .stock-desk-insights-tool form { align-items: start; }
 }
+
+.stock-desk-limit-review {
+  margin:0 0 20px;
+  padding:0 12px;
+  border-block:1px solid var(--content-divider);
+  background:var(--content-paper);
+  scroll-margin-top:6rem;
+}
+.stock-desk-limit-review > summary {
+  width:max-content;
+  max-width:100%;
+  padding-block:11px;
+  font-weight:650;
+  cursor:pointer;
+}
+.stock-desk-limit-review > summary:hover {
+  color:var(--content-accent);
+}
+.stock-desk-limit-review[open] { padding-bottom:12px; }
+.stock-desk-limit-controls {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:end;
+  gap:8px 14px;
+  margin-top:2px;
+}
+.stock-desk-limit-controls label {
+  display:grid;
+  gap:4px;
+  min-width:9rem;
+  color:var(--content-muted);
+  font-size:12px;
+  font-weight:550;
+}
+#stock-desk-limit-status {
+  flex:1 1 16rem;
+  align-self:center;
+  margin:0;
+  font-weight:600;
+}
+.stock-desk-limit-table {
+  width:100%;
+  margin-top:10px;
+  border-collapse:collapse;
+  text-align:left;
+  font-variant-numeric:tabular-nums;
+}
+.stock-desk-limit-table :is(th,td) {
+  padding:7px 6px;
+  border-bottom:1px solid var(--content-divider);
+  vertical-align:top;
+}
+.stock-desk-limit-table th {
+  color:var(--content-muted);
+  font-weight:550;
+}
+.stock-desk-limit-table :is(th,td):last-child { width:22%; }
+.stock-desk-limit-table a { color:var(--content-accent); }
+.stock-desk-limit-table small { color:var(--content-muted); }
+.stock-desk-limit-pages { margin-top:9px; }
+@media (max-width:480px) {
+  .stock-desk-limit-review { padding-inline:8px; }
+  .stock-desk-limit-table :is(th,td) { padding-inline:4px; }
+  .stock-desk-limit-table small { display:block; }
+}

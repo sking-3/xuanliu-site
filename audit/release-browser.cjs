@@ -9,7 +9,7 @@ const deskFixture=require('./stock-desk-fixtures.cjs');
 const output=path.join(process.env.RELEASE_OUTPUT||path.join(__dirname,'browser-output/release'),engine);
 fs.mkdirSync(output,{recursive:true});
 const report={engine,base:base.href,revision:process.env.EXPECTED_SHA||null,synthetic:true,externalRequestsBlocked:true,writesBlocked:true,writeAttempts:[],pages:[],interactions:[]};
-const routes=['index.html','screening/index.html','us.html','trader/index.html','tools.html','research.html','screening/history.html','crypto.html','chart.html','company-dossier.html','agent-studio.html','a-shares.html','us-live.html','quant-research/index.html'];
+const routes=['index.html','screening/index.html','us.html','trader/index.html','tools.html','research.html','screening/history.html','crypto.html','chart.html','company-dossier.html','agent-studio.html','a-shares.html','us-live.html','quant-research/index.html','academy/cj/index.html'];
 async function main(){
  const browser=await playwright[engine].launch(engine==='chromium'&&process.env.RELEASE_BROWSER_EXECUTABLE?{executablePath:process.env.RELEASE_BROWSER_EXECUTABLE}:{});
  try{
@@ -44,7 +44,7 @@ async function main(){
     assert.ok(geometry.width<=width+1,route+' overflow '+JSON.stringify(geometry));
     const nav=page.locator('.books-nav');
     if(await nav.count()){
-     const destinations=['index.html','screening/index.html','us.html','trader/index.html','research.html','screening/history.html','academy/index.html','tools.html'];
+     const destinations=['index.html','screening/index.html','us.html','trader/index.html','research.html','academy/index.html','tools.html'];
      if(route==='account.html')destinations.push('account.html');
      assert.equal(await nav.locator('a').count(),destinations.length,route+' navigation count');
      const links=await nav.locator('a').evaluateAll(nodes=>nodes.map(n=>n.href));
@@ -54,6 +54,16 @@ async function main(){
       await page.locator('.books-menu-toggle').click();await nav.waitFor({state:'visible'});
       await page.locator('.books-menu-toggle').click();
      }
+    }
+    if(route==='screening/history.html'){
+     assert.equal(await nav.locator('a[aria-current="location"]').getAttribute('data-books-nav'),'companies');
+     assert.equal(await page.locator('main a[href="../research.html#historical-sample"]').count(),1);
+    }
+    if(route==='research.html'){
+     const archive=page.locator('#historical-sample');
+     await archive.waitFor({state:'visible'});
+     assert.deepEqual(await archive.locator('dd').allTextContents(),['3,049 只','91 只']);
+     assert.equal(await archive.locator('time').getAttribute('datetime'),'2026-11-05');
     }
     if(route==='screening/index.html'){
      await page.locator('#stock-desk[data-state="ready"]').waitFor();
