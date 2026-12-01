@@ -23,6 +23,11 @@
 .stock-desk-filter-form { margin:0; }
 .stock-desk-filters { display:grid; grid-template-columns:minmax(110px,.8fr) minmax(140px,1fr) minmax(140px,1fr) minmax(170px,1.3fr); gap:12px; min-width:0; margin:0; padding:0; border:0; }
 .stock-desk-filters label { display:flex; flex-direction:column; gap:6px; min-width:0; color:var(--content-muted); font-size:12px; font-weight:600; }
+.stock-desk-combination { margin-top:12px; border-block:1px solid var(--content-divider); }
+.stock-desk-combination summary { padding:11px 0; color:var(--content-accent); font-size:13px; font-weight:600; cursor:pointer; }
+.stock-desk-combination-fields { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; min-width:0; margin:2px 0 0; padding:0; border:0; font-variant-numeric:tabular-nums; }
+.stock-desk-combination-fields label { display:grid; gap:6px; min-width:0; color:var(--content-muted); font-size:12px; font-weight:600; }
+.stock-desk-combination .stock-desk-source { margin:8px 0 12px; }
 .stock-desk-source { margin:14px 0 0; color:var(--content-muted); font-size:11px; line-height:1.6; overflow-wrap:anywhere; }
 .stock-desk-live-bar { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 14px; font-variant-numeric:tabular-nums; }
 .stock-desk-live-bar label { color:var(--content-ink); font-size:12px; white-space:nowrap; }
@@ -111,6 +116,7 @@
  .stock-desk-tabs { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); width:100%; box-sizing:border-box; margin-bottom:18px; }
  .stock-desk-tabs button { min-width:0; }
  .stock-desk-filters { gap:12px 10px; }
+ .stock-desk-combination-fields { grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px 10px; }
  .stock-desk :is(input,select) { padding-inline:8px; }
  .stock-desk-stock { display:block; }
  .stock-desk-stock > span { display:block; margin-top:3px; }

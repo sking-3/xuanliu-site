@@ -1,0 +1,12 @@
+[Unit]
+Description=Books A-share candidate industry and earnings refresh
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 09:15:00 Asia/Shanghai
+OnCalendar=Mon..Fri *-*-* 16:55:00 Asia/Shanghai
+OnCalendar=Mon..Fri *-*-* 20:55:00 Asia/Shanghai
+Persistent=false
+Unit=books-a-share-filter-evidence.service
+
+[Install]
+WantedBy=timers.target

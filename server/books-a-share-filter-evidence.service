@@ -1,0 +1,14 @@
+[Unit]
+Description=Books A-share published candidate filter evidence
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=books
+Group=books
+WorkingDirectory=/opt/books/app
+Environment=BOOKS_SITE_DIR=/opt/books/site
+Environment=BOOKS_A_SHARE_DIR=/var/lib/books/a-share-daily
+ExecStart=/usr/bin/node /opt/books/app/a-share-filter-evidence.mjs
+TimeoutStartSec=4min
+Nice=10

@@ -12,6 +12,7 @@ import {version as viprasolStudyVersion,familyId as viprasolFamilyId,definitions
 import {readStockDesk,readA14Chart,readWorkbenchChart,readContextChart} from './a-share-desk.mjs';
 import {readSelectionEvidence} from './a-share-symbol-evidence.mjs';
 import {readLiveSnapshot} from './a-share-live.mjs';
+import {readFilterEvidence} from './a-share-filter-evidence.mjs';
 
 const compress=promisify(gzip);
 const prefix='/api/a-share-daily/';
@@ -70,6 +71,12 @@ export function createAShareCache({directory,siteDir}){
       if(!validQuery(params,[])){reply(400,{error:'invalid_query'});return true;}
       try{reply(200,await readLiveSnapshot({dir:directory,siteDir}));}
       catch{reply(503,{error:'live_snapshot_read_failed'});}
+      return true;
+    }
+    if(route==='filter-evidence'){
+      if(!validQuery(params,[])){reply(400,{error:'invalid_query'});return true;}
+      try{reply(200,await readFilterEvidence({dir:directory}));}
+      catch{reply(503,{error:'filter_evidence_read_failed'});}
       return true;
     }
     if(route==='selection-evidence'){

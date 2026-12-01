@@ -46,6 +46,7 @@ function fixture(options={}){
  const env=new Target(),doc=new Target(),ids=new Map(),calls=[],intervals=new Map(),timeouts=new Map();let sequence=0,data=envelope(),response=null,live=options.live,clock=Date.parse('2026-11-25T09:00:00Z');
  const media=new Target();media.matches=!!options.desktop;env.matchMedia=()=>media;
  for(const id of ['','date','status','source','market-position','error','tabs','candidates-tab','tracking-tab','filter-form','filters','phase','strategy','shape','query','reset-filters','symbol-lookup','candidates','tracking','count','refresh','a14-report','a14-counts','a14-reasons','results','empty','tracking-count','tracking-rows','tracking-empty','past','today-date','today-close','today-close-detail','today-a14','today-a14-detail','table','table-rows','table-basis','candidate-layout','details','close-detail',...['amount','state','distance','change'].flatMap(key=>['sort','th','arrow'].map(prefix=>prefix+'-'+key)),...['candidates','tracking'].flatMap(tab=>['pages','page','prev','next'].map(name=>tab+'-'+name))])ids.set('stock-desk'+(id?'-'+id:''),new Element());
+ for(const [id,tag] of [['combination','details'],['combination-fields','fieldset'],['combination-source','p'],['board','select'],['sector','select'],['min-amount','INPUT'],['max-deviation','INPUT'],['positive-profit','select'],['min-roe','INPUT']])ids.set('stock-desk-'+id,new Element(tag));
  const table=new Element('table'),head=new Element('thead');table.append(head,ids.get('stock-desk-tracking-rows'));
  if(options.live)for(const id of ['live-status','live-basis','live-toggle','live-price'])ids.set('stock-desk-'+id,new Element());
  for(const value of ['close','a14']){const option=new Element('option');option.value=value;ids.get('stock-desk-phase').append(option);}
@@ -61,6 +62,10 @@ const cards=f=>all(f.el('results'),node=>node.tagName==='article');
 const part=(card,name)=>card.querySelector('[data-stock-desk-'+name+']');
 const lookupCalls=f=>f.calls.filter(({path})=>path.startsWith('/api/a-share-daily/symbol-search?'));
 const evidenceCalls=f=>f.calls.filter(({path})=>path.startsWith('/api/a-share-daily/selection-evidence?'));
+const combinationCalls=f=>f.calls.filter(({path})=>path==='/api/a-share-daily/filter-evidence');
+const filterEnvelope=(byCode,changes={})=>({schema:'books.a-share.filter-evidence.v1',status:'ready',snapshot:{basisDay:batch().day,generation:batch().generation,
+ readAt:'2026-11-25T08:48:00.000Z',sectorAt:'2026-11-24T08:05:00.000Z',sectorReadAt:'2026-11-25T08:47:00.000Z',financePeriod:'2026-09-30',financeReadAt:'2026-11-25T08:47:00.000Z',byCode,...changes}});
+const openCombination=f=>{f.el('combination').open=true;f.el('combination').dispatchEvent({type:'toggle'});};
 const lookupPayload=rows=>({schema:'books.a-share.symbol-search.v1',status:'ready',collectedAt:'2026-11-25T07:12:00Z',rows});
 async function runSymbolLookup(f){
  const timer=[...f.timeouts.values()].find(({ms})=>ms===250);
@@ -215,6 +220,83 @@ test('a missing latest 14:00 report can still show and filter prior tracking',as
  assert.doesNotMatch(f.el('tracking-empty').textContent,/尚未采集/);
  f.click('reset-filters');
  assert.equal(f.el('tracking-rows').children.length,1);
+});
+test('candidate combinations use the same turnover basis, board, industry, risk and known financials',async t=>{
+ const f=fixture({desktop:true});t.after(()=>f.component.destroy());
+ const data=envelope(),[sh,sz]=data.close.data.current;
+ sh.quoteMetrics={amountWan:150000};
+ sz.quoteMetrics={amountWan:300000};
+ sh.research.position={...batch(),metrics:{ma20Deviation:-4}};
+ sz.research.position={...batch(),metrics:{ma20Deviation:13}};
+ const filters=filterEnvelope({'600000.SH':{sector:'银行',roe:12,profitWan:300,announcedDay:'2026-10-15'},'000001.SZ':{sector:'银行',roe:10,profitWan:0,announcedDay:'2026-10-15'}});
+ f.setResponse(async path=>({ok:true,json:async()=>clone(path.endsWith('/filter-evidence')?filters:data)}));
+ await f.component.refresh();
+ assert.equal(combinationCalls(f).length,0);
+ openCombination(f);await settle();
+ assert.equal(combinationCalls(f).length,1);
+ assert.deepEqual(f.el('sector').children.map(node=>node.value),['all','银行']);
+ f.change('board','SH');f.change('sector','银行');f.change('min-amount','15');f.change('max-deviation','4');f.change('positive-profit','positive');f.change('min-roe','12');
+ assert.deepEqual(f.el('table-rows').children.map(node=>node.dataset.code),['600000.SH']);
+ assert.match(f.el('combination-source').textContent,/所选收盘批次.*公开热力图.*财务报告期 2026-09-30/);
+ assert.equal(f.component.getCombinationFilters().minAmountWan,150000);
+ assert.equal(f.component.applyCombinationFilters({minAmountWan:-1}),false);
+ assert.equal(f.component.getCombinationFilters().minAmountWan,150000);
+ f.click('tracking-tab');assert.equal(f.el('combination').hidden,true);assert.equal(f.el('tracking-rows').children.length,2);
+ f.click('candidates-tab');assert.deepEqual(f.el('table-rows').children.map(node=>node.dataset.code),['600000.SH']);
+ await f.component.refresh();assert.equal(combinationCalls(f).length,1);
+ f.click('reset-filters');assert.equal(f.el('table-rows').children.length,2);
+ assert.equal(f.component.getCombinationFilters().minAmountWan,null);
+});
+test('a missing same-batch amount and a verified amount below threshold receive different explanations',async t=>{
+ const f=fixture();t.after(()=>f.component.destroy());
+ const data=envelope();data.close.data.current[0].quoteMetrics={amountWan:5000};
+ f.setPayload(data);await f.component.refresh();
+ f.change('min-amount','1');assert.equal(cards(f).length,0);
+ assert.match(f.el('combination-source').textContent,/1 只缺少所选条件的资料/);
+ f.change('query','600000');assert.match(f.el('symbol-lookup').textContent,/成交额低于门槛/);
+ f.change('query','000001');assert.match(f.el('symbol-lookup').textContent,/缺少可核验的成交额/);
+ assert.equal(lookupCalls(f).length,0);
+ assert.equal(combinationCalls(f).length,0);
+});
+test('finance excludes same-day announcements and one close generation cannot supply newer intraday evidence',async t=>{
+ const f=fixture();t.after(()=>f.component.destroy());
+ const data=envelope();data.a14={status:'ready',data:report('a14')};
+ const filters=filterEnvelope({'600000.SH':{sector:'银行',roe:12,profitWan:300,announcedDay:'2026-11-25'},'000001.SZ':{sector:'银行',roe:0,profitWan:0,announcedDay:'2026-10-15'}});
+ f.setResponse(async path=>({ok:true,json:async()=>clone(path.endsWith('/filter-evidence')?filters:data)}));
+ await f.component.refresh();openCombination(f);await settle();
+ f.change('query','600000');f.change('positive-profit','positive');
+ assert.match(f.el('symbol-lookup').textContent,/缺少可核验的归母净利润/);
+ f.change('query','000001');assert.match(f.el('symbol-lookup').textContent,/所用报告期未盈利/);
+ f.change('query','');f.change('phase','a14');
+ assert.equal(f.el('sector').disabled,true);
+ assert.equal(f.el('positive-profit').disabled,true);
+ assert.match(f.el('combination-source').textContent,/当前时点无同批/);
+ assert.equal(cards(f).length,0);
+ assert.equal(combinationCalls(f).length,1);
+});
+test('advancing the close generation aborts old industry evidence, and partial readiness retries only after its cooldown',async t=>{
+ const f=fixture();t.after(()=>f.component.destroy());
+ let data=envelope(),resolveOld;
+ const old=filterEnvelope({'600000.SH':{sector:'旧行业'}});
+ const next=filterEnvelope({'600000.SH':{sector:'新行业'}},{generation:'2026-11-25-456'});
+ next.status='partial';next.snapshot.financePeriod=null;next.snapshot.financeReadAt=null;
+ f.setResponse(async path=>{
+  if(!path.endsWith('/filter-evidence'))return {ok:true,json:async()=>clone(data)};
+  if(combinationCalls(f).length===1)return new Promise(resolve=>{resolveOld=resolve;});
+  return {ok:true,json:async()=>clone(next)};
+ });
+ await f.component.refresh();openCombination(f);await settle();
+ assert.equal(combinationCalls(f).length,1);
+ data=JSON.parse(JSON.stringify(data).replaceAll(batch().generation,'2026-11-25-456'));
+ await f.component.refresh();
+ assert.equal(combinationCalls(f).length,2);
+ assert.equal(combinationCalls(f)[0].init.signal.aborted,true);
+ assert.deepEqual(f.el('sector').children.map(node=>node.value),['all','新行业']);
+ assert.equal(f.el('positive-profit').disabled,true);
+ resolveOld({ok:true,json:async()=>clone(old)});await settle();
+ assert.deepEqual(f.el('sector').children.map(node=>node.value),['all','新行业']);
+ f.setNow('2026-11-25T09:01:00Z');await f.component.refresh();assert.equal(combinationCalls(f).length,2);
+ f.setNow('2026-11-25T09:02:00Z');await f.component.refresh();assert.equal(combinationCalls(f).length,3);
 });
 test('public roster lookup runs after debounce only for unresolved symbols and keeps results outside candidates',async t=>{
  const f=fixture();t.after(()=>f.component.destroy());await f.component.refresh();
