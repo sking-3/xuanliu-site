@@ -1,7 +1,7 @@
 (function(root,factory){const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else root.BooksTradeReplayData=api;})(globalThis,function(){
 'use strict';
 const INFO='https://api.hyperliquid.xyz/info',KLINE='https://fapi.binance.com/fapi/v1/klines';
-const FILLS_ARCHIVE='https://raw.githubusercontent.com/sking-3/xuanliu-site/main/trader/hyperliquid-fills.json';
+const FILLS_ARCHIVE='hyperliquid-fills.json';
 const ARCHIVE_BYTES=4*1024*1024,ARCHIVE_REFRESH_MS=5*60*1000;
 const intervalSeconds={'15m':900,'1h':3600,'4h':14400,'1d':86400};
 const marketSources={binance:'Binance USDⓈ-M 合约',hyperliquid:'Hyperliquid 永续',okx:'OKX 永续合约',bitget:'Bitget 永续合约'};
@@ -206,5 +206,5 @@ function create(env){
  }
  return {cached,archiveState,savedFills,fills,candles,recentCandles,blocker};
 }
-return {create};
+return {create,archiveDocument};
 });

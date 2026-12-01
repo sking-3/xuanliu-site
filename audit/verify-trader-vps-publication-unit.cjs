@@ -17,6 +17,8 @@ const catalogues = [
   'trader/bitget/period-returns.json',
 ];
 const periodFile='trader/period-samples.json';
+const fillsFile='trader/hyperliquid-fills.json';
+const historyFile='trader/position-history/hyperliquid-manifest.json';
 
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'trader-vps-test-'));
@@ -26,7 +28,7 @@ function fixture(t) {
     assert.equal(result.status, 0, result.stderr);
   };
   git('init', '--quiet');
-  for (const file of [...catalogues,periodFile]) {
+  for (const file of [...catalogues,periodFile,fillsFile,historyFile]) {
     const fullPath = path.join(root, file);
     fs.mkdirSync(path.dirname(fullPath), {recursive: true});
     fs.writeFileSync(fullPath, JSON.stringify({file, sample: 'x'.repeat(65535)}) + '\n');
@@ -97,10 +99,10 @@ test('exchange recovery verifies only the three exchange catalogues', t => {
   assert.deepEqual(result.requested, catalogues.slice(3));
 });
 
-test('period-bundle verification binds the current directory and its period samples only', t => {
+test('period-bundle verification binds the current directory, samples, fills and archive manifest on the formal site', t => {
   const result=fixture(t).run(['--period-bundle']);
   assert.equal(result.status,0,result.stderr+result.stdout);
-  assert.deepEqual(result.requested,['trader/feed.json',periodFile]);
+  assert.deepEqual(result.requested,['trader/feed.json',periodFile,fillsFile,historyFile]);
 });
 
 test('mismatches, redirects and interrupted body transfers never pass the release gate', t => {

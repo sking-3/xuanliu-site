@@ -25,17 +25,25 @@ const hyperliquidFiles = [
   ['portfolios', 12 * MiB, 'portfolio'],
   ['feed', 2 * MiB],
 ];
+const historyManifestFile = 'position-history/hyperliquid-manifest.json';
+const historyDirectory = 'position-history/hyperliquid';
+const fillsFile = 'hyperliquid-fills.json';
+const historyPath = /^position-history\/hyperliquid\/(0x[\da-f]{40})\/(index|\d{4}-(?:0[1-9]|1[0-2]))\.json$/;
+const hashPattern = /^[\da-f]{64}$/;
 
-async function mainRevision() {
-  const { stdout } = await run('git', ['ls-remote', '--refs', 'https://github.com/' + repository + '.git', 'refs/heads/main'], {
+async function headRevision(branch) {
+  const ref = 'refs/heads/' + branch;
+  const { stdout } = await run('git', ['ls-remote', '--refs', 'https://github.com/' + repository + '.git', ref], {
     env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' },
     timeout: 20000,
     maxBuffer: 4096,
   });
-  const result = /^([0-9a-f]{40})\s+refs\/heads\/main$/.exec(stdout.trim());
-  if (!result) throw Error('Unable to pin GitHub main');
-  return result[1];
+  if (!stdout.trim()) return null;
+  const [revision, actualRef] = stdout.trim().split(/\s+/);
+  if (!sha40.test(revision) || actualRef !== ref) throw Error('Unable to pin GitHub ' + branch);
+  return revision;
 }
+const mainRevision = () => headRevision('main');
 
 async function githubFile(revision, file, limit) {
   const response = await fetch('https://raw.githubusercontent.com/' + repository + '/' + revision + '/trader/' + file, {
@@ -189,8 +197,11 @@ function validateHyperliquidTransition(before, after) {
   return { accounts: rows.size, added, removed, coverage };
 }
 
-function validatePeriodBundle(before, after) {
+function validatePeriodBundle(before, after, feedBytes) {
   const rows = addressIndex(after.feed), samples = after.samples;
+  if (samples.feedSha256 !== sha256(feedBytes)) {
+    throw Error('Hyperliquid period samples do not match the exact feed SHA-256');
+  }
   const addresses = Object.keys(samples.accounts).sort();
   if (addresses.length !== rows.size || addresses.some(address => !rows.has(address))) {
     throw Error('Hyperliquid feed and period samples must have identical accounts');
@@ -280,21 +291,172 @@ async function stageHyperliquid(root, revision, loadFile) {
   const decision = policy.decision(after);
   if (!decision.allowed) throw Error('Hyperliquid source policy: ' + decision.reason);
   const summary = validateHyperliquidTransition(before, after);
-  validatePeriodBundle(before, after);
+  validatePeriodBundle(before, after, snapshots.find(snapshot => snapshot.file === 'feed.json').bytes);
   // Serve samples before the directory that advertises their matching cutoff.
   snapshots.sort((a, b) => Number(a.file === 'feed.json') - Number(b.file === 'feed.json'));
   return { snapshots, summary: { status: 'verified', ...summary, sourceStop: null, legacyRetained } };
 }
 
+function parseHistoryManifest(bytes) {
+  const manifest = JSON.parse(bytes);
+  if (manifest.schemaVersion !== 1 || manifest.exchange !== 'Hyperliquid' || !Array.isArray(manifest.files) ||
+      manifest.files.length < 1 || manifest.files.length > 4000) throw Error('Invalid Hyperliquid history manifest');
+  const entries = new Map();
+  let size = 0;
+  for (const { file, sha256: hash, bytes: length } of manifest.files) {
+    if (!(file === fillsFile || historyPath.test(file)) || entries.has(file) || !hashPattern.test(hash) ||
+        !Number.isSafeInteger(length) || length < 1 || length > 4 * MiB) throw Error('Invalid Hyperliquid history entry');
+    entries.set(file, { hash, length });
+    size += length;
+  }
+  if (!entries.has(fillsFile) || size > 48 * MiB) throw Error('Invalid Hyperliquid history bundle size');
+  return entries;
+}
+
+function validateHistorySnapshot(file, bytes, before, entries, parseFills) {
+  const data = JSON.parse(bytes);
+  if (file === fillsFile) {
+    const checked = parseFills(data, Date.now()).source.checkedAt;
+    if (before && checked < parseFills(JSON.parse(before), Date.now()).source.checkedAt) throw Error('Older Hyperliquid fills archive');
+    return;
+  }
+  const [, account, period] = historyPath.exec(file);
+  if (data.schemaVersion !== 1 || data.exchange !== 'Hyperliquid' || data.accountId !== account) throw Error('Invalid Hyperliquid history identity: ' + file);
+  const previous = before && JSON.parse(before);
+  if (period === 'index') {
+    if (!Array.isArray(data.months) || !Array.isArray(data.open) || !Number.isFinite(Date.parse(data.latest?.observedAt)) ||
+        data.months.some(month => !entries.has(historyDirectory + '/' + account + '/' + month + '.json')) ||
+        previous?.months.some(month => !data.months.includes(month))) throw Error('Invalid Hyperliquid history index: ' + file);
+    compareTime(previous?.latest?.observedAt, data.latest.observedAt, file);
+  } else {
+    if (data.month !== period || !Array.isArray(data.snapshots) || !Array.isArray(data.events) ||
+        data.snapshots.length < (previous?.snapshots.length || 0) ||
+        data.snapshots.some(row => row.accountId !== account || row.exchange !== 'Hyperliquid' ||
+          !Number.isFinite(Date.parse(row.observedAt)) || !row.observedAt.startsWith(period + '-'))) {
+      throw Error('Invalid Hyperliquid history month: ' + file);
+    }
+    compareTime(previous?.snapshots.at(-1)?.observedAt, data.snapshots.at(-1)?.observedAt, file);
+  }
+}
+
+async function writeHistoryManifest(root) {
+  const directory = path.join(root, historyDirectory);
+  for (const name of ['position-history', historyDirectory]) await guardHistoryDirectory(path.join(root, name));
+  const files = [fillsFile];
+  for (const account of await fs.readdir(directory, { withFileTypes: true })) {
+    if (!account.isDirectory() || !/^0x[\da-f]{40}$/.test(account.name)) continue;
+    for (const entry of await fs.readdir(path.join(directory, account.name), { withFileTypes: true })) {
+      const file = historyDirectory + '/' + account.name + '/' + entry.name;
+      if (entry.isFile() && historyPath.test(file)) files.push(file);
+    }
+  }
+  const snapshots = [], payloads = new Map();
+  let total = 0;
+  for (const file of files.sort()) {
+    const bytes = await readLocal(path.join(root, file), 4 * MiB);
+    if (!bytes) throw Error('Missing Hyperliquid history file: ' + file);
+    total += bytes.length;
+    if (total > 48 * MiB) throw Error('Hyperliquid history bundle exceeds the size limit');
+    snapshots.push({ file, sha256: sha256(bytes), bytes: bytes.length });
+    payloads.set(file, bytes);
+  }
+  const manifest = JSON.stringify({ schemaVersion: 1, exchange: 'Hyperliquid', files: snapshots }, null, 2) + '\n';
+  const entries = parseHistoryManifest(manifest);
+  const { archiveDocument } = require(path.join(root, 'trade-replay-data.js'));
+  for (const [file, bytes] of payloads) validateHistorySnapshot(file, bytes, null, entries, archiveDocument);
+  await fs.writeFile(path.join(root, historyManifestFile), manifest);
+}
+
+async function stageHistory(root, revision, loadFile) {
+  for (const directory of ['position-history', historyDirectory]) await guardHistoryDirectory(path.join(root, directory));
+  const bytes = await loadFile(revision, historyManifestFile, MiB);
+  if (bytes.length > MiB) throw Error('Hyperliquid history manifest exceeds the size limit');
+  const entries = parseHistoryManifest(bytes);
+  const previous = await readLocal(path.join(root, historyManifestFile), MiB);
+  const published = previous && parseHistoryManifest(previous);
+  if (published && [...published.keys()].some(file => !entries.has(file))) throw Error('Hyperliquid archive would remove historical files');
+  const { archiveDocument } = require(path.join(root, 'trade-replay-data.js'));
+  const snapshots = [];
+  const pairs = [...entries];
+  for (let index = 0; index < pairs.length; index += 12) {
+    const batch = await Promise.all(pairs.slice(index, index + 12).map(async ([file, { hash, length }]) => {
+      if (file !== fillsFile) await guardHistoryDirectory(path.join(root, path.dirname(file)));
+      const last = await readLocal(path.join(root, file), 4 * MiB);
+      if (last?.length === length && sha256(last) === hash) {
+        if (published?.get(file)?.hash !== hash) validateHistorySnapshot(file, last, null, entries, archiveDocument);
+        return null;
+      }
+      const incoming = await loadFile(revision, file, length);
+      if (incoming.length !== length || sha256(incoming) !== hash) throw Error('Hyperliquid archive hash mismatch: ' + file);
+      validateHistorySnapshot(file, incoming, last, entries, archiveDocument);
+      return { file, bytes: incoming, last, changed: true };
+    }));
+    snapshots.push(...batch.filter(Boolean));
+  }
+  snapshots.sort((a, b) => Number(a.file.endsWith('/index.json')) - Number(b.file.endsWith('/index.json')));
+  snapshots.push({ file: historyManifestFile, bytes, last: previous, changed: !previous?.equals(bytes), count: entries.size });
+  return snapshots;
+}
+
+async function guardHistoryDirectory(directory) {
+  const entry = await fs.lstat(directory).catch(error => {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  });
+  if (entry && !entry.isDirectory()) throw Error('Untrusted Hyperliquid archive directory');
+}
+
+async function readHyperliquidStop() {
+  const revision = await headRevision('hyperliquid-period-source-stop');
+  if (!revision) return null;
+  const stop = JSON.parse(await githubFile(revision, 'period-samples-stop.json', 16 * 1024));
+  if (stop.source !== 'hyperliquid' || stop.status !== 'stopped' || !/^http_(401|403|418|429|451)$/.test(stop.errorCode) ||
+      !Number.isFinite(Date.parse(stop.detectedAt))) throw Error('Invalid Hyperliquid source stop');
+  return { reason: stop.errorCode, at: stop.detectedAt };
+}
+
+async function writePublicHealth(root, stage, actions, getHyperliquidStop) {
+  const statusFile = 'refresh-health.json';
+  const read = async (file, limit = MiB) => {
+    const bytes = await readLocal(path.join(root, file), limit);
+    return bytes && JSON.parse(bytes);
+  };
+  const old = await read(statusFile);
+  const readCatalog = (file, limit) => read(file, limit).catch(() => null);
+  const [feed, samples, binance, okx, bitget, localOkxStop, bitgetStop] = await Promise.all([
+    readCatalog('feed.json', 2 * MiB), readCatalog(periodSamplesFile, periodSamplesLimit), readCatalog('binance/period-returns.json'),
+    readCatalog(okxPeriodsFile), readCatalog('bitget/period-returns.json', 32 * MiB),
+    readCatalog('okx/source-stop.json'), readCatalog('bitget/source-stop.json'),
+  ]);
+  const stopped = record => record?.status === 'stopped' ? { reason: record.reason, at: record.at } : null;
+  const priorStop = old?.schemaVersion === 2 ? old.platforms.Hyperliquid?.pause : null;
+  let hlStop = priorStop, pauseChecked = false;
+  if (getHyperliquidStop) {
+    try { hlStop = await getHyperliquidStop(); pauseChecked = true; }
+    catch (_) { /* Keep the most recent verified pause if its authority is temporarily unavailable. */ }
+  }
+  const platforms = {
+    Hyperliquid: { publication: actions.hyperliquid.status, dataAt: feed?.source?.snapshotAt || feed?.source?.fetchedAt || null,
+      samplesAt: samples?.generatedAt || null, historyPublication: actions.history?.status || 'not_checked', pause: hlStop, pauseChecked },
+    Binance: { publication: 'external', dataAt: binance?.generatedAt || null, pause: { reason: 'source_policy', at: null } },
+    OKX: { publication: actions.platforms.OKX.status, dataAt: okx?.generatedAt || null, pause: stopped(localOkxStop) },
+    Bitget: { publication: actions.platforms.Bitget.status, dataAt: bitget?.generatedAt || null, pause: stopped(bitgetStop) },
+  };
+  const temporary = path.join(stage, statusFile);
+  await fs.writeFile(temporary, JSON.stringify({ schemaVersion: 2, recordedAt: new Date().toISOString(), revision: actions.revision, platforms }) + '\n', { mode: 0o644 });
+  await fs.rename(temporary, path.join(root, statusFile));
+}
+
 async function sync({
   root, staging, stateFile, check = false, localOkxPeriods = false, localBitgetPeriods = false, getRevision = mainRevision, loadFile = githubFile,
+  getHyperliquidStop = getRevision === mainRevision ? readHyperliquidStop : null,
 }) {
   const revision = await getRevision();
   if (!sha40.test(revision)) throw Error('Invalid GitHub revision');
   await fs.mkdir(staging, { recursive: true, mode: 0o700 });
   const staged = await fs.mkdtemp(path.join(staging, 'sync-'));
   const groups = [], platforms = {};
-  let hyperliquid;
+  let hyperliquid, history;
   const prepareEvidence = async evidence => {
     const replace = [];
     for (const [file, digest] of evidence) {
@@ -344,10 +506,21 @@ async function sync({
       groups.push({ name: 'Hyperliquid', snapshots: batch.snapshots, evidence: new Map(), replace: [] });
       hyperliquid = batch.summary;
     } catch (error) { hyperliquid = { status: 'retained', reason: error.message }; }
+    if (hyperliquid.status === 'verified') {
+      try {
+        const snapshots = await stageHistory(root, revision, loadFile);
+        groups.push({ name: 'History', snapshots, evidence: new Map(), replace: [] });
+        history = { status: 'verified' };
+      } catch (error) { history = { status: 'retained', reason: error.message }; }
+    }
 
     const updated = [], catalogs = {};
     let evidenceCount = 0;
     for (const group of groups) {
+      if (group.name === 'History' && hyperliquid.status !== 'verified') {
+        history = { status: 'retained', reason: 'Hyperliquid period bundle publication failed' };
+        continue;
+      }
       const changed = group.snapshots.filter(snapshot => snapshot.changed);
       try {
         for (const snapshot of changed) {
@@ -371,7 +544,9 @@ async function sync({
           const installed = [];
           try {
             for (const snapshot of changed) {
-              await fs.rename(path.join(staged, snapshot.file), path.join(root, snapshot.file));
+              const target = path.join(root, snapshot.file);
+              await fs.mkdir(path.dirname(target), { recursive: true });
+              await fs.rename(path.join(staged, snapshot.file), target);
               installed.push(snapshot);
             }
           } catch (error) {
@@ -392,10 +567,12 @@ async function sync({
       } catch (error) {
         const retained = { status: 'retained', reason: error.message };
         if (group.name === 'Hyperliquid') hyperliquid = retained;
+        else if (group.name === 'History') history = retained;
         else platforms[group.name] = retained;
       }
     }
-    const actions = { revision, check, evidence: evidenceCount, hyperliquid, platforms, catalogs, updated };
+    const actions = { revision, check, evidence: evidenceCount, hyperliquid, history, platforms, catalogs, updated };
+    if (!check) await writePublicHealth(root, staged, actions, getHyperliquidStop);
     if (!check && stateFile) {
       const temporary = stateFile + '.' + process.pid + '.tmp';
       await fs.writeFile(temporary, JSON.stringify({ ...actions, checkedAt: new Date().toISOString() }) + '\n', { mode: 0o644 });
@@ -407,8 +584,10 @@ async function sync({
 
 if (require.main === module) {
   const args = process.argv.slice(2);
-  if (args.length && (args.length !== 1 || args[0] !== '--check')) {
-    console.error('Usage: node publish-books-trader-snapshots.cjs [--check]');
+  if (args.length === 2 && args[0] === '--write-history-manifest') {
+    writeHistoryManifest(path.resolve(args[1])).catch(error => { console.error(error.message); process.exitCode = 1; });
+  } else if (args.length && (args.length !== 1 || args[0] !== '--check')) {
+    console.error('Usage: node publish-books-trader-snapshots.cjs [--check | --write-history-manifest TRADER_ROOT]');
     process.exitCode = 2;
   } else {
     sync({
@@ -425,4 +604,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { sync, mainRevision, githubFile, validatePeriodBundle };
+module.exports = { sync, mainRevision, githubFile, validatePeriodBundle, writeHistoryManifest };

@@ -70,6 +70,10 @@ function draw(c){
  teardown(c);c.root.replaceChildren();c.root.classList.add('trade-analysis');
  const splitPoints=Object.hasOwn(marketDefaults,c.context.r.exchange)&&c.context.tab==='points';
  if(splitPoints){
+   if(c.context.marketOnly){
+     c.root.append(note('暂无可核实的账户点位。下方为公开市场行情。'));
+     marketPoints(c);return;
+   }
    const modes=el('div',undefined,'period-switch ta-point-modes');modes.setAttribute('role','group');modes.setAttribute('aria-label','交易点位视图');
    for(const [mode,label]of [['market','实时行情'],['archive','成交回放']]){const control=btn(label,()=>{if(c.pointMode===mode)return;c.pointMode=mode;draw(c);});control.setAttribute('aria-pressed',String(c.pointMode===mode));modes.append(control);}
    c.root.append(modes);

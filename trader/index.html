@@ -7,7 +7,7 @@
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex,nofollow">
   <title>Books · 带单员广场</title>
-  <link rel="stylesheet" href="plaza.css?v=9e1132c6"><link rel="stylesheet" href="plaza-premium.css?v=28fd5974">
+  <link rel="stylesheet" href="plaza.css?v=718dd01d"><link rel="stylesheet" href="plaza-premium.css?v=28fd5974">
   <script defer src="source-policy.js?v=d35b204e"></script><script defer src="position-observations.js?v=8e23968f"></script><script defer src="account-live.js?v=edb5141c"></script>
   <script defer src="public-focus.js?v=29aabec1"></script>
   <script defer src="period-roi.js?v=2c2af217"></script>
@@ -20,7 +20,7 @@
   <script defer src="public-executions.js?v=d699fa49"></script>
   <script defer src="../vendor/lightweight-charts-5.3.0/lightweight-charts.standalone.production.js"></script>
   <script defer src="trade-replay-model.js?v=0b3726dd"></script>
-  <script defer src="trade-replay-data.js?v=440e9a75"></script>
+  <script defer src="trade-replay-data.js?v=e04bde6c"></script>
   <script defer src="trade-chart.js?v=17eac3c1"></script>
   <script defer src="lead-position-candles.js?v=80c71776"></script>
   <script defer src="position-market.js?v=cc260b84"></script>
@@ -29,10 +29,10 @@
   <script defer src="strategy-analytics.js?v=b23abbcc"></script><script defer src="strategy-analysis-view.js?v=daf1a80e"></script>
   <script defer src="detail-performance-radar.js?v=fb62b4a7"></script>
   <script defer src="detail-performance-curve.js?v=40dbd942"></script>
-  <script defer src="trade-analysis.js?v=355fadaf"></script>
+  <script defer src="trade-analysis.js?v=03303263"></script>
   <script defer src="binance/observed-30d.js?v=4f830181"></script>
   <script defer src="period-metrics.js?v=05756a38"></script>
-  <script defer src="plaza.js?v=4e31e5ed"></script>
+  <script defer src="plaza.js?v=7c50e62e"></script>
   <link rel="stylesheet" href="../books-ui.css?v=40832f3c"><link rel="stylesheet" href="../public-shell.css?v=6bcf60e1">
   <link rel="stylesheet" href="strategy-analysis.css?v=72e6e8d3">
   <link rel="stylesheet" href="detail-performance-radar.css?v=3677de35">
@@ -83,7 +83,7 @@
         <div class="actions"><button id="refresh" type="button">检查快照</button></div>
       </div>
       <div id="public-filters" class="public-filters" role="group" aria-label="筛选公开账户">
-        <label class="search" for="search">账户<input id="search" type="search" placeholder="昵称或账户 ID" maxlength="100" spellcheck="false" autocomplete="off"></label>
+        <label class="search" for="search">账户<input id="search" type="search" placeholder="昵称、地址或组合 ID…" maxlength="100" spellcheck="false" autocomplete="off"></label>
         <label for="exchange">平台<select id="exchange"><option value="all">全部平台</option><option>Hyperliquid</option><option value="Binance">Binance</option><option>OKX</option><option>Bitget</option></select></label>
         <label for="roster">名单<select id="roster"><option value="all">全部名单</option><option value="curated">精选名单</option></select></label>
         <label for="period">周期<select id="period"><option>7D</option><option selected>30D</option><option>90D</option><option>180D</option><option>365D</option><option value="ALL">来源累计</option></select></label>
@@ -96,13 +96,15 @@
       <p id="sort-hint" class="hint">按永续持仓筛选 · 收益率沿用来源榜单</p>
       <p id="bitget-selection" class="hint" hidden></p>
       <p id="position-notice" class="position-notice" role="status" hidden></p>
-      <p id="public-refresh-result" class="position-notice" role="status">正在读取本站已发布快照…</p>
-      <details class="position-notice public-update-details">
-        <summary>平台更新时间</summary>
-        <p>所有精确时间使用北京时间。检查快照仅重新读取本站已发布资料。</p>
-        <p id="public-workflow-note">正在查看后台状态记录…</p>
-        <ul id="public-platform-status"></ul>
-      </details>
+      <div class="public-update-strip">
+        <p id="public-refresh-result" role="status">正在读取本站已发布快照…</p>
+        <details class="public-update-details">
+          <summary>平台更新时间</summary>
+          <p>北京时间。检查快照会重新读取本站已发布资料。</p>
+          <p id="public-workflow-note">正在查看后台状态记录…</p>
+          <ul id="public-platform-status"></ul>
+        </details>
+      </div>
       <p id="public-list-status" class="position-notice" role="status">正在读取公开快照…</p>
       <div id="leaders" class="cards"></div>
       <div id="public-pagination" class="pagination"><button id="prev" type="button">上一页</button><span id="page" role="status">0 / 0</span><button id="next" type="button">下一页</button></div>

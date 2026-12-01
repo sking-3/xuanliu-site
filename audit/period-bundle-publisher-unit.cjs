@@ -1,6 +1,7 @@
 'use strict';
 const fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
 const assert=require('node:assert/strict');
+const {createHash}=require('node:crypto');
 const {test}=require('node:test');
 const {sync}=require('../scripts/publish-books-trader-snapshots.cjs');
 const source=path.resolve(__dirname,'../trader'),revision='abcd'.repeat(10);
@@ -13,7 +14,7 @@ function resize(feed,rows,failed=0){
  v.holdingAccounts=rows.length;v.emptyAccounts=v.checkedAccounts-rows.length;return feed;
 }
 function samples(feed){
- const output={schemaVersion:1,generatedAt:feed.source.lastAttemptAt,accounts:{}};
+ const output={schemaVersion:1,generatedAt:feed.source.lastAttemptAt,feedSha256:createHash('sha256').update(json(feed)).digest('hex'),accounts:{}};
  for(const row of feed.traders){
   const windows={};
   for(const period of periods){
@@ -71,6 +72,46 @@ test('a missing sample file keeps both old Hyperliquid files and still publishes
  const file='okx/period-returns.json',okx=parse(f.next.get(file));okx.generatedAt='2026-11-19T01:00:00Z';f.next.set(file,json(okx));
  const result=await sync(f.options);assert.equal(result.hyperliquid.status,'retained');assert.ok(result.updated.includes(file));
  await unchangedHL(f);
+});
+
+test('a byte-level feed mismatch retains both previous Hyperliquid files',async t=>{
+ const f=await fixture(t);
+ f.next.set('feed.json',Buffer.concat([f.next.get('feed.json'),Buffer.from('\n')]));
+ const result=await sync(f.options);
+ assert.equal(result.hyperliquid.status,'retained');
+ assert.match(result.hyperliquid.reason,/exact feed SHA-256/);
+ await unchangedHL(f);
+});
+
+test('publishes only bounded, matching Hyperliquid archive bytes and retains a verified previous archive',async t=>{
+ const f=await fixture(t),address='0x'+'1'.repeat(40),directory='position-history/hyperliquid/'+address+'/';
+ const manifest='position-history/hyperliquid-manifest.json',fills='hyperliquid-fills.json';
+ const observed='2026-11-19T00:00:00.000Z';
+ await fs.copyFile(path.join(source,'trade-replay-data.js'),path.join(f.root,'trade-replay-data.js'));
+ f.next.set(fills,json({schemaVersion:1,source:{id:'hyperliquid',endpoint:'https://api.hyperliquid.xyz/info',intervalMinutes:30,
+  status:'ready',stopCode:null,startedAt:observed,checkedAt:observed},accounts:{}}));
+ f.next.set(directory+'index.json',json({schemaVersion:1,exchange:'Hyperliquid',accountId:address,latest:{observedAt:observed},months:['2026-11'],open:[]}));
+ const month=directory+'2026-11.json';
+ f.next.set(month,json({schemaVersion:1,exchange:'Hyperliquid',accountId:address,month:'2026-11',snapshots:[],events:[]}));
+ const makeManifest=files=>json({schemaVersion:1,exchange:'Hyperliquid',files:files.map(file=>({file,
+  sha256:createHash('sha256').update(f.next.get(file)).digest('hex'),bytes:f.next.get(file).length}))});
+ f.next.set(manifest,makeManifest([fills,directory+'index.json',month]));
+ const success=await sync({...f.options,getHyperliquidStop:async()=>({reason:'http_429',at:observed})});
+ assert.equal(success.history.status,'verified',success.history.reason);
+ assert.equal(success.updated.at(-1),manifest);
+ const receipt=parse(await fs.readFile(path.join(f.root,'refresh-health.json')));
+ assert.equal(receipt.schemaVersion,2);
+ assert.equal(receipt.platforms.Hyperliquid.pause.reason,'http_429');
+ assert.equal(receipt.platforms.Binance.pause.reason,'source_policy');
+ assert.equal(receipt.platforms.Hyperliquid.samplesAt,parse(f.next.get('period-samples.json')).generatedAt);
+ const goodMonth=f.next.get(month),data=parse(goodMonth);
+ data.accountId='0x'+'2'.repeat(40);f.next.set(month,json(data));
+ f.next.set(manifest,makeManifest([fills,directory+'index.json',month]));
+ const rejected=await sync({...f.options,getHyperliquidStop:async()=>{throw Error('unavailable');}});
+ assert.equal(rejected.history.status,'retained');
+ assert.match(rejected.history.reason,/history identity/);
+ assert.deepEqual(await fs.readFile(path.join(f.root,month)),goodMonth);
+ assert.equal(parse(await fs.readFile(path.join(f.root,'refresh-health.json'))).platforms.Hyperliquid.pause.reason,'http_429');
 });
 
 test('requires matching native cutoff, values, and exact directory identities',async t=>{

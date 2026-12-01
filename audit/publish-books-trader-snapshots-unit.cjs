@@ -4,6 +4,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
 const { test } = require('node:test');
 const { sync } = require('../scripts/publish-books-trader-snapshots.cjs');
 
@@ -14,7 +15,7 @@ const hyperliquidFiles = ['analytics.json', 'portfolios.json', 'feed.json', 'per
 const parse = bytes => JSON.parse(bytes.toString());
 const json = record => Buffer.from(JSON.stringify(record, null, 2) + '\n');
 
-function periodSamples(feed) {
+function periodSamples(feed, feedBytes = json(feed)) {
   const accounts = {};
   for (const row of feed.traders) {
     accounts[row.accountId] = {};
@@ -27,7 +28,7 @@ function periodSamples(feed) {
       accounts[row.accountId][period] = sample;
     }
   }
-  return json({ schemaVersion: 1, generatedAt: feed.source.lastAttemptAt, accounts });
+  return json({ schemaVersion: 1, generatedAt: feed.source.lastAttemptAt, feedSha256: createHash('sha256').update(feedBytes).digest('hex'), accounts });
 }
 
 async function fixture(t) {
@@ -50,7 +51,8 @@ async function fixture(t) {
     await fs.writeFile(path.join(root, file), previous.get(file));
   }
   for (const file of hyperliquidFiles) {
-    const bytes = file === 'period-samples.json' ? periodSamples(parse(next.get('feed.json'))) : await fs.readFile(path.join(source, file));
+    const feedBytes = next.get('feed.json');
+    const bytes = file === 'period-samples.json' ? periodSamples(parse(feedBytes), feedBytes) : await fs.readFile(path.join(source, file));
     previous.set(file, bytes);
     next.set(file, bytes);
     await fs.writeFile(path.join(root, file), bytes);
@@ -58,6 +60,7 @@ async function fixture(t) {
   const getRevision = async () => revision;
   const loadFile = async (pinned, file) => {
     assert.equal(pinned, revision);
+    if (file === 'position-history/hyperliquid-manifest.json' && !next.has(file)) throw Error('No history manifest in this fixture');
     return next.get(file) || fs.readFile(path.join(source, file));
   };
   const options = { root, staging, stateFile, getRevision, loadFile };

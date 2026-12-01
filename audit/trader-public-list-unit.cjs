@@ -62,7 +62,9 @@ const children = (node) => [node, ...node.children.flatMap(children)];
 const content = (node) => children(node).map((item) => item.textContent).join(' ');
 const fields = (card) => Object.fromEntries(children(card).filter((item) => item.children[0]?.tag === 'dt')
   .map((item) => [item.children[0].textContent, item.children[1].textContent]));
-const fixedFields = card => assert.deepEqual(Object.keys(fields(card)), ['来源盈亏','采样回撤','片段胜率']);
+const fixedFields = (card, exchange='Hyperliquid') => assert.deepEqual(Object.keys(fields(card)),
+  exchange==='Hyperliquid'?['来源盈亏','采样回撤','片段胜率']:
+    ['来源盈亏','来源回撤',exchange==='OKX'?'盈利日比例':'来源胜率']);
 const hl = { id:'hl', name: '示例公开钱包', accountId: '0x' + '1'.repeat(40), exchange: 'Hyperliquid', currency: 'USD', sourceKind: 'public_account',
   windows: { '30D': { roi: 0, pnl: 123.45, mdd: null, asOf: cut, asOfType: 'source', sourcePeriod: 'month', coverageDays: 21 } } };
 const okx = { id:'okx', accountId:'1234567890123456', name: '示例 OKX', exchange: 'OKX', sourceKind: 'okx_public_lead', okxRecord: { leadDays: 120,
@@ -85,11 +87,10 @@ assert.equal(fields(hlCard)['采样回撤'], '—');
 assert.equal(fields(hlCard)['片段胜率'], '—');
 assert.match(content(hlCard), /数据说明.*来源最大回撤、带单天数、来源业绩统计区间 · 该来源未提供.*来源时间/);
 const okxCard=makeCard(okx);
-fixedFields(okxCard);
-assert.equal(fields(okxCard)['来源回撤'], undefined);
+fixedFields(okxCard,'OKX');
+assert.equal(fields(okxCard)['来源回撤'], '—');
 assert.equal(fields(okxCard)['来源盈亏'], '—');
-assert.equal(fields(okxCard)['采样回撤'], '—');
-assert.equal(fields(okxCard)['片段胜率'], '—');
+assert.equal(fields(okxCard)['盈利日比例'], '—');
 assert.match(content(okxCard), /带单 120 天.*来源业绩统计区间 2026.* 至 2026/);
 const noYear=makeCard(okx,false,'365D');
 assert.match(content(noYear),/采集时已带单 120 天，未满 365 天.*查看 30D.*未覆盖完整周期.*所选周期无快照/);
@@ -98,9 +99,9 @@ assert.equal(new URL(shorter.href).searchParams.get('detailPeriod'),'30D');
 assert.match(content(makeCard(okx,false,'180D')),/OKX 不提供此周期/);
 assert.match(content(makeCard(okx,true,'365D')),/业绩快照读取失败/);
 const bitgetCard = makeCard(bitget,true);
-fixedFields(bitgetCard);
-assert.equal(fields(bitgetCard)['采样回撤'], '—');
-assert.equal(fields(bitgetCard)['片段胜率'], '—');
+fixedFields(bitgetCard,'Bitget');
+assert.equal(fields(bitgetCard)['来源回撤'], '0.00%');
+assert.equal(fields(bitgetCard)['来源胜率'], '0.00%');
 assert.equal(fields(bitgetCard)['来源盈亏'], '0 USD');
 assert.match(content(bitgetCard), /平台来源回撤 0\.00%.*平台来源胜率 0\.00%/);
 assert.equal(publicPerformance(bitget,'30D').mdd,0);
@@ -110,10 +111,10 @@ assert.equal(children(bitgetCard).filter((item) => item.tag === 'svg').length, 0
 assert.deepEqual(Array.from(publicCardData(bitget,'30D').record.curve,p=>p.time),[cut]);
 const binanceCard = makeCard(binance,false,'90D');
 assert.equal(children(binanceCard).find((item) => item.className === 'public-return-label').textContent, '90D 来源收益率');
-fixedFields(binanceCard);
-assert.equal(fields(binanceCard)['采样回撤'], '—');
+fixedFields(binanceCard,'Binance');
+assert.equal(fields(binanceCard)['来源回撤'], '3.00%');
 assert.equal(fields(binanceCard)['来源盈亏'], '+55 USDT');
-assert.equal(fields(binanceCard)['片段胜率'], '—');
+assert.equal(fields(binanceCard)['来源胜率'], '62.50%');
 assert.match(content(binanceCard), /平台来源回撤 3\.00%.*平台来源胜率 62\.50%/);
 assert.equal(publicPerformance(binance,'90D').mdd,3);
 assert.equal(publicPerformance(binance,'90D').winRate,62.5);
@@ -123,6 +124,7 @@ assert.match(content(lacking30D), /30D 来源收益率.*该周期业绩未归档
 assert.equal(children(lacking30D).find(item => item.className?.includes('public-return-value')).textContent, '—');
 const archivedPeriod = children(lacking30D).find(item => item.className === 'public-archive-period');
 assert.equal(new URL(archivedPeriod.href).searchParams.get('detailPeriod'), '90D');
+assert.match(content(makeCard(hl,false,'90D')), /该周期收益率暂无可核验数据/);
 
 // The leaderboard return and the independently sampled PnL must keep their own
 // values and dates, even when both are available for the same displayed period.
@@ -203,10 +205,11 @@ state.portfolioCache[hl.accountId]=savedPortfolio;
 const shortYear={...bitget,bitgetRecord:{...bitget.bitgetRecord,performance:{...bitget.bitgetRecord.performance,
   '365D':{...bitget.bitgetRecord.performance['30D'],fullPeriod:false,accountAgeDays:180}}}};
 const shortYearCard=makeCard(shortYear,false,'365D');
-fixedFields(shortYearCard);
+fixedFields(shortYearCard,'Bitget');
 assert.equal(children(shortYearCard).find(item=>item.className?.includes('public-return-value')).textContent,'—');
 assert.deepEqual(Object.values(fields(shortYearCard)),['—','—','—']);
 assert.match(content(shortYearCard),/未覆盖完整所选周期/);
+assert.match(content(shortYearCard),/采集时已带单 180 天，未满 365 天/);
 assert.equal(publicPerformance(shortYear,'365D').periodInvalid,true);
 assert.equal(resolveDetailPeriod(binance,'ALL'),'ALL');
 assert.equal(Array.from(detailAnalysisPeriods(binance)).includes('ALL'),true);
@@ -223,7 +226,7 @@ render();
 assert.match(elements.get('public-list-status').textContent, /Hyperliquid.*读取失败/);
 assert.equal(list.children.length, 4);
 assert.match(content(elements.get('public-platform-status')), /Hyperliquid · 读取失败，保留历史资料/);
-assert.match(elements.get('public-workflow-note').textContent, /未取得后台采集任务记录/);
+assert.match(elements.get('public-workflow-note').textContent, /数据时间来自本站已发布快照/);
 assert.match(content(restoredCard), /数据说明.*末点 50 USD.*按盈亏峰值时权益计算.*仅扣平仓成交手续费/);
 assert.ok(children(restoredCard).some(item => item.tag === 'summary'));
 const names=()=>Array.from(list.children,card=>children(card).find(item=>item.tag==='h3')&&content(children(card).find(item=>item.tag==='h3')).trim());
@@ -238,6 +241,14 @@ assert.equal(new URL(filteredLink.href).searchParams.get('q'),hl.accountId.toUpp
 assert.equal(new URL(filteredLink.href).searchParams.get('exchange'),'Hyperliquid');
 assert.match(content(elements.get('public-platform-status')), /OKX · 历史快照/);
 assert.match(control('sort').options.find(option=>option.value==='winRate').textContent,/片段胜率/);
+assert.match(control('count').textContent,/30D 可排序 0 个/);
+assert.match(content(list),/成交样本未证实完整周期/);
+control('search').value='０ｘ１１１１１...１１１ Hyperliquid';
+render();
+assert.deepEqual(names(),[hl.name]);
+control('search').value='0x11111…999';
+render();
+assert.match(content(list),/没有匹配的账户/);
 control('exchange').value='Binance';
 control('search').value='币安';
 control('period').value='90D';
@@ -258,7 +269,28 @@ const entry=(row,record,currency)=>({row,record,currency});
 const entries=[entry(binance,{pnl:150},'USDT'),entry(okx,{pnl:200},'USDT'),
   entry(hl,{pnl:0},'USD'),entry(bitget,{pnl:10},'USD'),entry({id:'partial'},{pnl:9000,fullPeriod:false},'USD')];
 assert.deepEqual(Array.from(publicRank(entries,'pnl','all'),e=>e.row.id),['bitget','hl','okx','binance','partial']);
-assert.deepEqual(Array.from(publicRank([publicCardData(hl,'30D'),publicCardData(bitget,'30D')],'mdd','all'),e=>e.row.id),['bitget','hl']);
+assert.deepEqual(Array.from(publicRank([publicCardData(hl,'30D'),publicCardData(bitget,'30D')],'mdd','all'),e=>e.row.id),['hl','bitget']);
+control('exchange').value='all';
+control('search').value='';
+control('sort').value='mdd';
+render();
+assert.match(control('public-sort-note').textContent,/选择平台后可按该平台指标排序/);
+assert.equal(children(list).some(item=>item.attrs['data-rank-metric']),false);
+control('exchange').value='Bitget';
+control('period').value='30D';
+render();
+assert.match(control('count').textContent,/30D 可排序 1 个/);
+assert.equal(children(list).find(item=>item.attrs['data-rank-metric']).children[0].textContent,'来源回撤');
+const finiteSample={row:hl,record:{winRate:100,metricTimes:{winRate:{kind:'sample',value:100,complete:true,
+  startAt,endAt:cut,count:20}}}};
+const riskRank=entry=>publicRank([entry],'winRate','Hyperliquid','30D')[0].rank;
+assert.equal(riskRank(finiteSample),100);
+for(const patch of [{complete:false},{capped:true},{count:1},{startAt:'2026-11-16T11:58:00Z'}]) {
+  const metricTimes={winRate:{...finiteSample.record.metricTimes.winRate,...patch}};
+  assert.equal(riskRank({...finiteSample,record:{...finiteSample.record,metricTimes}}),null);
+}
+const stale={row:binance,record:{roi:500,status:'stale'}},fresh={row:bitget,record:{roi:100,status:'ready'}};
+assert.deepEqual(Array.from(publicRank([stale,fresh],'roi','all','30D'),row=>row.row.id),['bitget','binance']);
 state.rows = [];
 render();
 assert.match(elements.get('public-list-status').textContent, /暂无可用快照/);

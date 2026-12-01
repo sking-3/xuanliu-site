@@ -45,7 +45,7 @@ test('Hyperliquid gates the actual complete bundle and verifies its pinned produ
  assert.doesNotMatch(verify,/contents: write|collect_hyperliquid|git push/);
  const verifier=read('scripts/verify-trader-vps-publication.sh');
  assert.match(verifier,/origin=https:\/\/45-77-39-98\.sslip\.io/);
- assert.match(verifier,/--period-bundle\) files=\(trader\/feed.json trader\/period-samples.json\)/);
+ assert.match(verifier,/--period-bundle\) files=\(trader\/feed\.json trader\/period-samples\.json trader\/hyperliquid-fills\.json trader\/position-history\/hyperliquid-manifest\.json\)/);
  assert.match(verifier,/git -C "\$root" show "\$revision:\$file"/);
 });
 test('macro and quantitative publications pass the complete gate before approval and formal-site verification',()=>{

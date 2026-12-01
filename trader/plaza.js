@@ -1023,11 +1023,27 @@ async function refreshAoyingReference(){
     aoyingReferenceReadStopped=[401,403,418,429,451].includes(error.status);
   }
 }
+let periodSamplesFailed=false,periodFeedSha=null;
+async function readPublicSamples(){
+  if(!globalThis.BooksPeriodMetrics)return null;
+  try{return BooksPeriodMetrics.parseSamples(JSON.parse(await fetchPeriodText('period-samples.json')));}
+  catch{return null;}
+}
+async function digestPublicFeed(chunks,length){
+  if(!globalThis.crypto?.subtle)return null;
+  const data=new Uint8Array(length);let position=0;
+  for(const chunk of chunks){data.set(chunk,position);position+=chunk.byteLength;}
+  const hash=new Uint8Array(await crypto.subtle.digest('SHA-256',data));
+  return Array.from(hash,byte=>byte.toString(16).padStart(2,'0')).join('');
+}
+function acceptPublicSamples(samples,feedSha){
+  if(!samples||!feedSha||samples.feedSha256!==feedSha||
+    (periodSamples&&Date.parse(samples.generatedAt)<Date.parse(periodSamples.generatedAt)))return false;
+  periodSamples=samples;
+  return true;
+}
 async function refreshPeriodReturns(){
   const jobs=[refreshAoyingReference()];
-  if(globalThis.BooksPeriodMetrics)jobs.push(fetchPeriodText('period-samples.json')
-    .then(text=>{const next=BooksPeriodMetrics.parseSamples(JSON.parse(text));if(!periodSamples||Date.parse(next.generatedAt)>=Date.parse(periodSamples.generatedAt))periodSamples=next;})
-    .catch(()=>{}));
   if(globalThis.BinanceData?.parsePeriodReturns)jobs.push(
     readPeriodFile('binance/period-returns.json',BinanceData.parsePeriodReturns,periodReturns,'Binance')
       .then(data=>{periodReturns=data;periodReturnsFailed=false;tryCatalogLink();},()=>{periodReturnsFailed=true;}));
@@ -1067,9 +1083,11 @@ function resetDetailWidgets(){
 function syncDetailWidgets(r){
   const account=isBinanceTrader(r)||isPublicLead(r)||canReadLive(r);
   const eligible=account&&state.tab==='analysis'&&!publicListPage,scope=r.exchange+'/'+r.accountId;
+  const historyVisible=publicListPage?r.exchange==='Hyperliquid'&&isPublicAccount(r)&&state.tab==='positions':
+    account&&['analysis','live'].includes(state.tab);
   const widgets=[
     ['detail-ledger',eligible&&canReadLive(r),globalThis.BooksStrategyAnalysisView,ledgerView,scope+'/'+state.window],
-    ['detail-history',account&&!publicListPage&&['analysis','live'].includes(state.tab),globalThis.BooksPositionHistoryView,historyView,scope],
+    ['detail-history',historyVisible,globalThis.BooksPositionHistoryView,historyView,scope],
   ];
   for(const [id,show,api,previous,key] of widgets){
     const box=$(id);if(!box)continue;
@@ -1434,7 +1452,8 @@ function latestPublicDate(values){
 }
 function publicSnapshotVersion(){
   return JSON.stringify([state.feedText,state.binanceCollection?.generatedAt,periodReturns?.generatedAt,
-    okxReturns?.generatedAt,bitgetReturns?.generatedAt,state.portfolioCacheGeneratedAt,state.winCacheGeneratedAt,globalThis.BooksAoyingHistory?.latestPublicFetchAt]);
+    okxReturns?.generatedAt,bitgetReturns?.generatedAt,periodSamples?.generatedAt,periodSamples?.feedSha256,
+    state.portfolioCacheGeneratedAt,state.winCacheGeneratedAt,globalThis.BooksAoyingHistory?.latestPublicFetchAt]);
 }
 async function readPublicWorkflow(){
   const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),5000);
@@ -1442,41 +1461,53 @@ async function readPublicWorkflow(){
     const response=await fetch('refresh-health.json',{cache:'no-store',credentials:'omit',signal:controller.signal});
     if(!response.ok)throw Error('workflow status unavailable');
     const data=await response.json();
-    publicWorkflow=data?.schemaVersion===1&&data.platforms&&Number.isFinite(Date.parse(data.recordedAt))?data:null;
-  }catch{publicWorkflow=null;}
+    if(data?.schemaVersion===2&&data.platforms&&Number.isFinite(Date.parse(data.recordedAt))){
+      publicWorkflow=data;
+      globalThis.BooksSourcePolicy?.stop(data.platforms.Hyperliquid?.pause?.reason);
+    }
+    else if(!publicWorkflow&&data?.schemaVersion===1&&data.platforms?.Binance?.stopReason==='source_policy'){
+      publicWorkflow={platforms:{Binance:{pause:{reason:'source_policy'}}}};
+    }
+  }catch{/* Preserve the last verified pause if the publication receipt is temporarily unavailable. */}
   finally{clearTimeout(timeout);}
 }
 function renderPublicUpdate(rows,failures){
   const list=$('public-platform-status');
-  const outcomes={success:'流程已完成',failure:'流程失败',cancelled:'流程取消',skipped:'本轮未采集',stopped:'采集暂停'};
   const hl=state.source, binance=state.binanceCollection?.source;
+  const selectedPeriod=$('period').value;
   list.replaceChildren(...publicPlatforms.map(platform=>{
     const accounts=rows.filter(row=>row.exchange===platform);
-    const records=platform==='Hyperliquid'?[]:accounts.flatMap(row=>periods.map(period=>publicPerformance(row,period)).filter(Boolean));
+    const records=accounts.map(row=>publicPerformance(row,selectedPeriod)).filter(Boolean);
     const source=platform==='Hyperliquid'?hl?.snapshotAt:latestPublicDate(records.map(w=>w.sourceAsOf));
     const collected=platform==='Hyperliquid'?hl?.fetchedAt:latestPublicDate(records.map(w=>w.lastSuccessAt));
     const attempt=platform==='Hyperliquid'?hl?.lastAttemptAt:latestPublicDate(records.map(w=>w.lastAttemptAt));
+    const available=records.some(w=>Number.isFinite(w.roi));
     const current=records.some(w=>Number.isFinite(w.roi)&&w.status==='ready');
     const stale=platform==='Hyperliquid'?sourceIsStale():!current;
     const run=publicWorkflow?.platforms?.[platform];
     const status=failures[platform]?(accounts.length?'读取失败，保留历史资料':'读取失败，暂无资料'):
-      !accounts.length?'暂无可展示资料':stale?'历史快照，待更新':'快照未超过来源有效期';
-    const stopped=platform==='Binance'&&binance?.refreshStopped;
-    const runStatus=stopped?'仓位采集已暂停'+(binance.errorCode==='http_403'?'（来源拒绝 403）':''):
-      outcomes[run?.outcome]||'后台执行无可核验记录';
+      !accounts.length?'暂无可展示资料':!available?'所选周期暂无可排序收益率':stale?'历史快照，待更新':'快照未超过来源有效期';
+    const hold=run?.pause;
+    const pause=hold?(hold.reason==='source_policy'?'榜单采集按来源政策暂停':
+      '来源采集已暂停'+(hold.reason?'（'+String(hold.reason).replace(/^http_/,'HTTP ')+'）':'')):
+      platform==='Binance'&&binance?.refreshStopped?'仓位采集已暂停'+(binance.errorCode==='http_403'?'（来源拒绝 403）':''):null;
+    const sampleAt=periodSamples?.generatedAt;
+    const samplesStale=sampleAt&&Date.now()-Date.parse(sampleAt)>(hl?.staleAfterMinutes||60)*60000;
+    const sampleStatus=platform==='Hyperliquid'?(periodSamplesFailed?'周期样本校验或读取失败':!sampleAt?'暂无可核对周期样本':null):null;
     const item=node('li');
     item.append(node('strong',platform+' · '+status),node('div',[
       source?'来源快照 '+timeLabel(source):'来源快照时间未提供',
       collected?'最近已知采集 '+timeLabel(collected):'采集时间未提供',
       attempt?'快照记录的最近采集尝试 '+timeLabel(attempt):null,
-      runStatus,
-      Number.isFinite(Date.parse(run?.lastCompletedAt))?'最近流程完成 '+timeLabel(run.lastCompletedAt):null
+      platform==='Hyperliquid'&&sampleAt?'周期样本 '+timeLabel(sampleAt)+(samplesStale?'（历史快照）':''):null,
+      sampleStatus,pause,Number.isFinite(Date.parse(hold?.at))?'暂停时间 '+timeLabel(hold.at):null,
+      run?.publication==='retained'?'发布端保留原快照':null
     ].filter(Boolean).join(' · ')));
     return item;
   }));
   $('public-refresh-result').textContent=publicRefreshMessage+(publicReadAt?' · 本站检查 '+timeLabel(publicReadAt)+'（北京时间）':'');
-  $('public-workflow-note').textContent=publicWorkflow?'后台状态记录生成于 '+timeLabel(publicWorkflow.recordedAt)+'（北京时间）。流程完成与资料更新分别记录。':
-    '本站未取得后台采集任务记录。下列时间来自已发布快照，用于核对资料时效。';
+  $('public-workflow-note').textContent=publicWorkflow?.schemaVersion===2?'发布状态核对于 '+timeLabel(publicWorkflow.recordedAt)+'（北京时间）。':
+    '数据时间来自本站已发布快照。';
 }
 function publicPerformance(row,period){
   const performance=isPublicLead(row)?leadPeriod(row,period):isBinanceTrader(row)?binancePerformance(row,period):performanceWindow(row,period);
@@ -1516,28 +1547,56 @@ function publicCardData(row,period){
   return {row,record,history,sample,sampleMdd:risk?.kind==='sample'?risk.value:null,wins:periodWin(row,period),
     currency:record?.currency||row.currency};
 }
-function publicRankValue(entry,sort,platform){
-  const {record,sample,sampleMdd,wins}=entry;
-  if(sort==='winRate'&&platform==='Hyperliquid')return wins?.win?.value;
-  if(sort==='mdd'&&platform==='Hyperliquid')return sample?.coverageStatus==='insufficient_history'?null:sampleMdd;
-  if(!record||record.fullPeriod===false||(record.derived&&record.coverageStatus!=='full'))return null;
-  return record[sort];
+function publicRankNeedsPlatform(sort,platform){
+  return platform==='all'&&['mdd','winRate'].includes(sort);
 }
-function publicRank(entries,sort,platform){
-  if(sort==='directory')return entries;
-  const ranked=entries.map(entry=>({...entry,rank:publicRankValue(entry,sort,platform)}));
+function publicMetricLabel(exchange,sort){
+  if(sort==='winRate')return exchange==='Hyperliquid'?'片段胜率':exchange==='OKX'?'盈利日比例':'来源胜率';
+  if(sort==='mdd')return exchange==='Hyperliquid'?'采样回撤':'来源回撤';
+  return sort==='pnl'?'盈亏':'收益率';
+}
+function publicRankGap(entry,sort,period){
+  const {row,record}=entry;
+  if(!record)return '该周期暂无业绩';
+  if(record.periodInvalid||record.fullPeriod===false)return '周期覆盖待核';
+  if(!Number.isFinite(record[sort]))return '所选指标暂无数据';
+  if(row.exchange==='Hyperliquid'&&['mdd','winRate'].includes(sort)){
+    const field=record.metricTimes?.[sort];
+    if(field?.kind!=='sample')return '采样口径待核';
+    if(sort==='winRate'&&(field.complete!==true||field.capped))return '成交样本未证实完整周期';
+    const span=(Date.parse(field.endAt)-Date.parse(field.startAt))/86400000;
+    const minDays=period==='ALL'?7:Number.parseInt(period,10)*0.8;
+    const minPoints=sort==='winRate'?20:8;
+    if(!(field.count>=minPoints&&span>=minDays))return '样本量或覆盖时长不足';
+    return null;
+  }
+  return record.derived&&record.coverageStatus!=='full'?'周期边界待核':null;
+}
+function publicRank(entries,sort,platform,period){
+  if(sort==='directory'||publicRankNeedsPlatform(sort,platform))return entries;
+  const ranked=entries.map(entry=>{
+    const rankGap=publicRankGap(entry,sort,period);
+    const rankArchived=entry.record?.status==='stale'||(isPublicAccount(entry.row)&&sourceIsStale());
+    return {...entry,rank:rankGap?null:entry.record[sort],rankGap,rankArchived};
+  });
   return ranked.sort((a,b)=>{
     const validA=Number.isFinite(a.rank),validB=Number.isFinite(b.rank);
     if(!validA||!validB)return Number(validB)-Number(validA);
     if(sort==='pnl'&&a.currency!==b.currency)return a.currency.localeCompare(b.currency);
+    if(a.rankArchived!==b.rankArchived)return Number(a.rankArchived)-Number(b.rankArchived);
     if(Boolean(a.record?.derived)!==Boolean(b.record?.derived))return Number(Boolean(a.record?.derived))-Number(Boolean(b.record?.derived));
     return sort==='mdd'?a.rank-b.rank:b.rank-a.rank;
   });
 }
+const publicSearchText=value=>String(value??'').normalize('NFKC').toLowerCase().trim();
 function publicAccountMatches(row,terms){
-  const id=row.accountId||'', name=(row.name||'').toLowerCase();
-  const platform=(row.exchange==='Binance'?'binance 币安':row.exchange).toLowerCase();
-  return terms.every(term=>name.includes(term)||id.toLowerCase().includes(term)||platform.includes(term));
+  const id=publicSearchText(row.accountId),name=publicSearchText(row.name);
+  const platform=publicSearchText(({Binance:'Binance 币安',OKX:'OKX 欧易'})[row.exchange]||row.exchange);
+  return terms.every(term=>{
+    if(name.includes(term)||id.includes(term)||platform.includes(term))return true;
+    const compact=/^([a-z0-9]{2,40})\.{2,}([a-z0-9]{2,40})$/.exec(term);
+    return Boolean(compact&&compact[1].length+compact[2].length<=id.length&&id.startsWith(compact[1])&&id.endsWith(compact[2]));
+  });
 }
 function okxPeriodGap(row,period){
   const days=globalThis.BooksOKXPeriodData?.days;
@@ -1547,8 +1606,22 @@ function okxPeriodGap(row,period){
   return Number.isSafeInteger(age)&&age<days[period]?
     {summary:`采集时已带单 ${age} 天，未满 ${days[period]} 天`,curve:'未覆盖完整周期'}:null;
 }
+function publicPeriodGap(row,period,record){
+  if(record?.coverageReason==='source_period_unverified')return {summary:'来源年窗尚未核验',curve:'未覆盖完整所选周期'};
+  if(record?.periodInvalid||record?.fullPeriod===false){
+    const age=record.accountAgeDays,required=Number.parseInt(period,10);
+    const summary=Number.isFinite(age)&&age<required?`采集时已带单 ${age} 天，未满 ${required} 天`:'周期覆盖待核';
+    return {summary,curve:'未覆盖完整所选周期'};
+  }
+  if(record?.periodSupported===false&&isBinanceTrader(row))return {summary:'币安此周期未接入',curve:'该周期曲线未接入'};
+  if(row.exchange==='Bitget'&&period==='ALL')return {summary:'Bitget 来源累计未接入',curve:'来源无此周期曲线'};
+  if(row.exchange==='Hyperliquid'&&derivedPeriods.includes(period)&&!Number.isFinite(record?.roi)){
+    return {summary:'该周期收益率暂无可核验数据',curve:'暂无该周期曲线'};
+  }
+  return !record?okxPeriodGap(row,period):null;
+}
 function binanceCollectionPaused(row){
-  return publicWorkflow?.platforms?.Binance?.outcome==='stopped'||
+  return Boolean(publicWorkflow?.platforms?.Binance?.pause)||
     state.binanceCollection?.source?.refreshStopped===true||
     row.binanceBatchSource?.refreshStopped===true;
 }
@@ -1566,7 +1639,7 @@ function publicDetailLink(row,period,label,style){
 function hyperliquidSnapshotReason(entry,fallback){
   return ({batch_timeout:'采集批次超时',rate_limited:'来源限流',http_429:'来源限流',http_403:'来源拒绝读取',request_timeout:'来源读取超时'})[entry?.errorCode]||fallback;
 }
-function publicListCard(entry,period,failed){
+function publicListCard(entry,period,failed,sort){
   const {row,record,history,sample,sampleMdd,wins,currency}=entry;
   const lead=isPublicLead(row),binance=isBinanceTrader(row),publicAccount=isPublicAccount(row);
   const periodText=periodLabel(period),sampleWin=wins?.win,derived=publicAccount&&derivedPeriods.includes(period);
@@ -1576,6 +1649,11 @@ function publicListCard(entry,period,failed){
   name.title=row.accountId||row.name;
   if(row.accountId){name.textContent='';name.append(publicDetailLink(row,period,row.name,'public-detail-trigger'));}
   heading.append(name,node('p',row.exchange,'public-trader-source'));
+  if(publicAccount&&row.positionCheck&&!qualifiedPosition(row)){
+    const position=node('p','持仓核验已失效','public-trader-source');
+    position.title='上次核验 '+timeLabel(row.positionCheck.checkedAt)+'（北京时间）';
+    heading.append(position);
+  }
   identity.append(avatar(row),heading);
   if(binance&&row.sourceUrl){
     const official=evidenceLink('币安官方详情 ↗',row.sourceUrl);
@@ -1588,9 +1666,9 @@ function publicListCard(entry,period,failed){
   const roi=Number.isFinite(record?.roi)?signedValue(record.roi,pct(record.roi)):'—';
   result.append(node('span',`${periodText} ${derived?'采样收益率':'来源收益率'}`,'public-return-label'),
     node('strong',roi,'public-return-value '+(roi==='—'?'public-missing':directionClass(record.roi))));
+  if(sort==='roi'&&Number.isFinite(entry.rank))result.setAttribute('data-rank-metric','true');
   if(metricStamp(record?.metricTimes?.roi))result.append(node('small',metricStamp(record.metricTimes.roi),'public-sample-range'));
-  if(record?.fullPeriod===false&&(roi!=='—'||Number.isFinite(record?.pnl)))result.append(node('small','周期覆盖不足或待核验','public-sample-range'));
-  const okxGap=!record?okxPeriodGap(row,period):null;
+  const periodGap=publicPeriodGap(row,period,record);
   const archivedBinancePeriods=[];
   if(binance&&!row.identityOnly&&!record?.lastSuccessAt&&roi==='—'&&!Number.isFinite(record?.pnl)){
     for(const window of periods){
@@ -1601,7 +1679,7 @@ function publicListCard(entry,period,failed){
   }
   if(roi==='—'&&!Number.isFinite(record?.pnl)){
     const missing=row.identityOnly?'已收录身份，暂无已核验业绩':failed?'业绩快照读取失败':
-      archivedBinancePeriods.length?'该周期业绩未归档':okxGap?.summary||'该周期暂无业绩';
+      periodGap?.summary||(archivedBinancePeriods.length?'该周期业绩未归档':'该周期暂无业绩');
     result.append(node('small',missing,'public-sample-range'));
     if(archivedBinancePeriods.length){
       const archive=node('small','已存历史周期 ','public-sample-range');
@@ -1613,13 +1691,15 @@ function publicListCard(entry,period,failed){
       }
       result.append(archive);
     }
-    if(okxGap&&row.accountId&&!failed){
+    if(periodGap&&lead&&row.accountId&&!failed){
       const requestedDays=period==='ALL'?Infinity:Number.parseInt(period,10);
       const fallback=['365D','90D','30D','7D'].find(candidate=>
         Number.parseInt(candidate,10)<requestedDays&&Number.isFinite(publicPerformance(row,candidate)?.roi));
       if(fallback)result.append(publicDetailLink(row,fallback,'查看 '+fallback,'public-sample-range'));
     }
-  }
+  }else if(periodGap)result.append(node('small',periodGap.summary,'public-sample-range'));
+  if(entry.rankArchived&&Number.isFinite(entry.rank))result.append(node('small','历史快照排序','public-sample-range'));
+  if(entry.rankGap&&sort!=='roi')result.append(node('small',publicMetricLabel(row.exchange,sort)+' · '+entry.rankGap,'public-sample-range'));
   performance.append(result);card.append(performance);
 
   const explanations=node('details',undefined,'public-sample-status');
@@ -1638,22 +1718,23 @@ function publicListCard(entry,period,failed){
   const metrics=node('dl',undefined,'public-metrics');
   const appendMetric=(label,value,key)=>{
     const item=node('div'),amount=node('dd',value),field=record?.metricTimes?.[key];
+    if(sort===key&&Number.isFinite(entry.rank))item.setAttribute('data-rank-metric','true');
     item.append(node('dt',label),amount);
     const stamp=value==='—'?'':metricStamp(field);
     if(stamp)item.append(node('small',stamp,'public-sample-range'));
     if(value!=='—'&&field?.observedAt)amount.title='读取 '+timeLabel(field.observedAt)+'（北京）';
     metrics.append(item);
   };
-  appendMetric('来源盈亏',Number.isFinite(record?.pnl)?signedValue(record.pnl,money(record.pnl,currency))+' '+currency:'—','pnl');
-  appendMetric('采样回撤',Number.isFinite(sampleMdd)?pct(sampleMdd):'—','mdd');
-  appendMetric('片段胜率',Number.isFinite(sampleWin?.value)?pct(sampleWin.value):'—','winRate');
+  appendMetric(record?.derived?'采样盈亏':'来源盈亏',Number.isFinite(record?.pnl)?signedValue(record.pnl,money(record.pnl,currency))+' '+currency:'—','pnl');
+  const drawdown=publicAccount?sampleMdd:record?.mdd,winValue=publicAccount?sampleWin?.value:record?.winRate;
+  appendMetric(publicMetricLabel(row.exchange,'mdd'),Number.isFinite(drawdown)?pct(drawdown):'—','mdd');
+  appendMetric(publicMetricLabel(row.exchange,'winRate'),Number.isFinite(winValue)?pct(winValue):'—','winRate');
   card.append(metrics);
   if(!publicAccount&&Number.isFinite(record?.mdd)&&!record.derived)explanations.append(node('p','平台来源回撤 '+pct(record.mdd)+'，采用平台公布口径。'));
   if(!publicAccount&&Number.isFinite(record?.winRate))explanations.append(node('p',(row.exchange==='OKX'?'平台盈利日比例 ':'平台来源胜率 ')+pct(record.winRate)+'，采用平台公布口径。'));
-  if(!publicAccount)explanations.append(node('p','采样回撤与片段胜率暂缺可核验的独立样本。'));
 
   const graph=node('figure',undefined,'public-history'),plot=node('div',undefined,'public-curve-plot');
-  let missingCurve=failed?'快照读取失败':okxGap?.curve||'暂无该周期曲线';
+  let missingCurve=failed?'快照读取失败':periodGap?.curve||'暂无该周期曲线';
   if(record?.periodInvalid){
     graph.append(node('figcaption','业绩曲线'),node('p','未覆盖完整所选周期','public-curve-empty'));
   }else if(sample?.points?.length>1){
@@ -1698,7 +1779,7 @@ function publicListCard(entry,period,failed){
       winCacheDescription(row)+(state.winCacheReadFailed?' · 本次成交快照读取失败':'')));
     if(derived)explanations.append(node('p',periodROIDescription(record)));
   }
-  const days=lead?leadRecord(row)?.leadDays:binance?record?.accountAgeDays:null;
+  const days=record?.accountAgeDays??(lead?leadRecord(row)?.leadDays:null);
   const range=Number.isFinite(record?.beginTs)&&Number.isFinite(record?.endTs)?`${timeLabel(record.beginTs)} 至 ${timeLabel(record.endTs)}`:null;
   const missing=[!Number.isFinite(record?.mdd)&&'来源最大回撤',!publicAccount&&!Number.isFinite(record?.winRate)&&(row.exchange==='OKX'?'盈利日比例':'来源胜率'),!Number.isFinite(days)&&'带单天数',!range&&'来源业绩统计区间'].filter(Boolean);
   if(Number.isFinite(days))explanations.append(node('p',`带单 ${days} 天`));
@@ -1708,7 +1789,7 @@ function publicListCard(entry,period,failed){
   const sourceTime=record?.sourceAsOf||(record?.asOfType==='source'?record.asOf:null);
   const dated=sourceTime||collected;
   const stale=record?.status==='stale'||(publicAccount&&sourceIsStale());
-  const status=record?.pageObserved?'官网核对快照':row.identityOnly?'身份已收录':failed?'读取失败':stale?'历史快照':dated?'公开快照':okxGap||archivedBinancePeriods.length?'所选周期无快照':'时间未提供';
+  const status=record?.pageObserved?'官网核对快照':row.identityOnly?'身份已收录':failed?'读取失败':stale?'历史快照':dated?'公开快照':periodGap||archivedBinancePeriods.length?'所选周期无快照':'时间未提供';
   const times=[sourceTime&&`来源时间 ${timeLabel(sourceTime)}`,collected&&`${record?.pageObserved?'官网核对时间':'采集时间'} ${timeLabel(collected)}`].filter(Boolean);
   if(times.length)explanations.append(node('p',times.join(' · ')+'（北京时间）'));
   if(failed)explanations.append(node('p',dated?'本次快照读取失败，保留上次有效资料。':'本次快照读取失败，暂无已核验表现。'));
@@ -1722,32 +1803,44 @@ function renderPublicList(){
   const directory=state.rows.filter(row=>!row._local&&!row.paid&&publicPlatforms.includes(row.exchange));
   const platform=$('exchange').value,period=$('period').value,sort=$('sort').value;
   const curated=$('roster')?.value==='curated';
-  const terms=$('search').value.toLowerCase().trim().split(/\s+/).filter(Boolean);
+  const terms=publicSearchText($('search').value).split(/\s+/).filter(Boolean);
   const matches=directory.filter(row=>(platform==='all'||row.exchange===platform)&&
     (!curated||curatedRoster[row.exchange]?.has(row.accountId))&&publicAccountMatches(row,terms));
-  const rows=publicRank(matches.map(row=>publicCardData(row,period)),sort,platform);
+  const rows=publicRank(matches.map(row=>publicCardData(row,period)),sort,platform,period);
+  const requiresPlatform=publicRankNeedsPlatform(sort,platform);
   const pages=Math.max(1,Math.ceil(rows.length/12));
   if(!state.loading)state.page=Math.max(1,Math.min(state.page,pages));
   const visible=rows.slice((state.page-1)*12,state.page*12);
   const leaders=$('leaders'),expanded=new Set(),active=document.activeElement;
-  let focusedCard=null,focusTarget=null;
+  const activeCard=active?.closest?.('[data-public-card]');
+  const focusedCard=activeCard?.getAttribute('data-public-card');
+  const focusTarget=active?.tagName?.toLowerCase(),focusHref=active?.href;
   for(const details of leaders.querySelectorAll('.public-sample-status')){
     const id=details.closest('[data-public-card]').getAttribute('data-public-card');
     if(details.open)expanded.add(id);
-    if(details.contains(active)){focusedCard=id;focusTarget=active.tagName.toLowerCase();}
   }
-  leaders.replaceChildren(...visible.map(entry=>publicListCard(entry,period,failures[entry.row.exchange])));
+  leaders.replaceChildren(...visible.map(entry=>publicListCard(entry,period,failures[entry.row.exchange],requiresPlatform?null:sort)));
   for(const details of leaders.querySelectorAll('.public-sample-status')){
     const id=details.closest('[data-public-card]').getAttribute('data-public-card');
     details.open=expanded.has(id);
-    if(id===focusedCard)(details.querySelector(focusTarget)||details.querySelector('summary')).focus({preventScroll:true});
   }
-  const sampledRisk=platform==='Hyperliquid';
+  if(focusedCard&&focusTarget){
+    const replacement=[...leaders.querySelectorAll('[data-public-card]')].find(card=>card.getAttribute('data-public-card')===focusedCard);
+    const control=[...(replacement?.querySelectorAll(focusTarget)||[])].find(element=>!focusHref||element.href===focusHref);
+    (control||$('sort')).focus({preventScroll:true});
+  }
   for(const option of $('sort').options){
-    if(option.value==='mdd')option.textContent=sampledRisk?'采样回撤 ↑':'来源回撤 ↑';
-    if(option.value==='winRate')option.textContent=sampledRisk?'片段胜率 ↓':'来源胜率 ↓';
+    if(option.value==='mdd')option.textContent=platform==='all'?'回撤 ↑':publicMetricLabel(platform,'mdd')+' ↑';
+    if(option.value==='winRate')option.textContent=platform==='all'?'胜率／盈利日比例 ↓':publicMetricLabel(platform,'winRate')+' ↓';
   }
-  const note=sort==='pnl'&&platform==='all'?'盈亏按币种分别排序。':sort==='winRate'&&sampledRisk?'片段胜率按独立成交样本排序。':'';
+  const ranked=rows.filter(entry=>Number.isFinite(entry.rank));
+  const archived=ranked.filter(entry=>entry.rankArchived).length;
+  const note=[
+    requiresPlatform?'各平台采用不同口径。选择平台后可按该平台指标排序。':null,
+    sort==='pnl'&&platform==='all'?'盈亏按币种分别排序。':null,
+    platform==='Hyperliquid'&&sort==='winRate'?'片段胜率排名要求完整成交证据。有限样本保留在卡片上。':null,
+    archived?'历史快照在同口径的较新记录之后排序。':null
+  ].filter(Boolean).join(' ');
   $('public-sort-note').textContent=note;$('public-sort-note').hidden=!note;
   const failed=publicPlatforms.filter(key=>failures[key]);
   if(state.portfolioCacheReadFailed)failed.push('Hyperliquid 曲线');
@@ -1758,7 +1851,9 @@ function renderPublicList(){
   listStatus.textContent=message;listStatus.hidden=!message;
   if(directory.length&&!rows.length&&!state.loading)empty(leaders,'没有匹配的账户',curated?'可切换到全部名单，或调整筛选条件。':'试试其他昵称、账户 ID 或平台。');
   renderPublicUpdate(directory,failures);
-  $('count').textContent=terms.length||platform!=='all'||curated?`${rows.length} / ${directory.length} 个账户`:`${rows.length} 个公开账户`;
+  const accountCount=terms.length||platform!=='all'||curated?`匹配 ${rows.length}／收录 ${directory.length} 个账户`:`收录 ${rows.length} 个公开账户`;
+  const rankCount=sort==='directory'||requiresPlatform?'':` · ${periodLabel(period)} 可排序 ${ranked.length} 个`+(archived?`（含 ${archived} 个历史快照）`:'');
+  $('count').textContent=accountCount+rankCount;
   $('page').textContent=rows.length?`${state.page} / ${pages}`:'0 / 0';
   $('public-pagination').hidden=pages===1;
   $('prev').disabled=state.loading||state.page<=1;
@@ -1842,7 +1937,11 @@ function renderDetailStatus() {
     message=Date.now()>expiresAt?'上次仓位快照已过期 · 来源 '+at:'默认永续市场 · 观测时 '+part.rows.length+' 个仓位 · 来源 '+at;
     $('detail-data-status').textContent=message;$('detail-data-status').hidden=false;return;
   }
-  if(isPublicLead(r)){$('detail-data-status').hidden=true;return;}
+  if(isPublicLead(r)){
+    const status=$('detail-data-status');
+    status.textContent=leadOrdersUnsupported(r)?'来源未公开逐笔成交。可查看历史仓位和已归档的开平仓点位。':'';
+    status.hidden=!status.textContent;return;
+  }
   if(isBinanceTrader(r)){const view=binanceView(r);message=binanceStatus(view,r)+' · '+binanceTiming(view,r);$('detail-data-status').textContent=message;$('detail-data-status').hidden=false;return;}
   if(r&&isPublicAccount(r)) {
     if((state.positionExclusions[r.accountId]??-Infinity)>=Date.parse(r.positionCheck?.checkedAt||'1970-01-01T00:00:00Z'))message=Date.now()-state.positionExclusions[r.accountId]>3600000?'上次空仓核验已过期，当前仓位未知；保留历史资料，等待新一轮核验。':'最近读取确认空仓；保留历史资料。';
@@ -1932,6 +2031,10 @@ function renderLiveData() {
 }
 const activityTabs={analysis:'收益分析',positions:'历史仓位',live:'持仓快照',orders:'成交流水'};
 const activityKeys={positions:'history',live:'positions',orders:'orders'};
+let leadHistoryPage=null;
+function leadOrdersUnsupported(r){
+  return isPublicLead(r)&&(!r.activity?.orders||r.activity.orders.status==='unsupported');
+}
 function leadTabs(r){
   const tabs={analysis:activityTabs.analysis};
   for(const [tab,key] of Object.entries(activityKeys)){
@@ -1945,6 +2048,9 @@ function supportsSharedPoints(r){
   return (r.exchange==='Binance'&&isBinanceTrader(r))||canReadLive(r)||isPublicLead(r);
 }
 function detailTabs(r){
+  if(publicListPage&&leadOrdersUnsupported(r)){
+    const {orders,...available}=researchTabNames;return available;
+  }
   if(publicListPage&&(isPublicLead(r)||isBinanceTrader(r)||canReadLive(r)))return researchTabNames;
   if(isPublicLead(r))return {...leadTabs(r),points:researchTabNames.points};
   if(r.periodOnly)return supportsSharedPoints(r)?{analysis:researchTabNames.analysis,points:researchTabNames.points}:{analysis:researchTabNames.analysis};
@@ -1962,7 +2068,7 @@ function paintDetailTabs(r){
     const key=control.dataset.tab,enabled=Object.hasOwn(available,key);
     control.hidden=false;control.disabled=!enabled;control.textContent=researchTabNames[key];
     control.setAttribute('aria-pressed',String(state.tab===key));
-    control.title=enabled?'':researchTabNames[key]+'暂无可核实记录';
+    control.title=enabled?'':key==='orders'&&leadOrdersUnsupported(r)?'来源未公开逐笔成交':researchTabNames[key]+'暂无可核实记录';
   });
 }
 function detailPeriod(r,period){return publicPerformance(r,period);}
@@ -2026,7 +2132,7 @@ function renderLeadActivity(r,b,key,part=r.activity?.[key],freshPublic=false){
         const field=node('div');field.append(node('dt',label),value);fields.append(field);
       }
       item.append(fields);
-      if(row.openedAt&&Number.isFinite(row.entryPrice)){
+      if(leadPointTimes(row)&&['long','short'].includes(row.side)&&Number.isFinite(row.entryPrice)&&row.entryPrice>0){
         item.append(button('查看开仓点',()=>{
           leadPointFocus={accountId:r.accountId,row:{...row,closedAt:null,exitPrice:null}};
           activateDetailTab('points');
@@ -2036,6 +2142,24 @@ function renderLeadActivity(r,b,key,part=r.activity?.[key],freshPublic=false){
     }
     if(!freshPublic)b.append(node('p',note,'live-scope'));
     b.append(list);
+  }else if(key==='history'&&publicListPage&&rows.length>30){
+    const pageSize=30,pages=Math.ceil(rows.length/pageSize),target=node('div'),navigation=node('div',undefined,'period-switch');
+    const pageStatus=node('span');pageStatus.setAttribute('role','status');navigation.setAttribute('aria-label','历史仓位分页');
+    let page=leadHistoryPage?.id===r.id?Math.min(leadHistoryPage.page,pages):1;
+    const previous=button('上一页',()=>change(-1),'detail-button'),next=button('下一页',()=>change(1),'detail-button');
+    function change(delta){
+      page+=delta;leadHistoryPage={id:r.id,page};drawPage();
+      if(delta>0&&next.disabled)previous.focus({preventScroll:true});
+      if(delta<0&&previous.disabled)next.focus({preventScroll:true});
+    }
+    function drawPage(){
+      const start=(page-1)*pageSize,end=Math.min(rows.length,start+pageSize);
+      pageStatus.textContent=page+' / '+pages+' 页 · 第 '+(start+1)+'–'+end+' 条';
+      previous.disabled=page===1;next.disabled=page===pages;
+      target.replaceChildren();
+      binanceTable(target,activityTabs.positions,columns,rows.slice(start,end),note,true);
+    }
+    navigation.append(previous,pageStatus,next);b.append(target,navigation);drawPage();
   }else binanceTable(b,activityTabs[key==='history'?'positions':current?'live':'orders'],columns,rows,note,!current);
   if(current&&r.exchange==='Bitget')b.append(node('p','Bitget 向非跟随者公开的仓位延迟约 1 小时。名义金额与浮动盈亏按有来源标记价的线性仓位计算。','detail-method'));
   if(key==='history')b.append(node('p','每条记录为平台汇总的已平仓仓位，数量和开平均价沿用来源字段。','detail-method'));
@@ -2294,18 +2418,22 @@ function leadPointTimes(row){
   if(!Number.isFinite(opened)||opened>Date.now()||closed!==null&&(!Number.isFinite(closed)||closed<opened||closed>Date.now()))return null;
   return {opened,closed};
 }
-function renderLeadPoints(r,b){
+function leadPointEvidence(r){
   const history=r.activity?.history;
   const focused=leadPointFocus?.accountId===r.accountId?leadPointFocus.row:null;
-  const key=[r.id,history?.fetchedAt,history?.rows?.length,focused?.symbol,focused?.openedAt].join('|');
-  if(leadPointPanel?.key===key&&leadPointPanel.root.isConnected)return;
-  clearLeadPointChart();
-  b.replaceChildren();
   const saved=history?.rows||[];
   const choices=[...(focused?[focused]:[]),...saved].filter(row=>leadPointTimes(row)&&
     ['long','short'].includes(row.side)&&Number.isFinite(row.entryPrice)&&row.entryPrice>0);
+  return {history,focused,saved,choices};
+}
+function renderLeadPoints(r,b,{history,focused,saved,choices}=leadPointEvidence(r)){
+  const key=[r.id,history?.fetchedAt,history?.rows?.length,focused?.id,focused?.symbol,focused?.openedAt,focused?.entryPrice].join('|');
+  if(leadPointPanel?.key===key&&leadPointPanel.root.isConnected)return;
+  clearLeadPointChart();
+  b.replaceChildren();
   if(!saved.length&&!choices.length){empty(b,'暂无可核验的开平仓价',leadActivityNote(r,'history',history));return;}
   const root=node('section',undefined,'trade-analysis');
+  const tableDetails=node('details',undefined,'public-detail-context');
   b.append(root);
   if(choices.length&&globalThis.BooksLeadPositionCandles&&globalThis.BooksTradeChart&&globalThis.LightweightCharts){
     const panel={root,key,chart:null,version:0};
@@ -2319,11 +2447,12 @@ function renderLeadPoints(r,b){
     const symbols=[...new Set(choices.map(row=>row.symbol))];
     for(const name of symbols){const o=node('option',name);o.value=name;symbol.append(o);}
     filters.append(symbol,position,interval);
-    const note=node('p','开仓、平仓标记取自仓位汇总时间和均价，逐笔成交未公开。','detail-method');
+    const selection=node('p',undefined,'detail-method');
+    const note=node('p','点位采用平台仓位汇总的时间和均价。','detail-method');
     const area=node('div',undefined,'ta-replay-main'),toolbar=node('div',undefined,'ta-chart-tools');
     const chartRoot=node('div',undefined,'ta-chart'),playback=node('div',undefined,'ta-playback'),status=node('p',undefined,'detail-method');
     status.setAttribute('role','status');
-    area.append(filters,note,toolbar,chartRoot,playback,status);root.append(area);
+    area.append(filters,selection,note,toolbar,chartRoot,playback,status);root.append(area);
     const intervals={'15m':900,'1h':3600,'4h':14400,'1d':86400};
     function selectIntervals(){
       const row=choices[Number(position.value)],range=leadPointTimes(row);
@@ -2350,6 +2479,8 @@ function renderLeadPoints(r,b){
       chartRoot.replaceChildren();toolbar.replaceChildren();playback.replaceChildren();
       const version=++panel.version,row=choices[Number(position.value)],span=leadPointTimes(row),code=interval.value;
       const seconds=intervals[code],step=seconds*1000;
+      selection.textContent=row.symbol+' · '+liveSide(row.side)+' · 开仓 '+timeLabel(row.openedAt)+' / '+value(row.entryPrice)+
+        (span.closed!==null?' · 平仓 '+timeLabel(row.closedAt)+' / '+value(row.exitPrice):'')+' · 北京时间';
       const last=span.closed??span.opened;
       const end=Math.min(Date.now(),last+14*step);
       const start=Math.max(span.opened-14*step,end-(code==='1d'?500:170)*step);
@@ -2358,20 +2489,21 @@ function renderLeadPoints(r,b){
       try{
         const result=await client.candles(r.exchange,row.symbol,code,start,end);
         if(leadPointPanel!==panel||version!==panel.version||!chartRoot.isConnected)return;
-        if(!result.bars?.length){chartRoot.hidden=true;status.textContent='该合约在所选时间暂无可用 K 线，仓位时间和均价仍可查看。';return;}
+        if(!result.bars?.length){chartRoot.hidden=true;tableDetails.open=true;status.textContent='该合约在所选时间暂无可用 K 线，仓位时间和均价仍可查看。';return;}
         const event=(effect,time,price)=>({id:effect+':'+time,time,price,effect,positionSide:row.side,
           side:effect==='open'?(row.side==='long'?'buy':'sell'):(row.side==='long'?'sell':'buy'),
           action:effect==='open'?'开仓汇总':'平仓汇总',quote:row.currency||r.currency});
         const events=[event('open',span.opened,row.entryPrice)];
         if(span.closed!==null&&Number.isFinite(row.exitPrice)&&row.exitPrice>0)events.push(event('close',span.closed,row.exitPrice));
         const cycle={symbol:row.symbol,official:true,avgEntry:row.entryPrice,avgExit:row.exitPrice??null};
-        panel.chart=BooksTradeChart.mount(chartRoot,playback,{bars:result.bars,events,seconds,cycle,name:r.name,toolbar,aggregate:true});
+        panel.chart=BooksTradeChart.mount(chartRoot,playback,{bars:result.bars,events,seconds,cycle,name:r.name,toolbar,aggregate:true,exactPrices:true});
         const mapped=BooksTradeReplayModel.markerGroups(events,result.bars,seconds).length;
         status.textContent=result.source+' · '+result.bars.length+' 根 K 线 · 已对应 '+mapped+' / '+events.length+
           ' 个仓位汇总点 · 读取 '+timeLabel(result.fetchedAt)+'（北京）'+(mapped<events.length?' · 有点位超出 K 线覆盖或位于同一根 K 线':'');
       }catch(error){
         if(leadPointPanel===panel&&version===panel.version){
           chartRoot.hidden=true;
+          tableDetails.open=true;
           const reason={'source_http_429':'行情来源限流，请一分钟后再试。','source_http_403':'行情来源拒绝访问。','unsupported_contract':'该来源未提供此类合约的 K 线。'}[error?.message]||'本次 K 线读取失败，可切换周期重试。';
           status.textContent=reason+'可在下方查看仓位时间和均价。';
         }
@@ -2383,7 +2515,6 @@ function renderLeadPoints(r,b){
     root.append(node('p','行情图暂未加载，仍可查看来源的开平仓时间及均价。','detail-method'));
   }
   const rows=[...(focused?[focused]:[]),...saved];
-  const tableDetails=node('details',undefined,'public-detail-context');
   tableDetails.append(node('summary','开平仓均价档案'));root.append(tableDetails);
   if(!leadPointPanel)tableDetails.open=true;
   binanceTable(tableDetails,'开平仓汇总',['合约','方向','开仓时间（北京）','开仓均价','平仓时间（北京）','平仓均价'],
@@ -2469,7 +2600,7 @@ function openDetail(r,p,view='analysis') {
   globalThis.BooksTradeAnalysis?.dispose();
   const dialog=$('detail');
   if(!dialog.open)detailOpener=document.activeElement;
-  resetDetailWidgets();detailLiveSnapshot=null;stopLive();stopOKXCurrent();
+  resetDetailWidgets();leadHistoryPage=null;detailLiveSnapshot=null;stopLive();stopOKXCurrent();
   state.detail=r;state.window=p;state.requestedDetailPeriod=p;state.tab=Object.hasOwn(detailTabs(r),view)?view:'analysis';
   if(r.exchange==='OKX'&&(!okxTrades||okxTradesFailed))refreshOKXArchive();
   renderDetail();
@@ -2497,6 +2628,13 @@ function renderDetail() {
   if(isPublicLead(r)&&state.tab==='live')$('detail-overview').hidden=true;
   renderDetailStatus();
   if(state.tab==='points'&&supportsSharedPoints(r)){
+    if(isPublicLead(r)){
+      const evidence=leadPointEvidence(r);
+      if(evidence.choices.length||!globalThis.BooksTradeAnalysis){
+        globalThis.BooksTradeAnalysis?.pause();renderLeadPoints(r,b,evidence);return;
+      }
+      clearLeadPointChart();
+    }
     if(!canReadLive(r))$('detail-data-status').hidden=true;
     state.analyticsViews=state.analyticsViews.filter(v=>v.kind!=='detail');
     if(!globalThis.BooksTradeAnalysis){b.replaceChildren();empty(b,'暂未加载交易点位','');return;}
@@ -2505,7 +2643,7 @@ function renderDetail() {
     const focused=leadPointFocus?.accountId===r.accountId?leadPointFocus.row:null;
     const archiveNote=isPublicLead(r)?leadActivityNote(r,'orders',r.activity?.orders):
       view&&!reader&&!view.orders.rows.length?'本站尚无此账户的币安公开成交归档。':null;
-    BooksTradeAnalysis.render(b,{r,tab:state.tab,period:state.window,compact:publicListPage,binanceView:view,publicReader:reader,
+    BooksTradeAnalysis.render(b,{r,tab:state.tab,period:state.window,compact:publicListPage,binanceView:view,publicReader:reader,marketOnly:isPublicLead(r),
       pointSymbol:focused?.symbol,archiveNote,activate:activateDetailTab});
     return;
   }
@@ -2645,7 +2783,8 @@ async function revalidate(background=false) {
     publicRefreshMessage='正在检查本站已发布快照…';
     $('public-refresh-result').textContent=publicRefreshMessage;
   }
-  const workflowRequest=publicListPage&&readPublicWorkflow();
+  const workflowRequest=readPublicWorkflow();
+  const sampleRequest=readPublicSamples();
   const winRequest=refreshWinCache(),portfolioRequest=refreshPortfolioCache(),binanceRequest=refreshBinance(),focusRequest=detailsRequested&&refreshPublicFocus(),periodRequest=refreshPeriodReturns();const restoreFocus=!background&&document.activeElement===$('refresh');
   state.loading=true;$('refresh').disabled=true;$('leaders').setAttribute('aria-busy','true');if(!background&&!state.publicRows.length)$('status').textContent='正在检查最新快照…';
   const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),10000);let changed=false;
@@ -2657,6 +2796,11 @@ async function revalidate(background=false) {
     const serialized=decodeChunks(chunks),data=JSON.parse(serialized);globalThis.BooksSourcePolicy?.inspect('feed',data);const rows=validate(data),source=validateSource(data,rows);
     if(data.status==='unavailable'&&state.publicRows.length)throw Error('最新快照不可用');
     rejectOlderFeed(source,rows);
+    const incomingSha=await digestPublicFeed(chunks,bytes);
+    if(periodSamples&&incomingSha!==periodFeedSha&&!acceptPublicSamples(await sampleRequest,incomingSha)){
+      throw Error('周期样本未能核对新快照');
+    }
+    periodFeedSha=incomingSha;
     const snapshot={schemaVersion:1,status:data.status,source:data.source,traders:rows},canonical=JSON.stringify(snapshot);
     changed=state.feedText!==canonical;state.feedText=canonical;state.publicRows=rows;state.source=source;state.status=data.status==='unavailable'&&data.source?.status==='error'?'error':data.status;state.lastReadFailed=state.status==='error';
     if(source&&rows.every(r=>r.sourceKind==='public_account'))savePublicSnapshot('feed',snapshot,state.lastReadFailed);
@@ -2668,9 +2812,10 @@ async function revalidate(background=false) {
     if(changed&&state.detail&&!state.detail._local&&$('detail').open)renderDetail();
     saveURL(true);openLinkedAccount();if(restoreFocus&&document.activeElement===document.body)$('refresh').focus();
   }
-  await Promise.all([winRequest,portfolioRequest,binanceRequest,focusRequest,periodRequest,workflowRequest]);
+  const [samples]=await Promise.all([sampleRequest,winRequest,portfolioRequest,binanceRequest,focusRequest,periodRequest,workflowRequest]);
+  periodSamplesFailed=Boolean(globalThis.BooksPeriodMetrics)&&!acceptPublicSamples(samples,periodFeedSha);
   if(publicListPage){
-    const failed=Object.values(publicReadFailures()).some(Boolean)||state.portfolioCacheReadFailed||state.winCacheReadFailed;
+    const failed=Object.values(publicReadFailures()).some(Boolean)||periodSamplesFailed||state.portfolioCacheReadFailed||state.winCacheReadFailed;
     const updated=previousVersion!==publicSnapshotVersion();
     publicReadAt=new Date().toISOString();
     publicRefreshMessage=failed?(updated?'部分资料已读取，另有快照读取失败。':'有快照读取失败，详见下方状态。'):

@@ -139,6 +139,11 @@ th{color:#728098;font-weight:500;background:#fbfcfe}
 #public-filters button{min-height:40px;padding:7px 11px;white-space:nowrap;font-size:12px}
 #public-filters input::placeholder{color:#607089}
 #public-sort-note{margin:0 0 5px;color:#52637b;font-size:12px}
+.public-update-strip{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 16px;align-items:start;margin:4px 0 12px;padding:7px 0;border-block:1px solid var(--content-border,#dce4ef);color:#52637b;font-size:12px;line-height:1.5;font-variant-numeric:tabular-nums}
+.public-update-strip>p,.public-update-strip details p{margin:0}
+.public-update-strip details>summary{cursor:pointer;width:max-content;color:var(--content-link,#31577a)}
+.public-update-strip details[open]{grid-column:1/-1}
+.public-update-strip details[open]>summary{margin-bottom:6px}
 
 .books-shell.trader-page[data-public-list] #leaders{grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 .public-trader-card{display:flex;flex-direction:column;min-width:0;padding:13px 15px 8px;border:1px solid #dce4ef;border-radius:12px;background:#fff}
@@ -163,6 +168,7 @@ th{color:#728098;font-weight:500;background:#fbfcfe}
 .public-metrics>div{min-width:0}
 .public-metrics dt{color:#52637b;font-size:11px;line-height:1.35}
 .public-metrics dd{margin:2px 0 0;color:#23344b;font-size:13px;line-height:1.4;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.public-metrics [data-rank-metric="true"] :is(dt,dd){color:var(--content-link,#31577a);font-weight:650}
 .public-sample-metrics{margin-top:7px}
 .public-history{margin:0;min-width:0;min-height:51px;align-self:start}
 .public-history figcaption,.public-history .curve-label{display:block;margin:0 0 2px;color:#52637b;font-size:10px;line-height:1.3}

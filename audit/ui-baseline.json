@@ -353,11 +353,11 @@
       "versions": []
     },
     "trader/index.html": {
-      "sha256": "f7595c35ba52bf0e419d1824f13da28f76914e00aae20510f77fb5f35e2ee99e",
-      "bytes": 18834,
+      "sha256": "7ffef2e6818c5655d41e228a0c1adf45f2fe2153397ec34cba174d79b416d0ce",
+      "bytes": 18849,
       "versions": [],
-      "sourceSha256": "b6ec4749809027830d5cdcc5d78bf736585fa37f22b159d3b50976176d471794",
-      "change": "Runtime content hash reference only; published UI markup retained."
+      "sourceSha256": "f7595c35ba52bf0e419d1824f13da28f76914e00aae20510f77fb5f35e2ee99e",
+      "change": "Show selected-period ranking coverage and verified platform refresh status."
     },
     "us-live.html": {
       "sha256": "50ae5a7455007400bfddf1fd4c3f4898b814051bfdbd80a4655dc752a754d998",
