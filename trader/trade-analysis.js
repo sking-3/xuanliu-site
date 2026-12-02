@@ -220,6 +220,11 @@ function positions(c){
 }
 function orders(c,target,events,compact=false){
  if(!compact)target.append(note('实际公开成交 / 聚合成交记录；不包含未成交挂单。来源时间与本系统首次发现时间独立展示。'));
+ if(!compact&&isAoying(c.context.r)){
+  const archive=el('a','按合约查公开成交归档 →','source-link');
+  archive.href='exchange.html';
+  target.append(archive);
+ }
  if(!events.length){target.append(empty('尚未归档逐条操作','仅有开平仓汇总时可查看均价；无法回放未取得的操作。'));return;}
  const trackDisplay=!compact&&isAoying(c.context.r)&&!!aoyingDisplayAudit;
  const t=table(['来源时间（北京）','合约','动作 / 方向','买卖','成交均价','数量','来源已实现盈亏','手续费',isHL(c.context.r)?'本机首次发现':'系统首次发现',...(trackDisplay?['本机页面首次写入']:[]),'订单 ID'],true);
