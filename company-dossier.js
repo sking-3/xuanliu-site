@@ -373,13 +373,14 @@
     return lines.join('\n');
   }
   el('report-form').addEventListener('input',resetReport);
-  if (location.hash === '#research-opinions') el('research-opinions').open = true;
-  el('research-opinions').addEventListener('input',()=>{
+  const opinionPanel=el('research-opinions');
+  if (opinionPanel && location.hash === '#research-opinions') opinionPanel.open = true;
+  opinionPanel?.addEventListener('input',()=>{
     state.opinions = null;
     el('opinion-results').hidden = true;
     text('opinion-status','');
   });
-  el('extract-opinions').addEventListener('click',()=>{
+  el('extract-opinions')?.addEventListener('click',()=>{
     const raw=el('opinion-text').value.trim();
     const {items,total}=window.BooksResearchOpinions(raw);
     const results=el('opinion-results');

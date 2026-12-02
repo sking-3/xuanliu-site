@@ -244,6 +244,22 @@ await test('nonpositive raw peak equity remains missing without inventing a draw
  assert.doesNotMatch(content(view.metrics),/采样回撤 0.00%/);
 });
 await test('return and PnL show signed profit/loss colors while drawdown and win retain unsigned percentages',()=>{const w={roi:4.25,pnl:107916807.28,mdd:18.37,wins:3,closedTrades:10},m=a.metrics(w,'USD',true);assert.equal(m.children[0].children[1].textContent,'+4.25%');assert.equal(m.children[0].children[1].className,'positive');assert.equal(m.children[1].children[1].textContent,'+107,916,807.28');assert.equal(m.children[1].children[1].className,'positive');assert.equal(m.children[2].children[1].textContent,'18.37%');assert.equal(m.children[2].children[1].className,'negative');assert.equal(m.children[3].children[1].textContent,'30.00%');assert.equal(m.children[3].children[1].className,'');const negative=a.metrics({...w,roi:-2,pnl:-50345.5},'USD',true);assert.equal(negative.children[0].children[1].textContent,'-2.00%');assert.equal(negative.children[0].children[1].className,'negative');assert.equal(negative.children[1].children[1].textContent,'-50,345.5');assert.equal(negative.children[1].children[1].className,'negative');const zero=a.metrics({...w,roi:0,pnl:0},'USD',true);assert.equal(zero.children[0].children[1].textContent,'0.00%');assert.equal(zero.children[1].children[1].textContent,'0');const card=a.card({...row(1),windows:{'30D':{...row(1).windows['30D'],roi:4.25,pnl:107916807.28}}},'30D');assert.match(content(card),/\+4.25%/);assert.match(content(card),/\+1.08亿/);});
+function waitForFeedRender() {
+  const leaders=ids.leaders,setAttribute=leaders.setAttribute;
+  return new Promise((resolve,reject)=>{
+    const timeout=setTimeout(()=>{
+      leaders.setAttribute=setAttribute;
+      reject(Error('Feed did not clear its busy state'));
+    },5000);
+    leaders.setAttribute=function(name,value){
+      setAttribute.call(this,name,value);
+      if(name!=='aria-busy'||value!=='false')return;
+      clearTimeout(timeout);
+      leaders.setAttribute=setAttribute;
+      resolve();
+    };
+  });
+}
 function prepareWinSortRace() {
   a.state.winCache=Object.create(null);a.state.winCacheGeneratedAt=null;a.state.winCacheReadFailed=false;
   installQualified();ids.sort.value='winRate';a.state.page=1;a.render();
@@ -256,7 +272,7 @@ function prepareWinSortRace() {
 await test('feed arriving first applies win-rate ordering when delayed aggregates arrive, without any userFills',async()=>{
   const {low,high}=prepareWinSortRace(),beforeTargets=analyticsCalls.targets.length,beforeWins=analyticsCalls.wins.length;
   let release;analyticsGate=new Promise(resolve=>{release=resolve;});feedGate=null;
-  const pending=a.refresh(true);await new Promise(resolve=>setTimeout(resolve,20));
+  const rendered=waitForFeedRender(),pending=a.refresh(true);await rendered;
   assert.equal(a.state.loading,false);assert.equal(a.state.analyticsViews.find(v=>v.kind==='card').r.id,low.id);
   release();await pending;analyticsGate=null;
   assert.equal(a.state.analyticsViews.find(v=>v.kind==='card').r.id,high.id);
@@ -266,7 +282,7 @@ await test('feed arriving first applies win-rate ordering when delayed aggregate
 await test('aggregate arriving first is used by the later feed render with no extra sorting render',async()=>{
   const {high}=prepareWinSortRace(),beforeTargets=analyticsCalls.targets.length;
   let release;feedGate=new Promise(resolve=>{release=resolve;});analyticsGate=null;
-  const pending=a.refresh(true);await new Promise(resolve=>setTimeout(resolve,20));
+  const pending=a.refresh(true);await a.refreshWinCache();
   assert.equal(a.state.loading,true);assert.equal(a.state.winCache[high.accountId].win.value,90);
   release();await pending;feedGate=null;
   assert.equal(a.state.analyticsViews.find(v=>v.kind==='card').r.id,high.id);
@@ -477,7 +493,7 @@ await test('overlapping aggregate readers return the same completion promise',as
 });
 await test('full refresh remains shared after feed completes while win cache is still pending',async()=>{
   resetPublicMemory();const p=savedSnapshots();a.hydratePublicSnapshots();remoteFeed=p.feed;remoteAnalytics=p.win;let release;analyticsGate=new Promise(resolve=>{release=resolve;});
-  const before=requestedUrls.length,pending=a.refresh(true);await new Promise(resolve=>setTimeout(resolve,20));assert.equal(a.state.loading,false);assert.equal(a.refresh(true),pending);
+  const before=requestedUrls.length,rendered=waitForFeedRender(),pending=a.refresh(true);await rendered;assert.equal(a.state.loading,false);assert.equal(a.refresh(true),pending);
   release();await pending;analyticsGate=null;assert.deepEqual(requestedUrls.slice(before).sort(),refreshUrls);assert.equal(a.state.refreshRequest,null);assert.equal(analyticsCalls.wins.length,0);
 });
 await test('canonical feed comparison and quiet revalidation preserve the focused cached card action',async()=>{
