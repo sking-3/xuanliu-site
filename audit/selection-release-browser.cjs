@@ -92,8 +92,8 @@ const deskFixture=require('./stock-desk-fixtures.cjs');
   await page.evaluate(()=>localStorage.setItem('books.stock.published-source-stop.v1','http_429'));release();
   await waitWorkspaceState(page,'restricted');assert.equal(requests,1);
   record.checks.push({name:'in-flight 200 cannot override a newly persisted denial',requests,workspace:'restricted'});await c.close();
-  // The new A-share page reads exactly one precomputed workbench endpoint.
-  let desk=deskFixture(),deskMode='ready',deskRequests=0,retiredRequests=0;const chartRequests=[],pageErrors=[];
+  // A-share uses one precomputed workbench request and its generation-bound pattern summary.
+  let desk=deskFixture(),deskMode='ready',deskRequests=0,retiredRequests=0;const patternRequests=[],chartRequests=[],pageErrors=[];
   const [sampleAlpha,sampleBeta]=desk.close.data.current;
   sampleAlpha.quoteMetrics={changePercent:0,amountWan:160,amountReadAt:sampleAlpha.sourceFetchedAt};
   sampleBeta.quoteMetrics={changePercent:-3.2,amountWan:125,amountReadAt:sampleBeta.sourceFetchedAt};
@@ -101,6 +101,12 @@ const deskFixture=require('./stock-desk-fixtures.cjs');
   c=await context(async(r,u)=>{
    if(u.pathname==='/api/a-share-daily/workbench'){deskRequests++;await r.fulfill(deskMode==='failed'?{status:503,json:{error:'synthetic_network_failure'}}:{json:desk});return true;}
    if(u.pathname==='/api/a-share-daily/intraday-live'){await r.fulfill({json:{schema:'books.a-share.live.v1',status:'waiting',snapshot:null}});return true;}
+   if(u.pathname==='/api/a-share-daily/pattern-overview'){
+    const {generation,sourceId,day,asOf,computedAt}=desk.close.data;
+    patternRequests.push(u.searchParams.get('generation'));
+    await r.fulfill({json:{schema:'books.a-share.pattern-overview.v1',generation,sourceId,day,asOf,computedAt,coverage:{patternReady:2,total:2},patterns:[]}});
+    return true;
+   }
    if(u.pathname==='/api/a-share-daily/replay'){await r.fulfill({json:{
     schema:'books.a-share.replay.v1',status:'not_collected',day:u.searchParams.get('day'),code:u.searchParams.get('code'),until:u.searchParams.get('until')||'15:00',availableDays:[],
     coverage:{snapshots:0,observed:0,targets:0,rejected:0},events:[],simulation:{enabled:u.searchParams.get('simulate')==='1',totalTrades:0,trades:[]}
@@ -120,6 +126,8 @@ const deskFixture=require('./stock-desk-fixtures.cjs');
   }
   await page.locator('#stock-desk[data-state="ready"]').waitFor();await page.waitForFunction(selector=>document.querySelectorAll(selector).length===2,tableRows);
   await page.waitForLoadState('load');await page.evaluate(()=>new Promise(requestAnimationFrame));const startup=await page.evaluate(()=>window.stockDeskStartup);
+  await page.locator('#stock-desk-insights-source').filter({hasText:/形态覆盖 2\/2/}).waitFor();
+  assert.deepEqual(patternRequests,[desk.close.data.generation]);
   assert.equal(deskRequests,1,'startup lifecycle '+JSON.stringify(startup));assert.equal(retiredRequests,0);assert.match(await page.locator('#stock-desk-count').innerText(),/2 只.*3 条条件/);assert.equal(await page.locator('#entry-opportunities,#viprasol-opportunities,#trend-research-view,#research-file,[data-stock-workspace]').count(),0);
   assert.equal(await page.locator('script[src*="entry-opportunities-controller"],script[src*="viprasol-opportunities-controller"],script[src*="trend-controller"]').count(),0);
   assert.equal(await detail.count(),0);
