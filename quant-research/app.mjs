@@ -1,10 +1,14 @@
-import { runResearch, normalizeBars, METHOD_VERSION } from './engine.mjs';
+import { runResearch, normalizeBars, METHOD_VERSION, STRATEGY_GRID } from './engine.mjs?v=workbench-20261202';
+import { barDay, DAY, MIN_BARS, parseSpotCsv, studyWindow } from './workbench-data.mjs?v=workbench-20261202';
 
 const $ = id => document.getElementById(id);
-const DAY = 86400000;
 const STORE = 'books.quant-research.web.v1';
 let current = null;
 let dataset = null;
+let imported = null;
+let importing = false;
+let fileError = '';
+let importRevision = 0;
 let records = [];
 let busy = false;
 let loading = false;
@@ -22,6 +26,12 @@ const strategyName = s => s?.family === 'trend' ? `均线趋势 · ${s.fast} / $
 function message(text) { $('message').textContent = text; $('message').hidden = !text; }
 function node(tag, text, className) { const el = document.createElement(tag); if(text !== undefined) el.textContent = text; if(className) el.className = className; return el; }
 function cells(parent, values) { const row = node('tr'); values.forEach(v => row.append(node('td',v))); parent.append(row); }
+function emptyRow(parent, count, text) {
+  const row = node('tr'), cell = node('td', text);
+  cell.colSpan = count;
+  row.append(cell);
+  parent.append(row);
+}
 function rangeText(range) { return range ? `${day(range.startTimestamp)} — ${day(range.endTimestamp)}` : ''; }
 async function hash(value) { return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(value))))).map(v=>v.toString(16).padStart(2,'0')).join(''); }
 function download(name, value) { const url=URL.createObjectURL(new Blob([JSON.stringify(value,null,2)],{type:'application/json'})); const a=node('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000); }
@@ -30,7 +40,6 @@ function warningText(w) {
   const translations = [
     ['Research only:', '仅用于研究；历史结果不能确认未来最优策略，也不触发任何真实交易。'],
     ['Final holdout', '最终留存集已经展示；看到结果后继续修改参数会污染检验，需保留新的未使用数据。'],
-    ['24 predefined', '共尝试 24 组预定参数，存在多重试验偏差；训练、验证和滚动窗口有重叠，不能当作独立证据累加。'],
     ['Long/flat', '模型只包含无杠杆现货多仓和空仓，按全额资金及可分割数量计算；不含融资、资金费、税费和流动性冲击。'],
     ['Signals use', '使用前一根已完成收盘信号，在下一根开盘成交；每段从现金开始，期末按最后收盘价扣成本平仓。'],
     ['Drawdown and', '回撤与 Sharpe 按日线收盘净值计算，日内损失可能更大；Sharpe 使用零无风险利率。'],
@@ -39,6 +48,8 @@ function warningText(w) {
     ['The frozen candidate loses', '固定候选在验证段或最终留存段扣除成本后亏损。'],
     ['The frozen candidate underperforms', '固定候选在最终留存段落后于同成本的买入持有基准。'],
   ];
+  const trials = /^(\d+) predefined trials/.exec(text);
+  if (trials) return `本次检查 ${trials[1]} 组参数。训练、验证和滚动窗口存在重叠，请独立解读各段结果。`;
   if(text.includes('rows have zero volume'))return '数据中存在零成交量日线，模型假设可成交，真实执行可能不可行。';
   return translations.find(([prefix])=>text.startsWith(prefix))?.[1] ?? text;
 }
@@ -55,15 +66,98 @@ function drawEquity(report) {
   for(const [data,cls] of [[b,'baseline'],[a,'strategy']]) add('path',{d:data.map((p,i)=>`${i?'L':'M'}${x(p.timestamp).toFixed(2)} ${y(p.value).toFixed(2)}`).join(' '),class:cls});
   add('text',{x:60,y:215},day(minTime));add('text',{x:width-15,y:215,'text-anchor':'end'},day(maxTime));
 }
-function updateDraftStatus(){if(!current)return;const c=current.report.config;const changed=Number($('fee').value)!==c.feeBps||Number($('slippage').value)!==c.slippageBps;$('draft-status').textContent=changed?'上方成本输入已修改；下方仍是之前保存的结果，重新运行后才会更新。':'下方是已保存的研究结果；修改输入不会改变这份记录。';}
+const strategyDescriptions = {
+  all:'分别用训练段为两种规则选参，再比较后续行情的表现。',
+  trend:'短均线在长均线上方时做多，跌回长均线下方时离场。',
+  meanReversion:'价格偏离近期均值到指定幅度时做多，回到均值附近离场。',
+};
+const activeDataset = () => $('data-source').value === 'file' ? imported : dataset;
+
+function draft(source = activeDataset()) {
+  const dateMode = $('date-mode').value;
+  const bars = source ? studyWindow(source.bars, dateMode, $('start-day').value, $('end-day').value) : [];
+  return { bars, config: {
+    intervalMs: DAY,
+    initialCapital: Number($('capital').value),
+    feeBps: Number($('fee').value),
+    slippageBps: Number($('slippage').value),
+    strategyMode: $('strategy-mode').value,
+    strategyId: $('parameter').disabled ? null : $('parameter').value || null,
+  } };
+}
+
+function updateDraftStatus(input = draft(), source = activeDataset()) {
+  if (!current) return;
+  const {bars, config} = input, report = current.report;
+  const settingsChanged = ['initialCapital', 'feeBps', 'slippageBps'].some(key => config[key] !== report.config[key]);
+  const strategyChanged = config.strategyMode !== (report.workbench?.strategyMode ?? 'all') || config.strategyId !== (report.workbench?.strategyId ?? null);
+  const sourceChanged = !source || source.source.name !== current.source?.name || source.dataHash !== (current.sourceHash ?? current.dataHash);
+  const rangeChanged = !bars.length || barDay(bars[0]) !== day(report.data.start) || barDay(bars.at(-1)) !== day(report.data.end);
+  $('draft-status').textContent = settingsChanged || strategyChanged || sourceChanged || rangeChanged
+    ? '上方条件与这份记录不同。点击开始回测可按当前条件重算。'
+    : current.origin === 'website' ? '归档结果 · 网站定时计算' : '浏览器研究记录';
+}
+
+function updateDates(reset = false) {
+  const source = activeDataset();
+  for (const id of ['start-day', 'end-day']) {
+    const field = $(id);
+    field.min = source ? barDay(source.bars[0]) : '';
+    field.max = source ? barDay(source.bars.at(-1)) : '';
+    if (reset || !field.value) field.value = id === 'start-day' ? field.min : field.max;
+  }
+}
+
+function updateWorkbench() {
+  const source = activeDataset(), input = draft(source);
+  const { bars } = input;
+  const fileSelected = $('data-source').value === 'file';
+  const customWindow = $('date-mode').value === 'custom';
+  $('file-panel').hidden = !fileSelected;
+  $('price-file').disabled = !fileSelected;
+  $('custom-dates').hidden = !customWindow;
+  for (const id of ['start-day','end-day']) $(id).disabled = !customWindow;
+  const enough = bars.length >= MIN_BARS;
+  let status;
+  if (fileSelected && importing) status = '正在检查 CSV…';
+  else if (fileSelected && fileError) status = fileError;
+  else if (!source) status = fileSelected ? '请选择 CSV 文件。' : '等待网站提供可核验的日线。';
+  else if (!enough) status = `区间内有 ${bars.length} 根日线。至少需要 300 根，请拉长区间。`;
+  else status = `${bars.length} 根日线 · ${barDay(bars[0])} 至 ${barDay(bars.at(-1))}（UTC 开盘日）`;
+  $('data-status').textContent = status;
+  $('run-button').disabled = busy || !enough;
+  $('run-button').textContent = busy ? '回测中…' : '开始回测';
+  updateDraftStatus(input, source);
+}
+
+function updateParameters() {
+  const mode = $('strategy-mode').value, field = $('parameter');
+  $('strategy-description').textContent = strategyDescriptions[mode];
+  field.disabled = mode === 'all';
+  $('parameter-field').hidden = field.disabled;
+  field.replaceChildren(new Option('由训练数据选参数', ''));
+  for (const rule of STRATEGY_GRID.filter(rule => rule.family === mode)) {
+    const option = new Option(strategyName(rule).split(' · ')[1], rule.id);
+    field.append(option);
+  }
+}
+
+function showResult(record) {
+  render(record);
+  $('results').focus();
+}
 function render(record) {
   current=record;const r=record.report;
   $('empty').hidden=true;$('report').hidden=false;$('export').disabled=false;
   const hold=r.holdout.metrics, val=r.validation.metrics;
   const enough=r.selected.eligible && hold.tradeCount>=10 && val.tradeCount>=10;
   const ahead=hold.netReturn>r.baseline.holdout.metrics.netReturn && val.netReturn>0 && hold.netReturn>0 && r.walkForward.filter(x=>x.test.metrics.netReturn>0).length>=2;
-  $('verdict').textContent=!enough?'证据不足：样本外交易次数偏少':ahead?'可进入后续观察，尚未证明未来优势':'样本外尚未形成稳定优势';
-  $('selection').textContent=`训练段选中：${strategyName(r.selected.strategy)}。这只是固定网格中的训练优选；最终留存段收益 ${percent(hold.netReturn)}，最大回撤 ${percent(hold.maxDrawdown)}。`;
+  $('verdict').textContent=!enough?'证据不足 · 样本外交易次数偏少':ahead?'可继续观察 · 留存段跑赢买入持有':'样本外尚未形成稳定优势';
+  $('holdout-return').textContent = percent(hold.netReturn);
+  $('holdout-baseline').textContent = percent(r.baseline.holdout.metrics.netReturn);
+  $('holdout-drawdown').textContent = percent(hold.maxDrawdown);
+  $('holdout-count').textContent = hold.tradeCount;
+  $('selection').textContent=`${r.workbench?.strategyId ? '手动固定' : '训练段选中'} · ${strategyName(r.selected.strategy)}`;
   $('result-cost').textContent=`本记录固定成本：单边手续费 ${r.config.feeBps} 基点，单边滑点 ${r.config.slippageBps} 基点 · 初始资金 ${r.config.initialCapital.toLocaleString()} · 数据 ${day(r.data.start)} 至 ${day(r.data.end)}（UTC 开盘日）`;
   updateDraftStatus();
   $('provenance').textContent=`${record.source?.name ?? record.source ?? '公开行情'} · ${r.data?.rows ?? record.bars?.length ?? '—'} 根日线 · 方法 ${r.methodVersion ?? METHOD_VERSION} · SHA-256 ${(record.dataHash ?? r.data?.suppliedSha256 ?? '').slice(0,16)} · ${date(record.createdAt)}`;
@@ -71,9 +165,24 @@ function render(record) {
   for(const [key,label] of [['training','训练 60%'],['validation','验证 20%'],['holdout','最终留存 20%']]){const m=r[key].metrics;cells($('metrics'),[label,percent(m.netReturn),percent(r.baseline[key].metrics.netReturn),percent(m.maxDrawdown),decimal(m.sharpe),m.tradeCount,percent(m.winRate)]);}
   $('cost-rows').replaceChildren();for(const[key,label]of[['training','训练'],['validation','验证'],['holdout','最终留存']]){const m=r[key].metrics;cells($('cost-rows'),[label,percent(m.annualizedReturn),percent(m.exposure),decimal(m.fees),decimal(m.slippageCost)]);}
   $('trial-rows').replaceChildren();
+  $('trial-title').textContent = `训练集参数比较 · ${r.experiments.length} 组`;
   for(const trial of r.experiments){const m=trial.metrics;cells($('trial-rows'),[`${strategyName(trial.strategy)}${trial.strategyId===r.selected.strategyId?' · 训练选中':''}`,percent(m.netReturn),percent(m.maxDrawdown),decimal(m.sharpe),m.tradeCount]);}
   $('fold-rows').replaceChildren();
   for(const fold of r.walkForward){const m=fold.test.metrics;cells($('fold-rows'),[rangeText(fold.test.range)||`第 ${fold.fold} 段`,strategyName(fold.selected.strategy),percent(m.netReturn),percent(m.maxDrawdown),m.tradeCount]);}
+  const comparison = r.workbench?.familyComparison ?? [];
+  $('family-comparison').hidden = !comparison.length;
+  $('family-rows').replaceChildren();
+  for (const example of comparison) {
+    const {strategy, validation, holdout, eligible} = example;
+    cells($('family-rows'), [strategyName(strategy) + (eligible ? '' : ' · 训练样本较少'),
+      percent(validation.netReturn), percent(holdout.netReturn), percent(holdout.maxDrawdown), holdout.tradeCount]);
+  }
+  $('trade-rows').replaceChildren();
+  if (!r.holdout.trades.length) emptyRow($('trade-rows'), 7, '留存段没有完成的交易。');
+  for (const trade of r.holdout.trades) {
+    cells($('trade-rows'), [day(trade.entryTimestamp), day(trade.exitTimestamp), decimal(trade.entryPrice),
+      decimal(trade.exitPrice), decimal(trade.netPnl), percent(trade.netReturn), trade.exitReason === 'segmentEnd' ? '区间结束平仓' : '策略信号']);
+  }
   $('warnings').replaceChildren();
   for(const warning of r.warnings ?? []) $('warnings').append(node('li',warningText(warning)));
   $('warnings').append(node('li','该留存集已经展示。若依据此结果修改规则、成本或参数，请使用新的未来数据做确认；重复回测不增加独立证据。'));
@@ -81,7 +190,24 @@ function render(record) {
 }
 function readBrowserRecords(){try{const data=JSON.parse(localStorage.getItem(STORE) ?? '[]');records=Array.isArray(data)?data.filter(x=>x?.report?.methodVersion===METHOD_VERSION).slice(0,5):[];}catch{records=[];message('浏览器记录暂时无法读取，仍可查看网站提供的结果。');}}
 function saveBrowserRecord(record){records=[record,...records.filter(x=>x.id!==record.id)].slice(0,5);try{localStorage.setItem(STORE,JSON.stringify(records));}catch{message('本次研究已完成，但浏览器未能保存记录，可导出备份。');}}
-function renderHistory(){const list=$('history-list');list.replaceChildren();if(!records.length){list.append(node('p','暂无研究记录。完成一次研究后会显示在这里。','muted'));return;}for(const r of records){const item=node('div',undefined,'history-item'),info=node('div',`${date(r.createdAt)} · 浏览器记录`);info.append(node('small',`${r.source?.name ?? '公开行情'} · ${String(r.dataHash ?? '').slice(0,12)}`));const button=node('button','查看');button.type='button';button.addEventListener('click',()=>{render(r);$('results').scrollIntoView({block:'start'});});item.append(info,button);list.append(item);}}
+function renderHistory() {
+  const list=$('history-list');
+  list.replaceChildren();
+  if (!records.length) {
+    list.append(node('p','完成一次回测后，可在这里打开保存的结果。','muted'));
+    return;
+  }
+  for (const r of records) {
+    const item=node('div',undefined,'history-item');
+    const info=node('div',strategyName(r.report.selected.strategy));
+    info.append(node('small',`${r.source?.name ?? '公开行情'} · ${day(r.report.data.start)} 至 ${day(r.report.data.end)} · 保存于 ${date(r.createdAt)}`));
+    const button=node('button','查看');
+    button.type='button';
+    button.addEventListener('click',()=>showResult(r));
+    item.append(info,button);
+    list.append(item);
+  }
+}
 const sourceErrors={source_blocked:'行情来源拒绝访问或限制请求，自动采集已停止。',source_stopped:'行情来源拒绝访问或限制请求，自动采集已停止。',source_unavailable:'行情来源暂时无法连接。',source_error:'行情来源返回异常。',invalid_data:'本次行情未通过数据校验。',invalid_archive:'历史数据完整性校验未通过。'};
 function statusFor(data){
   const last=Date.parse(data.latestClosedAt || ''),age=Date.now()-last;
@@ -126,26 +252,88 @@ async function refresh(){
     const response=await fetch('data/latest.json',{cache:'no-store',signal:AbortSignal.timeout(15000)});
     if(!response.ok)throw Error(response.status===404?'网站尚未发布第一份行情与研究结果。':'网站数据暂时无法读取。');
     const data=await response.json();const verified=await validateDataset(data);
-    dataset=verified;latestSnapshot=data;refreshError=null;lastCheckedAt=new Date().toISOString();renderRuntimeStatus();
-    $('data-status').textContent=verified?`${verified.bars.length} 根完整日线 · ${day(verified.bars[0].time)} 至 ${day(verified.bars.at(-1).time)}（UTC 开盘日）`:'等待网站提供可核验的行情数据。';
-    $('run-button').disabled=!verified||busy;
-    if(verified?.report&&(!current||current.origin==='website')){const r={id:verified.dataHash,createdAt:verified.runAt,source:verified.source,dataHash:verified.dataHash,bars:verified.bars,report:verified.report,origin:'website'};render(r);}
+    dataset=verified ?? dataset;latestSnapshot=data;refreshError=null;lastCheckedAt=new Date().toISOString();renderRuntimeStatus();
+    if (verified?.report && $('data-source').value === 'website' && (!current || current.origin === 'website')) {
+      const {dataHash,runAt:createdAt,source,bars,report} = verified;
+      render({id:dataHash,createdAt,source,dataHash,bars,report,origin:'website'});
+    }
   }catch(e){
     refreshError=e.message||'请稍后刷新。';renderRuntimeStatus();
-    $('run-button').disabled=!dataset||busy;
-  }finally{loading=false;$('refresh-status').disabled=false;}
+  }finally{
+    loading=false;
+    $('refresh-status').disabled=false;
+    updateDates();
+    updateWorkbench();
+  }
 }
-for(const id of ['fee','slippage'])$(id).addEventListener('input',updateDraftStatus);
-$('research-form').addEventListener('submit',async event=>{event.preventDefault();if(busy||!dataset)return;busy=true;$('run-button').disabled=true;$('run-button').textContent='正在研究…';message('');try{
-  const config={feeBps:Number($('fee').value),slippageBps:Number($('slippage').value),intervalMs:DAY};
-  const id=(await hash({dataHash:dataset.dataHash,config,method:METHOD_VERSION})).slice(0,24);let result=records.find(x=>x.id===id);
-  if(result)message('已读取相同数据与配置的已有结果；重复计算不会产生新证据。');
-  else{await new Promise(resolve=>setTimeout(resolve,30));const report=runResearch(dataset.bars,{...config,dataHash:dataset.dataHash,source:dataset.source.name});result={id,createdAt:new Date().toISOString(),source:dataset.source,dataHash:dataset.dataHash,bars:dataset.bars,report};saveBrowserRecord(result);}
-  render(result);renderHistory();
-}catch(e){message(`研究未完成：${e.message}`);}finally{busy=false;$('run-button').disabled=!dataset;$('run-button').textContent='运行策略研究';}});
+
+$('data-source').addEventListener('change', () => {
+  updateDates(true);
+  updateWorkbench();
+});
+$('strategy-mode').addEventListener('change', () => {
+  updateParameters();
+  updateWorkbench();
+});
+for (const id of ['fee','slippage','capital','start-day','end-day']) $(id).addEventListener('input', () => updateWorkbench());
+for (const id of ['date-mode','parameter']) $(id).addEventListener('change', () => updateWorkbench());
+
+$('price-file').addEventListener('change', async () => {
+  const revision = ++importRevision;
+  const file = $('price-file').files[0];
+  imported = null;
+  fileError = '';
+  importing = Boolean(file);
+  updateWorkbench();
+  if (!file) return;
+  try {
+    if (file.size > 1_500_000) throw Error('CSV 文件太大，请选用 1.5 MB 以内的日线文件。');
+    const bars = parseSpotCsv(await file.text()), dataHash = await hash(bars);
+    if (revision === importRevision) imported = {source:{name:file.name},bars,dataHash};
+  } catch (error) {
+    if (revision === importRevision) fileError = error.message;
+  } finally {
+    if (revision === importRevision) {
+      importing = false;
+      if ($('data-source').value === 'file') updateDates(true);
+      updateWorkbench();
+    }
+  }
+});
+
+$('research-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const data = activeDataset();
+  const { bars, config } = draft(data);
+  if (busy || !data || bars.length < MIN_BARS) return;
+  busy = true;
+  message('');
+  updateWorkbench();
+  try {
+    const source = data.source, sourceHash = data.dataHash;
+    const dataHash = bars === data.bars ? sourceHash : await hash(bars);
+    const id = (await hash({dataHash,source,config,method:METHOD_VERSION})).slice(0,24);
+    let result = records.find(record => record.id === id);
+    if (!result) {
+      await new Promise(resolve => setTimeout(resolve, 0));
+      const report = runResearch(bars, {...config,dataHash,source:source.name,snapshotId:sourceHash});
+      result = {id,createdAt:new Date().toISOString(),source,dataHash,sourceHash,bars,report};
+      saveBrowserRecord(result);
+    } else {
+      message('已打开相同数据和条件的已有记录。');
+    }
+    showResult(result);
+    renderHistory();
+  } catch (error) {
+    message(`回测未完成。 ${error.message}`);
+  } finally {
+    busy = false;
+    updateWorkbench();
+  }
+});
 $('export').addEventListener('click',()=>{if(current)download(`books-research-${current.id}.json`,current);});
 $('refresh-status').addEventListener('click',refresh);
-readBrowserRecords();renderHistory();refresh();
+readBrowserRecords();renderHistory();updateParameters();refresh();
 function checkSnapshot(maxAge){
   renderRuntimeStatus();
   if(!document.hidden&&!busy&&Date.now()-lastRefreshAttemptAt>=maxAge)refresh();

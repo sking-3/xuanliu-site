@@ -205,8 +205,8 @@ export function runBacktest(input, strategy, config = {}, range = {}) {
   return backtest(bars, strategy, settings(config, quality.intervalMs), range);
 }
 
-function trials(bars, config, end) {
-  return STRATEGY_GRID.map(strategy => {
+function trials(bars, config, end, grid) {
+  return grid.map(strategy => {
     const { metrics } = backtest(bars, strategy, config, { start: 0, end });
     const eligible = metrics.tradeCount >= config.minTrades && metrics.sharpe !== null;
     // Fixed before inspecting any validation/holdout result; no optimization on future segments.
@@ -229,10 +229,15 @@ function checksum(bars) {
 export function runResearch(input, options = {}) {
   const { bars, quality } = normalizeBars(input, options);
   if (bars.length < 300) throw new Error('Research needs at least 300 bars for training, validation and holdout');
+  const strategyMode = options.strategyMode ?? 'all';
+  if (!['all', 'trend', 'meanReversion'].includes(strategyMode)) throw new Error('Unknown research strategy mode');
+  const grid = STRATEGY_GRID.filter(strategy => (strategyMode === 'all' || strategy.family === strategyMode)
+    && (!options.strategyId || strategy.id === options.strategyId));
+  if (!grid.length || strategyMode === 'all' && options.strategyId) throw new Error('Unknown fixed parameter for this strategy');
   const config = settings(options, quality.intervalMs);
   const trainEnd = Math.floor(bars.length * 0.6);
   const validationEnd = Math.floor(bars.length * 0.8);
-  const experiments = trials(bars, config, trainEnd);
+  const experiments = trials(bars, config, trainEnd, grid);
   const winner = experiments[0];
   const selected = { ...winner, role: winner.eligible ? 'researchCandidate' : 'diagnosticOnly' };
   const training = backtest(bars, selected.strategy, config, { end: trainEnd });
@@ -247,7 +252,7 @@ export function runResearch(input, options = {}) {
   const walkForward = Array.from({ length: 3 }, (_, index) => {
     const start = firstTrainEnd + Math.floor((validationEnd - firstTrainEnd) * index / 3);
     const end = firstTrainEnd + Math.floor((validationEnd - firstTrainEnd) * (index + 1) / 3);
-    const chosen = trials(bars, config, start)[0];
+    const chosen = trials(bars, config, start, grid)[0];
     return { fold: index + 1, trainRange: { start: 0, end: start }, selected: chosen,
       test: backtest(bars, chosen.strategy, config, { start, end }),
       baseline: backtest(bars, { id: 'buy-hold', family: 'buyHold' }, config, { start, end }),
@@ -256,7 +261,7 @@ export function runResearch(input, options = {}) {
   const warnings = [
     'Research only: past results do not identify a future best strategy or authorize any live order.',
     'Final holdout is now revealed. Repeated parameter/design changes after viewing it contaminate the holdout; use new untouched data.',
-    '24 predefined trials introduce selection bias; train/validation/walk-forward results overlap and are not independent evidence.',
+    `${grid.length} predefined trials introduce selection bias; train/validation/walk-forward results overlap and are not independent evidence.`,
     'Long/flat unlevered spot model with all-in fractional sizing. No shorting, leverage, funding, borrow, taxes, spreads beyond fixed slippage, liquidity/market-impact or intrabar stop model.',
     'Signals use the previous completed close; fills occur at the next open. Every segment starts in cash and liquidates at its last close with both costs.',
     'Drawdown and Sharpe use bar-close equity only; intrabar losses can be larger. Sharpe assumes zero risk-free rate and the configured annualization.',
@@ -268,9 +273,22 @@ export function runResearch(input, options = {}) {
   if (validation.metrics.netReturn <= 0 || holdout.metrics.netReturn <= 0) warnings.push('The frozen candidate loses money in validation or holdout after modeled costs.');
   if (holdout.metrics.netReturn < baseline.holdout.metrics.netReturn) warnings.push('The frozen candidate underperforms the cost-adjusted buy-and-hold baseline in holdout.');
   const configHash = JSON.stringify(config);
+  const workbench = options.strategyMode === undefined ? null : {
+    strategyMode,
+    strategyId: options.strategyId || null,
+    familyComparison: strategyMode === 'all' ? ['trend', 'meanReversion'].map(family => {
+      const frozen = experiments.find(trial => trial.strategy.family === family);
+      return {
+        strategy: frozen.strategy,
+        eligible: frozen.eligible,
+        validation: frozen === winner ? validation.metrics : backtest(bars, frozen.strategy, config, { start: trainEnd, end: validationEnd }).metrics,
+        holdout: frozen === winner ? holdout.metrics : backtest(bars, frozen.strategy, config, { start: validationEnd }).metrics,
+      };
+    }) : [],
+  };
   return {
     schemaVersion: 1, methodVersion: METHOD_VERSION,
-    config: { ...config, marketModel: 'unlevered-spot-long-flat', selectionRule: 'training Sharpe - 2 * training maxDrawdown; eligible trials first', gridSize: STRATEGY_GRID.length },
+    config: { ...config, marketModel: 'unlevered-spot-long-flat', selectionRule: options.strategyId ? 'fixed before run' : 'training Sharpe - 2 * training maxDrawdown; eligible trials first', gridSize: grid.length },
     data: { ...quality, checksum: checksum(bars), checksumAlgorithm: 'fnv1a32-canonical-ohlcv',
       suppliedSha256: options.dataHash ?? null, source: options.source ?? 'user-import',
       snapshotId: options.snapshotId ?? null,
@@ -278,5 +296,6 @@ export function runResearch(input, options = {}) {
     reproduction: { methodVersion: METHOD_VERSION, config: configHash, inputOrdering: 'strictly chronological', randomness: 'none' },
     splits: { train: { start: 0, end: trainEnd }, validation: { start: trainEnd, end: validationEnd }, holdout: { start: validationEnd, end: bars.length }, holdoutRevealed: true },
     experiments, selected, training, validation, holdout, baseline, walkForward, warnings,
+    ...(workbench && {workbench}),
   };
 }

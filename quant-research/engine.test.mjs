@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeBars, runBacktest, runResearch, STRATEGY_GRID } from './engine.mjs';
+import { barDay, parseSpotCsv, studyWindow } from './workbench-data.mjs';
 
 const DAY = 86400000;
 function fixture(length = 600) {
@@ -123,4 +124,38 @@ test('invalid costs, too few bars and unknown strategies fail clearly', () => {
   assert.throws(() => runResearch(fixture(), { feeBps: -1 }), /feeBps/);
   assert.throws(() => runBacktest(fixture(), { family: 'broker' }), /Unknown/);
   assert.throws(() => runBacktest(fixture(), strategy, {}, { start: 50, end: 40 }), /range/);
+});
+
+test('workbench compares both frozen families on the same priced holdout', () => {
+  const bars = fixture();
+  const result = runResearch(bars, {strategyMode:'all', feeBps:18, slippageBps:7});
+  assert.deepEqual(result.workbench.familyComparison.map(row => row.strategy.family), ['trend','meanReversion']);
+  for (const row of result.workbench.familyComparison) {
+    const chosen = result.experiments.find(trial => trial.strategy.family === row.strategy.family);
+    assert.equal(row.strategy.id, chosen.strategy.id);
+    assert.deepEqual(row.holdout, runBacktest(bars, row.strategy, result.config, result.splits.holdout).metrics);
+  }
+  assert.equal(runResearch(bars).workbench, undefined);
+});
+
+test('single-family and fixed parameter modes keep the selected rule in every window', () => {
+  const bars = fixture(), trend = runResearch(bars,{strategyMode:'trend'});
+  assert.equal(trend.experiments.length,9);
+  assert.ok(trend.experiments.every(trial => trial.strategy.family === 'trend'));
+  const fixed = runResearch(bars,{strategyMode:'meanReversion',strategyId:'reversion-20-1.5'});
+  assert.equal(fixed.experiments.length,1);
+  assert.equal(fixed.selected.strategyId,'reversion-20-1.5');
+  assert.ok(fixed.walkForward.every(row => row.selected.strategyId === fixed.selected.strategyId));
+  assert.throws(() => runResearch(bars,{strategyMode:'trend',strategyId:'reversion-20-1.5'}),/fixed parameter/);
+});
+
+test('import checks continuous completed UTC candles and picks inclusive requested dates', () => {
+  const bars = fixture(400);
+  const lines = bars.map(bar => [barDay(bar), bar.open, bar.high, bar.low, bar.close, bar.volume].join(','));
+  const header = 'date,open,high,low,close,volume\n';
+  assert.deepEqual(parseSpotCsv(header + lines.join('\n')), bars);
+  assert.equal(studyWindow(bars, '365').length,365);
+  assert.deepEqual(studyWindow(bars, 'custom', '2020-01-03', '2020-01-05'), bars.slice(2,5));
+  assert.throws(() => parseSpotCsv(header + lines.filter((_,index) => index !== 3).join('\n')),/日期不连续/);
+  assert.throws(() => parseSpotCsv(header + lines.join('\n'), bars.at(-1).timestamp),/尚未收盘/);
 });

@@ -1,0 +1,278 @@
+.traditional-page .traditional-heading {
+  max-width: 1440px;
+}
+
+.traditional-heading > a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin-block-end: 4px;
+  color: var(--desk-accent);
+  text-decoration: none;
+}
+
+.traditional-page .traditional-workspace {
+  display: grid;
+  grid-template-columns: minmax(116px, .5fr) minmax(255px, 1.05fr) minmax(0, 2fr);
+  max-width: 1440px;
+}
+
+.traditional-methods {
+  background: var(--desk-fill);
+  border-inline-end: 1px solid var(--desk-border);
+}
+
+.traditional-methods button {
+  display: block;
+  width: 100%;
+  min-height: 48px;
+  border: 0;
+  border-radius: 0;
+  border-block-end: 1px solid var(--desk-border);
+  padding: 10px 14px;
+  background: transparent;
+  color: var(--desk-ink);
+  font-weight: 600;
+  text-align: start;
+}
+
+.traditional-methods button:hover {
+  background: var(--desk-paper);
+}
+
+.traditional-methods button[aria-pressed="true"] {
+  background: var(--desk-selected);
+  color: var(--desk-accent);
+}
+
+.traditional-entry,
+.traditional-result {
+  min-width: 0;
+  padding: clamp(15px, 2vw, 28px);
+}
+
+.traditional-entry {
+  border-inline-end: 1px solid var(--desk-border);
+}
+
+.traditional-page h2 {
+  margin: 0 0 6px;
+  font-size: 1.125rem;
+}
+
+.traditional-entry > p,
+.traditional-result > p,
+#traditional-source {
+  color: var(--desk-muted);
+  font-size: .875rem;
+}
+
+.traditional-fields {
+  display: grid;
+  gap: 12px;
+  margin-block: 16px;
+}
+
+.traditional-fields label {
+  color: var(--desk-ink);
+  font-size: .8125rem;
+  font-weight: 580;
+}
+
+.traditional-fields :is(input, select) {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.traditional-fields details {
+  margin: 0;
+}
+
+.traditional-fieldset {
+  min-inline-size: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+
+.traditional-fields details > label + label {
+  margin-top: 10px;
+}
+
+.traditional-fields small {
+  font-weight: 400;
+}
+
+.traditional-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.traditional-actions button {
+  min-height: 44px;
+  padding-inline: 16px;
+}
+
+.traditional-actions .primary {
+  background-color: var(--desk-accent);
+  border-color: var(--desk-accent);
+}
+
+.traditional-actions .primary:hover {
+  background-color: var(--desk-accent-hover);
+}
+
+.traditional-error {
+  color: #8c302a;
+}
+
+.traditional-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(120px, 100%), 1fr));
+  gap: 8px 16px;
+  margin-block: 16px;
+}
+
+.traditional-facts > div {
+  padding-block: 8px;
+  border-block-start: 1px solid var(--desk-border);
+  overflow-wrap: anywhere;
+}
+
+.traditional-facts dt {
+  color: var(--desk-muted);
+  font-size: .8125rem;
+}
+
+.traditional-facts dd {
+  margin: 3px 0 0;
+  font-weight: 650;
+}
+
+.traditional-section {
+  margin-block: 22px;
+}
+
+.traditional-section h3 {
+  margin-block-end: 8px;
+}
+
+.traditional-grid {
+  display: grid;
+  gap: 1px;
+  grid-template-columns: repeat(var(--chart-columns, 3), minmax(0, 1fr));
+  border: 1px solid var(--desk-border);
+  background: var(--desk-border);
+}
+
+.traditional-grid > div {
+  min-width: 0;
+  padding: 10px;
+  background: var(--desk-paper);
+  overflow-wrap: anywhere;
+}
+
+.traditional-grid .traditional-center {
+  background: var(--desk-fill);
+}
+
+.traditional-grid :is(h4, p) {
+  margin: 0 0 4px;
+}
+
+.traditional-grid :is(h4, strong) {
+  font-size: .9375rem;
+}
+
+.traditional-grid p {
+  font-size: .8125rem;
+}
+
+.traditional-grid .traditional-pillars {
+  color: var(--desk-accent);
+  font-size: 1.5rem;
+  font-weight: 700;
+}
+
+.traditional-pillar-grid { --chart-columns: 4; }
+.traditional-hex-grid { --chart-columns: 3; }
+.traditional-lo-shu { --chart-columns: 3; }
+
+.traditional-zodiac-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-areas: "si wu wei shen" "chen center center you" "mao center center xu" "yin chou zi hai";
+}
+
+.traditional-zodiac-grid [data-branch="巳"] { grid-area: si; }
+.traditional-zodiac-grid [data-branch="午"] { grid-area: wu; }
+.traditional-zodiac-grid [data-branch="未"] { grid-area: wei; }
+.traditional-zodiac-grid [data-branch="申"] { grid-area: shen; }
+.traditional-zodiac-grid [data-branch="辰"] { grid-area: chen; }
+.traditional-zodiac-grid [data-branch="酉"] { grid-area: you; }
+.traditional-zodiac-grid [data-branch="卯"] { grid-area: mao; }
+.traditional-zodiac-grid [data-branch="戌"] { grid-area: xu; }
+.traditional-zodiac-grid [data-branch="寅"] { grid-area: yin; }
+.traditional-zodiac-grid [data-branch="丑"] { grid-area: chou; }
+.traditional-zodiac-grid [data-branch="子"] { grid-area: zi; }
+.traditional-zodiac-grid [data-branch="亥"] { grid-area: hai; }
+.traditional-zodiac-grid .traditional-center { grid-area: center; }
+.traditional-zodiac-grid details { margin: 4px 0 0; padding-top: 0; }
+.traditional-zodiac-grid summary { font-size: .75rem; }
+
+.traditional-hex {
+  width: min(68px, 92%);
+  display: grid;
+  gap: 5px;
+  margin: 10px 0;
+}
+
+.traditional-hex span {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+  height: 5px;
+  color: var(--desk-ink);
+}
+
+.traditional-hex span::before,
+.traditional-hex span::after {
+  content: "";
+  background: currentColor;
+}
+
+.traditional-hex .yang::before { grid-column: 1 / -1; }
+.traditional-hex .yang::after { display: none; }
+.traditional-hex .moving { color: #9a5426; }
+.traditional-table { font-variant-numeric: tabular-nums; }
+.traditional-table :is(th, td) { padding: 7px 8px; }
+.traditional-table th { white-space: normal; }
+.traditional-table tr[aria-current="true"] { font-weight: 650; }
+.traditional-notes { padding-inline-start: 1.25rem; }
+
+@media (max-width: 960px) {
+  .traditional-page .traditional-workspace { grid-template-columns: minmax(240px, 1fr) minmax(0, 1.6fr); }
+  .traditional-methods {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    border-inline-end: 0;
+    border-block-end: 1px solid var(--desk-border);
+  }
+  .traditional-methods button {
+    border-block-end: 0;
+    padding-inline: 6px;
+    text-align: center;
+  }
+}
+
+@media (max-width: 690px) {
+  .traditional-page .traditional-workspace { display: block; }
+  .traditional-methods { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .traditional-entry { border-inline-end: 0; border-block-end: 1px solid var(--desk-border); }
+  .traditional-pillar-grid { --chart-columns: 2; }
+  .traditional-grid > div { padding: 8px 5px; }
+}

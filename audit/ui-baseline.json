@@ -328,11 +328,11 @@
       ]
     },
     "tools.html": {
-      "sha256": "fc69ddbaf58f1aa461a68671e3ebdfc317971b61fcac6567d858bdbae367e8c0",
-      "bytes": 2729,
+      "sha256": "fe1f89998e64d304e89ab5e60d8c0d3bffd4bcdab92656e32a7bbb3f8aca0f48",
+      "bytes": 3164,
       "versions": [],
-      "previousSha256": "fae5b2bbd5859051772c7c9406265ccb0922882bcd2f232058008eb70047f6f3",
-      "change": "Update Books research navigation, contextual actions and evidence language for 2026-12-02.",
+      "previousSha256": "fc69ddbaf58f1aa461a68671e3ebdfc317971b61fcac6567d858bdbae367e8c0",
+      "change": "Expose the strategy workbench and the independent traditional chart workspace.",
       "linkMigration": {
         "previousSha256": "048a1634cc609a62d89c147faff931e3ff8f5523e87b7da0c11804582aa2c1fe",
         "previousBytes": 5063,

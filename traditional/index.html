@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f8f6f1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'self'">
+  <title>Books · 传统排盘</title>
+  <link rel="stylesheet" href="../tools.css">
+  <link rel="stylesheet" href="../preview.css">
+  <link rel="stylesheet" href="../books-ui.css?v=40832f3c">
+  <link rel="stylesheet" href="../index-ticker.css?v=compact-20261123-1">
+  <link rel="stylesheet" href="../desk-skin.css?v=ui-motion-20261124-1">
+  <link rel="stylesheet" href="../content-materials.css?v=content-20261123-2">
+  <link rel="stylesheet" href="style.css">
+  <script src="../books-shell.js?v=shell-motion-20261124-2"></script>
+  <script defer src="../index-ticker.js?v=compact-20261123-1"></script>
+  <script defer src="vendor/lunar-1.7.7.js"></script>
+  <script defer src="vendor/huangji-0.1.0.js"></script>
+  <script defer src="birth-charts.js"></script>
+  <script defer src="mei-qimen.js"></script>
+  <script defer src="huangji-tieban.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body class="books-shell desk-tools traditional-page">
+  <section class="index-ticker" id="index-ticker" aria-label="全球指数行情"><iframe src="../market-strip.html?v=compact-20261123-1" title="全球指数行情"></iframe></section>
+  <a class="skip" href="#content">跳至传统排盘</a>
+  <aside class="books-sidebar" aria-label="研究导航">
+    <a class="books-brand" href="../index.html">Books<span>RESEARCH STUDIO</span></a>
+    <nav class="books-nav" aria-label="工作区">
+      <a href="../index.html">市场总览</a><a href="../screening/index.html">A股选股</a><a href="../us.html">美股选股</a><a href="../trader/index.html">带单员广场</a><a href="../research.html">公司研究</a><a href="../academy/index.html">交易员研习</a><a href="../tools.html" aria-current="location">研究工具</a>
+    </nav>
+    <nav class="books-shortcuts" aria-label="行情快捷入口"><a href="../a-shares.html">A 股行情</a><a href="../us-live.html">美股监控</a><a href="../crypto.html">加密行情</a></nav>
+    <p class="books-side-note">独立研究 · 证据优先</p>
+  </aside>
+  <main id="content" tabindex="-1">
+    <header class="desk-heading traditional-heading">
+      <a href="../tools.html">← 研究工具</a>
+      <h1>传统排盘</h1>
+      <p>选择一种排盘方法。出生信息和导入表仅在本机浏览器内处理。</p>
+    </header>
+    <div class="desk-paper traditional-workspace">
+      <nav class="traditional-methods" aria-label="排盘方法">
+        <button type="button" data-method="bazi" aria-pressed="true">四柱八字</button>
+        <button type="button" data-method="ziwei" aria-pressed="false">紫微斗数</button>
+        <button type="button" data-method="meihua" aria-pressed="false">梅花易数</button>
+        <button type="button" data-method="qimen" aria-pressed="false">奇门遁甲</button>
+        <button type="button" data-method="huangji" aria-pressed="false">皇极经世</button>
+        <button type="button" data-method="tieban" aria-pressed="false">铁板神数</button>
+      </nav>
+      <section class="traditional-entry" aria-labelledby="traditional-title">
+        <h2 id="traditional-title">四柱八字</h2>
+        <p id="traditional-description">填写公历出生日期、北京时间和性别，查看四柱、藏干、十神和大运。</p>
+        <form id="traditional-form">
+          <div id="traditional-fields" class="traditional-fields">
+            <label>公历出生日期<input name="date" type="date" min="1901-01-01" max="2099-12-31" required></label>
+            <label>出生时间（北京时间）<input name="time" type="time" required></label>
+            <label>性别（排运）<select name="gender"><option value="female">女</option><option value="male">男</option></select></label>
+          </div>
+          <p id="traditional-input-error" class="traditional-error" role="alert" hidden></p>
+          <div class="traditional-actions">
+            <button id="traditional-run" class="primary" type="submit" disabled>排盘</button>
+            <button id="traditional-example" type="button" disabled>填入示例</button>
+          </div>
+        </form>
+        <details id="traditional-basis">
+          <summary>算法口径与来源</summary>
+          <div id="traditional-source"></div>
+        </details>
+        <noscript><p>请启用 JavaScript 后使用本机排盘。</p></noscript>
+      </section>
+      <section class="traditional-result" aria-labelledby="traditional-result-title">
+        <h2 id="traditional-result-title" tabindex="-1">排盘结果</h2>
+        <p id="traditional-status" role="status">填写条件后排盘，也可先使用示例。</p>
+        <div id="traditional-output"></div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>
