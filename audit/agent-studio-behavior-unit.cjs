@@ -41,6 +41,6 @@ const sleep=()=>new Promise(resolve=>setImmediate(resolve));
   assert.match(h.els['agent-cards'].innerHTML,/规则结论/);
   assert.match(h.els['agent-cards'].innerHTML,/观察/);
   assert.match(h.els['agent-ai-state'].textContent,/AI 增强已返回/);
-  assert.match(h.els['agent-layer-summary'].innerHTML,/行情层/);assert.match(h.els['agent-layer-summary'].innerHTML,/已核验/);assert.match(h.els['agent-cards'].innerHTML,/行情层支持因素/);assert.match(h.els['agent-cards'].innerHTML,/新闻层支持因素/);
+  assert.match(h.els['agent-layer-summary'].innerHTML,/行情层/);assert.match(h.els['agent-layer-summary'].innerHTML,/已填写线索/);assert.match(h.els['agent-cards'].innerHTML,/行情层支持因素/);assert.match(h.els['agent-cards'].innerHTML,/新闻层支持因素/);
   console.log('PASS five-agent behavior: rules output, unknown blocking, adapter request, AI fallback boundary');
 })().catch(error=>{console.error(error);process.exitCode=1;});

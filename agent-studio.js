@@ -65,7 +65,7 @@
     if(risk.length)blockers.push('五层中识别到反证或风险');
     const ready=snapshots.every(x=>x.status==='ready') && Boolean(evidence) && hasSourceTime(evidence) && !unknowns && !risk.length;
     const decision=ready?'观察':evidence?'等待确认':'未评估';
-    const reason=decision==='未评估'?'没有总体事实':decision==='等待确认'?blockers.join('；'):'五层来源、时间和总体证据均已提供；仍需样本外验证';
+    const reason=decision==='未评估'?'没有总体事实':decision==='等待确认'?blockers.join('；'):'已填写五层资料线索和总体证据，仍需核对原文与日期';
     return {hasEvidence:Boolean(evidence),unknowns:Boolean(unknowns),snapshots,ready,decision,reason,blockers,support,risk};
   }
   function request(){return {schema:standard.schema,version:standard.version,symbol:safeField(fields.symbol,limits.symbol).trim()||'未命名标的',horizon:fields.horizon.value,evidence:safeField(fields.evidence,limits.evidence).trim(),unknowns:safeField(fields.unknowns,limits.unknowns).trim(),layers:Object.fromEntries(readLayers().map(layer=>[layer.id,{status:layer.status,text:layer.text}])),rules:standard,clientMode:fields.mode.value};}
@@ -75,7 +75,7 @@
     cards.hidden = false;
     cards.toggleAttribute?.('data-empty', !rules.hasEvidence);
     if (layerSummary) layerSummary.hidden = !rules.hasEvidence;
-    if(layerSummary)layerSummary.innerHTML=rules.snapshots.map(layer=>`<span class="agent-layer-status is-${layer.status}"><b>${layer.label}</b>${layer.status==='ready'?'已核验':layer.status==='unverified'?'待补来源/时间':'缺失'}</span>`).join('');
+    if(layerSummary)layerSummary.innerHTML=rules.snapshots.map(layer=>`<span class="agent-layer-status is-${layer.status}"><b>${layer.label}</b>${layer.status==='ready'?'已填写线索':layer.status==='unverified'?'待补来源/时间':'缺失'}</span>`).join('');
     cards.innerHTML=roles.map((role,index)=>{const note=aiNotes[role.id]?`<div class="agent-ai-note"><span>AI 补充 · 未改变规则结论</span><p>${esc(aiNotes[role.id])}</p></div>`:'';return `<article class="agent-card agent-${role.tone}"><header><span class="agent-role-index">0${index+1}</span><div><h3>${role.name}</h3><small>${role.en} · ${role.focus}</small></div><span class="agent-card-state">${rules.ready?'已完成规则层':rules.hasEvidence?'待核':'待输入'}</span></header><p>${esc(role.body(rules))}</p>${note}<div class="agent-evidence"><span>研究对象</span><b>${esc(symbol)}</b><span>规则结论</span><b>${esc(rules.decision)}</b><span>下一步</span><b>${esc(role.next)}</b></div></article>`;}).join('')+`<aside class="agent-unknowns"><strong>五层规则底线</strong><p>${esc(rules.reason)}。支持因素：${esc(rules.support.join('、')||'未识别')}；反证/风险：${esc(rules.risk.join('、')||'未识别')}。</p></aside>`;
   }
   function updateAiState(text){if(aiState)aiState.textContent=text;}
