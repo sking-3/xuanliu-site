@@ -6,23 +6,27 @@
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>Books · 策略研究</title>
-  <link rel="stylesheet" href="style.css?v=workbench-20261202">
+  <link rel="stylesheet" href="style.css?v=workbench-layout-20261202">
   <script type="module" src="app.mjs?v=workbench-20261202"></script>
 </head>
 <body class="quant-workbench">
   <a class="skip" href="#content">跳至策略研究</a>
-  <aside>
-    <a class="brand" href="../tools.html">Books</a>
-    <nav aria-label="研究导航">
-      <a href="../tools.html">研究工具</a>
-      <a href="#content" aria-current="page">策略研究</a>
+  <header class="workbench-masthead">
+    <div class="masthead-inner">
+      <a class="brand" href="../tools.html">Books</a>
+      <nav aria-label="研究导航">
+        <a href="../tools.html">研究工具</a>
+        <a href="indicators.html">指标研究</a>
+      </nav>
+    </div>
+  </header>
+  <main id="content" tabindex="-1">
+    <header class="heading"><h1>策略研究</h1><p>用历史行情验证规则，比较扣除成本后的收益与回撤。</p></header>
+    <nav class="workbench-jumps" aria-label="本页导航">
+      <a href="#config-heading">设置回测</a>
       <a href="#results">回测结果</a>
       <a href="#history">研究记录</a>
-      <a href="indicators.html">指标研究</a>
     </nav>
-  </aside>
-  <main id="content" tabindex="-1">
-    <header class="heading"><h1>策略研究</h1><p>选一条策略，用历史行情看它扣除成本后的表现。</p></header>
     <div class="workbench-grid">
       <section class="paper" aria-labelledby="config-heading">
         <header class="section-heading"><h2 id="config-heading">设置回测</h2><span>现货日线 · 做多或空仓</span></header>
@@ -72,11 +76,14 @@
       <div id="empty" class="empty"><h3>运行后查看结果</h3><p>开始回测后，这里会显示净收益、最大回撤和与买入持有的差距。</p></div>
       <div id="report" hidden>
         <div class="result-intro"><strong id="verdict"></strong><dl class="outcome-metrics"><div><dt>留存段净收益</dt><dd id="holdout-return"></dd></div><div><dt>同段买入持有</dt><dd id="holdout-baseline"></dd></div><div><dt>最大回撤</dt><dd id="holdout-drawdown"></dd></div><div><dt>完成交易</dt><dd id="holdout-count"></dd></div></dl><p id="selection"></p><p id="result-cost"></p><p id="draft-status" class="muted"></p><p id="provenance" class="muted"></p></div>
+        <div class="chart-wrap">
+          <div class="chart-heading"><h3>最终留存集净值</h3><p class="legend"><span>策略</span><span>买入持有</span></p></div>
+          <svg id="equity" viewBox="0 0 960 230" role="img" aria-label="最终留存集净值对比，策略和买入持有均扣除费用与滑点"></svg>
+        </div>
         <div id="family-comparison" hidden>
           <h3 class="table-title">同区间策略对照</h3>
           <div class="table-scroll" tabindex="0" role="region" aria-label="同区间策略对照"><table><thead><tr><th scope="col">训练段选定规则</th><th scope="col">验证段净收益</th><th scope="col">留存段净收益</th><th scope="col">留存段最大回撤</th><th scope="col">留存段完成交易</th></tr></thead><tbody id="family-rows"></tbody></table></div>
         </div>
-        <div class="chart-wrap"><h3>最终留存集净值</h3><p class="muted">策略与同区间买入持有，均扣除费用与滑点。</p><svg id="equity" viewBox="0 0 960 230" role="img" aria-label="最终留存集净值对比"></svg><p class="legend"><span>实线：策略</span><span>虚线：买入持有</span></p></div>
         <details><summary>训练、验证与留存分段结果</summary><div class="table-scroll" tabindex="0" role="region" aria-label="分段验证结果"><table><caption>各段使用相同起始资金独立计算。</caption><thead><tr><th>数据区间</th><th>净收益</th><th>买入持有</th><th>最大回撤</th><th>夏普比率</th><th>完成交易</th><th>胜率</th></tr></thead><tbody id="metrics"></tbody></table></div></details>
         <details><summary>查看留存段逐笔交易</summary><div class="table-scroll" tabindex="0" role="region" aria-label="留存段逐笔交易"><table><thead><tr><th>买入时间（UTC）</th><th>卖出时间（UTC）</th><th>买入价</th><th>卖出价</th><th>净损益</th><th>净收益率</th><th>卖出原因</th></tr></thead><tbody id="trade-rows"></tbody></table></div></details>
         <details><summary>风险与成本明细</summary><div class="table-scroll" tabindex="0" role="region" aria-label="风险与成本明细"><table><thead><tr><th>区间</th><th>年化收益</th><th>持仓时间占比</th><th>手续费</th><th>滑点估计</th></tr></thead><tbody id="cost-rows"></tbody></table></div></details>

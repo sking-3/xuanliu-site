@@ -1,19 +1,83 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#fafbf9"><title>Books · 研究工具</title><link rel="stylesheet" href="tools.css"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'self'"><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex, nofollow"><link rel="stylesheet" href="preview.css"><link rel="stylesheet" href="books-ui.css?v=40832f3c"><link rel="stylesheet" href="index-ticker.css?v=compact-20261123-1"><script defer src="index-ticker.js?v=compact-20261123-1"></script><script src="books-shell.js?v=shell-motion-20261124-2"></script><link rel="stylesheet" href="desk-skin.css?v=ui-motion-20261124-1"><link rel="stylesheet" href="content-materials.css?v=content-20261123-2"></head><body class="books-shell desk-tools"><section class="index-ticker" id="index-ticker" aria-label="全球指数行情"><iframe src="market-strip.html?v=compact-20261123-1" title="全球指数行情"></iframe></section><a class="skip" href="#content">跳至研究工具</a><aside class="books-sidebar" aria-label="研究导航"><a class="books-brand" href="index.html">Books<span>RESEARCH STUDIO</span></a><nav class="books-nav" aria-label="工作区"><a href="index.html">市场总览</a><a href="screening/index.html">A股选股</a><a href="us.html">美股选股</a><a href="trader/index.html">带单员广场</a><a href="research.html">公司研究</a><a href="academy/index.html">交易员研习</a><a href="tools.html" aria-current="page">研究工具</a></nav><nav class="books-shortcuts" aria-label="行情快捷入口"><a href="a-shares.html">A 股行情</a><a href="us-live.html">美股监控</a><a href="crypto.html">加密行情</a></nav><p class="books-side-note">独立研究 · 证据优先</p></aside>
+<!doctype html>
+<html lang="zh-CN" class="tools-hub-root">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f8f6f0">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'">
+  <title>Books · 研究工具</title>
+  <link rel="stylesheet" href="tools.css">
+  <link rel="stylesheet" href="preview.css">
+  <link rel="stylesheet" href="books-ui.css?v=40832f3c">
+  <link rel="stylesheet" href="desk-skin.css?v=ui-motion-20261124-1">
+  <link rel="stylesheet" href="content-materials.css?v=content-20261123-2">
+  <link rel="stylesheet" href="tools-hub.css?v=20261202-1">
+  <script src="books-shell.js?v=shell-motion-20261124-2"></script>
+</head>
+<body class="books-shell desk-tools tools-hub-page">
+  <a class="skip" href="#content">跳至研究工具</a>
+  <aside class="books-sidebar" aria-label="研究导航">
+    <a class="books-brand" href="index.html">Books<span>RESEARCH STUDIO</span></a>
+    <nav class="books-nav" aria-label="工作区">
+      <a href="index.html">市场总览</a>
+      <a href="screening/index.html">A股选股</a>
+      <a href="us.html">美股选股</a>
+      <a href="trader/index.html">带单员广场</a>
+      <a href="research.html">公司研究</a>
+      <a href="academy/index.html">交易员研习</a>
+      <a href="tools.html" aria-current="page">研究工具</a>
+    </nav>
+    <nav class="books-shortcuts" aria-label="行情快捷入口">
+      <a href="a-shares.html">A 股行情</a>
+      <a href="us-live.html">美股监控</a>
+      <a href="crypto.html">加密行情</a>
+    </nav>
+    <p class="books-side-note">独立研究 · 证据优先</p>
+  </aside>
 
-<main id="content" tabindex="-1">
-  <header class="desk-heading"><h1>研究工具</h1></header>
-  <section class="desk-paper" id="workspace" aria-labelledby="tools-heading">
-    <header class="desk-section-title"><h2 id="tools-heading">策略研究</h2></header>
-    <div class="desk-task-list">
-      <a href="quant-research/index.html"><strong>策略回测工作台</strong><span>选策略和日期，查看成本后表现、回撤与逐笔模拟记录</span><b aria-hidden="true">→</b></a>
-      <a href="quant-research/indicators.html"><strong>指标验证</strong><span>查看 Viprasol 原始规则、数据依赖和可计算状态</span><b aria-hidden="true">→</b></a>
+  <main id="content" tabindex="-1">
+    <div class="tools-hub">
+      <header class="tools-hub-title"><h1>研究工具</h1></header>
+
+      <section id="workspace" aria-label="策略研究">
+        <div class="desk-task-list tools-primary-grid">
+          <article class="tools-backtest">
+            <div>
+              <h2>策略回测</h2>
+              <p>设定策略、日期与交易成本，查看样本外表现和逐笔记录。</p>
+              <a class="tools-action" href="quant-research/index.html">打开回测工作台<span class="tools-arrow" aria-hidden="true"></span></a>
+            </div>
+            <figure class="tools-split">
+              <figcaption>回测样本划分</figcaption>
+              <div class="tools-split-bar" aria-hidden="true"><span></span><span></span><span></span></div>
+              <dl><div><dt>训练</dt><dd>60%</dd></div><div><dt>验证</dt><dd>20%</dd></div><div><dt>留存</dt><dd>20%</dd></div></dl>
+            </figure>
+          </article>
+
+          <article class="tools-indicators">
+            <div>
+              <h2>指标验证</h2>
+              <p>核对 Viprasol 指标的公式、原始规则与数据依赖。</p>
+            </div>
+            <a class="tools-action" href="quant-research/indicators.html">打开指标验证<span class="tools-arrow" aria-hidden="true"></span></a>
+          </article>
+        </div>
+      </section>
+
+      <section class="tools-tradition" aria-labelledby="traditional-heading">
+        <h2 id="traditional-heading">传统排盘</h2>
+        <ul class="tools-methods">
+          <li><a href="traditional/index.html?method=bazi"><span><strong>四柱八字</strong><small>四柱、藏干与大运</small></span><span class="tools-arrow" aria-hidden="true"></span></a></li>
+          <li><a href="traditional/index.html?method=ziwei"><span><strong>紫微斗数</strong><small>十二宫、生年四化与大限</small></span><span class="tools-arrow" aria-hidden="true"></span></a></li>
+          <li><a href="traditional/index.html?method=meihua"><span><strong>梅花易数</strong><small>按时间或两个数字起卦</small></span><span class="tools-arrow" aria-hidden="true"></span></a></li>
+          <li><a href="traditional/index.html?method=qimen"><span><strong>奇门遁甲</strong><small>时家转盘与九宫</small></span><span class="tools-arrow" aria-hidden="true"></span></a></li>
+          <li><a href="traditional/index.html?method=huangji"><span><strong>皇极经世</strong><small>元会运世与值年卦</small></span><span class="tools-arrow" aria-hidden="true"></span></a></li>
+          <li><a href="traditional/index.html?method=tieban"><span><strong>铁板神数</strong><small>八刻与条文对照</small></span><span class="tools-arrow" aria-hidden="true"></span></a></li>
+        </ul>
+      </section>
     </div>
-  </section>
-  <section class="desk-paper" aria-labelledby="traditional-heading">
-    <header class="desk-section-title"><h2 id="traditional-heading">传统术数</h2></header>
-    <div class="desk-task-list">
-      <a href="traditional/index.html"><strong>传统排盘</strong><span>四柱八字、紫微斗数、梅花易数、奇门遁甲、皇极经世、铁板神数</span><b aria-hidden="true">→</b></a>
-    </div>
-  </section>
-</main>
-</body></html>
+  </main>
+</body>
+</html>

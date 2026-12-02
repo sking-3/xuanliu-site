@@ -164,7 +164,11 @@ async function researchTools(page) {
   await open(page,'tools.html');
   const links=await page.locator('#workspace .desk-task-list a').evaluateAll(nodes=>nodes.map(link=>link.getAttribute('href')));
   assert.deepEqual(links,['quant-research/index.html','quant-research/indicators.html']);
-  return {links};
+  const charts=await page.locator('.tools-methods a').evaluateAll(nodes=>nodes.map(link=>link.getAttribute('href')));
+  assert.deepEqual(charts,['bazi','ziwei','meihua','qimen','huangji','tieban'].map(method=>'traditional/index.html?method='+method));
+  await page.locator('.tools-methods a').filter({hasText:'奇门遁甲'}).click();
+  await page.locator('#traditional-title').filter({hasText:/^奇门遁甲$/}).waitFor();
+  return {links,charts};
 }
 
 async function dailyFallback(page) {

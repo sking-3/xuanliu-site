@@ -63,7 +63,8 @@ async function readerCheck(page, route, width) {
 
 async function main() {
   assert.ok(['chromium', 'webkit'].includes(engine), 'supported browser');
-  assert.equal(routes.length, 42, 'all existing pages, the control console and the new indicator workspace are included');
+  assert.equal(routes.length, 43, 'all published pages and control workspace are covered');
+  assert.ok(routes.includes('traditional/index.html'), 'traditional chart workspace is included');
   fs.mkdirSync(output, {recursive: true});
   const browser = await playwright[engine].launch(engine === 'chromium' && process.env.RELEASE_BROWSER_EXECUTABLE
     ? {executablePath: process.env.RELEASE_BROWSER_EXECUTABLE} : {});
@@ -144,6 +145,12 @@ async function main() {
             assert.match(await page.locator('#recharge-rows').textContent(), /暂无充值记录/);
             assert.equal(await page.locator('#avatar-modal').getAttribute('aria-hidden'), 'true');
             report.interactions.push({route, width, test: 'synthetic read-only profile, empty wallet and closed modal'});
+          }
+          if (route === 'traditional/index.html') {
+            await page.locator('#traditional-example').click();
+            await page.locator('#traditional-run').click();
+            await page.locator('#traditional-output').getByRole('heading',{name:'大运',exact:true}).waitFor();
+            report.interactions.push({route, width, test: 'example birth chart runs in the browser'});
           }
           if (route.startsWith('academy/')) assert.ok(facts.sourceLinks > 0, route + ' original source links retained');
           if (route.startsWith('academy/') && route !== 'academy/index.html') await readerCheck(page, route, width);

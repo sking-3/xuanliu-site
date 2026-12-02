@@ -311,7 +311,12 @@
   }
 
   for (const button of methods) button.addEventListener('click', () => {
-    if (button.dataset.method !== selected) activate(button.dataset.method);
+    const method = button.dataset.method;
+    if (method === selected) return;
+    activate(method);
+    const url = new URL(location.href);
+    url.searchParams.set('method', method);
+    history.replaceState(history.state, '', url);
   });
   form.addEventListener('input', () => invalidate('条件已更新，排盘后查看结果。'));
   example.addEventListener('click', () => {
@@ -347,6 +352,7 @@
       if (version === revision) runButton.disabled = false;
     }
   });
-  activate('bazi');
+  const initialMethod = new URLSearchParams(location.search).get('method');
+  activate(Object.hasOwn(config, initialMethod) ? initialMethod : 'bazi');
   example.disabled = false;
 })();

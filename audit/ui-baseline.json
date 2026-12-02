@@ -328,11 +328,11 @@
       ]
     },
     "tools.html": {
-      "sha256": "fe1f89998e64d304e89ab5e60d8c0d3bffd4bcdab92656e32a7bbb3f8aca0f48",
-      "bytes": 3164,
+      "sha256": "9c86af3b18a5a7151a01aae72ea769223592a2bc48fa5769ef9c343c84bd147f",
+      "bytes": 4789,
       "versions": [],
-      "previousSha256": "fc69ddbaf58f1aa461a68671e3ebdfc317971b61fcac6567d858bdbae367e8c0",
-      "change": "Expose the strategy workbench and the independent traditional chart workspace.",
+      "previousSha256": "fe1f89998e64d304e89ab5e60d8c0d3bffd4bcdab92656e32a7bbb3f8aca0f48",
+      "change": "Redesign the tools directory and link directly to each traditional chart method.",
       "linkMigration": {
         "previousSha256": "048a1634cc609a62d89c147faff931e3ff8f5523e87b7da0c11804582aa2c1fe",
         "previousBytes": 5063,
