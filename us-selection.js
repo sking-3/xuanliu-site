@@ -1051,7 +1051,20 @@
             return;
           }
           const list = node('ul');
-          for (const row of data.rows) list.append(node('li', [row.symbol, row.name, row[mode]].filter(Boolean).join(' · ')));
+          for (const row of data.rows) {
+            const item = node('li', [row.symbol, row.name, row[mode]].filter(Boolean).join(' · '));
+            const exchange = String(row.exchange || '').trim().toUpperCase();
+            const venue = ['NYSE AMERICAN', 'NYSE ARCA'].includes(exchange) ? 'AMEX' : exchange;
+            const symbol = String(row.symbol || '').trim().toUpperCase();
+            if (row.source === 'SEC' && /^(NASDAQ|NYSE|AMEX)$/.test(venue) &&
+                symbol.length <= 20 && /^[A-Z][A-Z0-9]*(?:[.-][A-Z0-9]+)?$/.test(symbol)) {
+              const link = node('a', '查看 K 线');
+              link.href = 'chart.html?' + new URLSearchParams({ tvwidgetsymbol: venue + ':' + symbol });
+              link.setAttribute('aria-label', '查看 ' + symbol + ' K 线');
+              item.append(node('span', ' · '), link);
+            }
+            list.append(item);
+          }
           target.append(node('strong', '证券查询 · 批次 ' + time(data.asOf)), list);
           if (data.readAt) target.append(node('span', 'SEC 名册读取 ' + time(data.readAt)));
         } catch {

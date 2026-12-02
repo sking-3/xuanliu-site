@@ -489,11 +489,26 @@ async function desktopFlow() {
     quoteMetrics: { asOf: '2026-11-24', amount: 1e9, amountBasis: 'provider_amount', changePercent: 9 } });
   Object.assign(third, { asOf: data.asOf, trigger: 12.1,
     quoteMetrics: { asOf: data.asOf, amount: 1.1e6, amountBasis: 'close_times_provider_volume_proxy', changePercent: -1.25 } });
-  let requiresAuth = false;
+  let requiresAuth = false, lookupRead;
   const app = ui.mount({ document, setTimeout, clearTimeout, matchMedia(query) {
     assert.equal(query, '(min-width: 1051px)'); return display;
-  }, fetch: async url => url.endsWith('/state') ? { ok: false } :
-    requiresAuth ? { ok: false, status: 401 } : { ok: true, json: async () => structuredClone(data) } });
+  }, fetch: async url => {
+    if (url.endsWith('/state')) return { ok: false };
+    if (url === '/api/us-selection/symbol-search?q=OUT') {
+      return { ok: true, json: async () => {
+        lookupRead();
+        return {
+          schema: 'books.us.selection.symbol-search.v1', asOf: data.asOf, rows: [
+            { symbol: 'OUT', name: 'Outside Inc.', exchange: 'Nasdaq', source: 'SEC', short: '本批未命中短线规则' },
+            { symbol: 'OUT.A', name: 'Outside Fund', exchange: 'NYSE Arca', source: 'SEC' },
+            { symbol: 'OUTB', name: 'No listing', exchange: 'NYSE', source: 'Books' },
+            { symbol: 'OUTC', name: 'Unsupported venue', exchange: 'IEX', source: 'SEC' }
+          ]
+        };
+      } };
+    }
+    return requiresAuth ? { ok: false, status: 401 } : { ok: true, json: async () => structuredClone(data) };
+  } });
   await app.ready;
   const table = get('us-short-rows'), detail = get('us-short-results'), pane = get('us-short-details'), close = get('us-short-close-detail');
   const buttons = () => table.children.map(row => row.children[0].children[0]);
@@ -536,6 +551,19 @@ async function desktopFlow() {
   assert.match(detail.children[0].children.find(child => child.children.some(item => item.tagName === 'figure')).children[1].children[0].src, /window=120$/);
   close.listeners.click();
   assert.equal(detail.children.length, 0);
+  const search = get('us-selection-search');
+  const lookupReady = new Promise(resolve => { lookupRead = resolve; });
+  search.listeners.input({ target: { value: 'OUT' } });
+  await lookupReady;
+  await new Promise(resolve => setImmediate(resolve));
+  const lookup = get('us-selection-lookup');
+  const lookupRows = lookup.children.find(child => child.tagName === 'ul').children;
+  assert.equal(lookup.hidden, false);
+  assert.match(lookupRows[0].textContent, /本批未命中短线规则.*查看 K 线/);
+  assert.deepEqual(lookupRows.map(row => row.children.find(child => child.tagName === 'a')?.href), [
+    'chart.html?tvwidgetsymbol=NASDAQ%3AOUT', 'chart.html?tvwidgetsymbol=AMEX%3AOUT.A', undefined, undefined
+  ]);
+  search.listeners.input({ target: { value: '' } });
   display.matches = false; display.change();
   assert.equal(get('us-short-table').hidden, true);
   assert.equal(table.children.length, 0);
