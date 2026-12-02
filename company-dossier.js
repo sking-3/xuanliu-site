@@ -9,7 +9,7 @@
   const valFields = [['pe_ttm','市盈率 TTM'],['pe_mrq','市盈率 MRQ'],['pb_mrq','市净率 MRQ'],['ps_ttm','市销率 TTM'],['pcf_ttm','市现率 TTM']];
   const api = 'https://fuyao.aicubes.cn/api/a-share/';
   let imported = '';
-  const state = {bars:[], name:'', quoteUrl:'', financials:[], valuation:null, stamp:null, publicFinancial:null, report:''};
+  const state = {bars:[], name:'', quoteUrl:'', financials:[], valuation:null, stamp:null, publicFinancial:null, opinions:null, report:''};
 
   async function json(url, headers = {}) {
     const control = new AbortController();
@@ -364,10 +364,39 @@
       lines.push('同花顺指标日期 '+(state.stamp||'未提供'),...valFields.map(([k,label])=>label+' '+withUnit(state.valuation[k],' 倍')),'来源 '+valuationUrl(symbol.id));
     } else {lines.push('未取得同花顺估值快照。');gaps.push('估值快照');}
     if (entered && latest) lines.push('基于 '+latest.date+' 日线价格的前瞻 PE = '+latest.close+' / '+a+' · '+(a>0 ? withUnit(latest.close/a,' 倍') : 'EPS 非正，指标无意义'));
+    if (state.opinions) {
+      const {items, source, day} = state.opinions;
+      lines.push('', '## 原文观点摘录', '出处 '+(source||'未填写')+' · 发布日期 '+(day||'未填写'), '根据原文规则提取，待人工核对。');
+      for (const {quote, label} of items) lines.push('- '+label+' · '+quote);
+    }
     lines.push('','## 风险与反证',el('risk').value.trim()||'待补反证。','','## 下次核验',el('next-check').value.trim()||'待填写核验事项。','','## 数据缺口',gaps.join('、') || '以上栏目已取得输入，仍需核对财务口径和预测来源。');
     return lines.join('\n');
   }
   el('report-form').addEventListener('input',resetReport);
+  if (location.hash === '#research-opinions') el('research-opinions').open = true;
+  el('research-opinions').addEventListener('input',()=>{
+    state.opinions = null;
+    el('opinion-results').hidden = true;
+    text('opinion-status','');
+  });
+  el('extract-opinions').addEventListener('click',()=>{
+    const raw=el('opinion-text').value.trim();
+    const {items,total}=window.BooksResearchOpinions(raw);
+    const results=el('opinion-results');
+    const source=el('opinion-source').value.trim(),day=el('opinion-date').value;
+    state.opinions=items.length?{items,source,day}:null;
+    results.replaceChildren(...items.map(({quote,label})=>{
+      const row=document.createElement('li');
+      row.textContent=label+' · '+quote;
+      return row;
+    }));
+    results.hidden=!items.length;
+    const provenance=[source?'':'出处',day?'':'发布日期'].filter(Boolean).join('、');
+    const count=items.length===total?('提取 '+total+' 条原句'):('显示 '+items.length+' / '+total+' 条原句');
+    text('opinion-status',items.length?count+' · 待人工核对 · 纳入本次报告'+(provenance?' · 待补'+provenance:'')
+      :raw?'未找到带有明确判断、风险或待核问题的原句。':'请先粘贴原文。');
+    resetReport();
+  });
   el('report-form').addEventListener('submit',event=>{
     event.preventDefault();resetReport();
     try { state.report=buildReport();text('report',state.report);el('report').hidden=el('download').hidden=false;text('report-status','已生成本次研究记录。'); }

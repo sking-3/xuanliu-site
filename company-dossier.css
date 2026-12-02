@@ -27,6 +27,9 @@
 .dossier dd {text-align:right}
 .dossier #report-form label {display:block;margin-top:8px}
 .dossier #report-form :is(input,textarea) {display:block;width:100%;margin-top:5px}
+.dossier .research-opinions {margin:16px 0;padding:4px 0 12px;border-block:1px solid var(--desk-border)}
+.research-opinions ul {padding-inline-start:22px;overflow-wrap:anywhere}
+.research-opinions li {margin-block:8px}
 .dossier .actions {margin:12px 0 0}
 .dossier #download {background:white;color:var(--desk-accent)}
 .dossier pre {white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:14px;line-height:1.75;padding:12px;background:var(--desk-canvas)}
