@@ -40,9 +40,12 @@ test('durable source stops are loaded before either public request stage',()=>{
  assert.match(step('Collect all current accounts with the same period rules'),/sleep 60/);
 });
 test('an incomplete or stopped batch persists only its source stop and never stages the public bundle',()=>{
+ const manifest=step('Bind the Hyperliquid observation and fills archives to their exact bytes');
+ assert.match(manifest,/id: history_manifest\n        if: steps.periods.outcome == 'success'/);
+ assert.match(manifest,/node scripts\/publish-books-trader-snapshots\.cjs --write-history-manifest trader/);
  const save=step('Persist source stops or the complete verified bundle');
  assert.match(save,/if: always\(\) && steps.guard.outcome == 'success'/);
- assert.match(save,/PERIODS_OUTCOME: \$\{\{ steps.periods.outcome \}\}/);
+ assert.match(save,/PERIODS_OUTCOME: \$\{\{ steps\.periods\.outcome == 'success' && steps\.history_manifest\.outcome == 'success' && 'success' \|\| 'failure' \}\}/);
  const persisted=save.slice(save.indexOf('if [[ ${BOOKS_PERIOD_STOP_PERSISTED-false} == true ]]'),save.indexOf('if [[ "$PERIODS_OUTCOME" != success ]]'));
  assert.match(persisted,/updated=false/);assert.match(persisted,/exit 0/);assert.doesNotMatch(persisted,/git (?:add|push)/);
  const stopped=save.slice(save.indexOf('if [[ "$PERIODS_OUTCOME" != success ]]'),save.indexOf('          bundle=('));
@@ -54,8 +57,9 @@ test('an incomplete or stopped batch persists only its source stop and never sta
 });
 test('successful publication retains the complete bundle and normal push protection',()=>{
  const save=step('Persist source stops or the complete verified bundle');
- assert.match(save,/bundle=\(trader\/feed\.json trader\/period-samples\.json trader\/hyperliquid-fills\.json trader\/position-history\)/);
- assert.match(save,/git diff --quiet[^\n]*-- "\$\{bundle\[@\]\}"/);
+ assert.match(save,/bundle=\(trader\/feed\.json trader\/period-samples\.json trader\/hyperliquid-fills\.json trader\/position-history\/hyperliquid trader\/position-history\/hyperliquid-manifest\.json\)/);
+ assert.match(save,/git diff --quiet "\$original" "\$latest" -- "\$\{bundle\[@\]\}"/);
+ assert.match(save,/git archive "\$collected_tree" -- "\$\{bundle\[@\]\}"/);
  assert.match(save,/for attempt in 1 2 3/);
  assert.match(save,/git push origin HEAD:main/);
  assert.doesNotMatch(save,/--force|git reset --hard origin\/main/);

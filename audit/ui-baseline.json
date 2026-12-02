@@ -139,9 +139,11 @@
       "versions": []
     },
     "agent-studio.html": {
-      "sha256": "1234c1560836f86aac38f1890e37e5950cf82f6772bd47f437b13ff3d729dedb",
+      "sha256": "b6a447c51a9549c2feeb7b773dc05b8123316e418a2b491f3384ad7eb968be82",
       "bytes": 6878,
-      "versions": []
+      "versions": [],
+      "previousSha256": "1234c1560836f86aac38f1890e37e5950cf82f6772bd47f437b13ff3d729dedb",
+      "change": "Update Books research navigation, contextual actions and evidence language for 2026-12-02."
     },
     "archive/thankucrypto/archive.css": {
       "sha256": "1596c6ab8cb7428a0de5662b188cc2951c10a8449882276cbc099d5e52a19b45",
@@ -195,11 +197,12 @@
       "versions": []
     },
     "company-dossier.html": {
-      "sha256": "4f5c0974132fffd8a93176e2f850d77cbc1b711357aceb1f5b3de72a94ad6b2d",
-      "bytes": 8513,
+      "sha256": "3d25b8b43a68cf6ed386752c321dfbb6b52d94b4ee174963cf432bbedd615d10",
+      "bytes": 9370,
       "versions": [],
       "sourceSha256": "6e9e5bdbc2176abfaed8978ec9e5f6ebf1a19af1a167454d4149430edad548dd",
-      "change": "Share ticker and name search and surface published company financials."
+      "change": "Update Books research navigation, contextual actions and evidence language for 2026-12-02.",
+      "previousSha256": "4f5c0974132fffd8a93176e2f850d77cbc1b711357aceb1f5b3de72a94ad6b2d"
     },
     "content-materials.css": {
       "sha256": "3de2e45f635ae78b3dbaf537b99c124d5e3324b68f58173720fe474421bbbe86",
@@ -255,12 +258,12 @@
       ]
     },
     "index.html": {
-      "sha256": "be5e2d806b54c19c5874d2e21ba43bdbdc35c33f76f67379d86576eece3faef9",
-      "bytes": 24480,
+      "sha256": "284f097f156123618b3a5bbaa4caa38b9677afdc9b017794873ba3f8ffc1ee57",
+      "bytes": 24473,
       "versions": [],
       "sourceSha256": "49736af6f530bd4b5b46719e756302a8f0d7972d31e2414af8ed6d5415cabd7c",
-      "change": "Remove the homepage manual market retry buttons and retain source and chart links.",
-      "previousSha256": "d30e3acc672401ee6d4c8b9c79231b00b4f7193c2e3a86580ffbd7436d313717",
+      "change": "Update Books research navigation, contextual actions and evidence language for 2026-12-02.",
+      "previousSha256": "be5e2d806b54c19c5874d2e21ba43bdbdc35c33f76f67379d86576eece3faef9",
       "linkMigration": {
         "previousSha256": "74625945478c22b34b276fce9c1d83c38fdc197b0d58b3d50336dfa8da9f62d7",
         "previousBytes": 25202,
@@ -325,11 +328,11 @@
       ]
     },
     "tools.html": {
-      "sha256": "fae5b2bbd5859051772c7c9406265ccb0922882bcd2f232058008eb70047f6f3",
-      "bytes": 5012,
+      "sha256": "fc69ddbaf58f1aa461a68671e3ebdfc317971b61fcac6567d858bdbae367e8c0",
+      "bytes": 2729,
       "versions": [],
-      "previousSha256": "96d2f6264e1e2afc55a4cd5c970afd43396ebdf3f827825870931410b2181513",
-      "change": "Preserve current published layout and data; unify shared component styling and add explicit indicator research entry.",
+      "previousSha256": "fae5b2bbd5859051772c7c9406265ccb0922882bcd2f232058008eb70047f6f3",
+      "change": "Update Books research navigation, contextual actions and evidence language for 2026-12-02.",
       "linkMigration": {
         "previousSha256": "048a1634cc609a62d89c147faff931e3ff8f5523e87b7da0c11804582aa2c1fe",
         "previousBytes": 5063,
@@ -352,16 +355,19 @@
       "versions": []
     },
     "trader/exchange.html": {
-      "sha256": "7dad703630a0dbec2dc28b0257bbb1c826eb67068b212543efcd3b1a1207ecf1",
-      "bytes": 4130,
-      "versions": []
+      "sha256": "645de13392cd0e959c4fced8c98a2e4e1615f1ca3be5fafed7561844489f3205",
+      "bytes": 4124,
+      "versions": [],
+      "previousSha256": "7dad703630a0dbec2dc28b0257bbb1c826eb67068b212543efcd3b1a1207ecf1",
+      "change": "Update Books research navigation, contextual actions and evidence language for 2026-12-02."
     },
     "trader/index.html": {
-      "sha256": "d86ebcac07cec303b673cbd74729f5183550185d497d13234088eb6ffbde74b7",
+      "sha256": "c77bbffc3e132fb7a22cf06fe7fc6ec35ded68b0334f3ff2c9b0a23b9a2bb6e9",
       "bytes": 20202,
       "versions": [],
       "sourceSha256": "7ffef2e6818c5655d41e228a0c1adf45f2fe2153397ec34cba174d79b416d0ce",
-      "change": "Add browser-local trader watchlist and sourced position changes."
+      "change": "Update Books research navigation, contextual actions and evidence language for 2026-12-02.",
+      "previousSha256": "d86ebcac07cec303b673cbd74729f5183550185d497d13234088eb6ffbde74b7"
     },
     "us-live.html": {
       "sha256": "5f51d33107a74feb7b1d3ac1662e9d48d073f103fd1398ba79cb1a9937f0f32c",
@@ -369,18 +375,21 @@
       "versions": []
     },
     "us.html": {
-      "sha256": "c0b77b315b8dfc718f323ce37fb6f798064a385fcb2068ed58e15ea4ceb04e8a",
-      "bytes": 22723,
+      "sha256": "f284a810d5d7d356a9f590d24516294739b802bcf65ee3d0b9b638a5e3eb88c3",
+      "bytes": 22729,
       "versions": [],
       "sourceSha256": "3acc1db81e3aa284d3999a903632267bffda6b653f7b70cf67e2493c0190f283",
-      "change": "Apply the US screening search, price and strategy fixes with paginated results and view-specific fetching."
+      "change": "Update Books research navigation, contextual actions and evidence language for 2026-12-02.",
+      "previousSha256": "c0b77b315b8dfc718f323ce37fb6f798064a385fcb2068ed58e15ea4ceb04e8a"
     },
     "stock-workspace.js": {
-      "sha256": "ba06ed4af22eac005374eaec82b420a3b4f86004244d1578de35df5390506ca7",
-      "bytes": 35020,
+      "sha256": "aaa5d4cd2937fe961818de3c5cca756bd6ae5a0aa429b43d1679e1927044303a",
+      "bytes": 34759,
       "versions": [
         "ba06ed4a"
-      ]
+      ],
+      "previousSha256": "ba06ed4af22eac005374eaec82b420a3b4f86004244d1578de35df5390506ca7",
+      "change": "Update Books research navigation, contextual actions and evidence language for 2026-12-02."
     },
     "agent-studio.css": {
       "sha256": "18bd9cd362bcea0026915d5011c27e3b93c4fd79dbde2534231e663c26dd38ed",
