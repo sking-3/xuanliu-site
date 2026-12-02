@@ -57,6 +57,7 @@ for p in pages:
  attributions=tree.xpath('//*[@data-books-attribution or contains(concat(" ",normalize-space(@class)," ")," tradingview-widget-copyright ") or contains(concat(" ",normalize-space(@class)," ")," books-market-credit ")]')
  check(len(attributions)==attribution_counts.get(str(p.relative_to(root)),0),f'{p}: attribution nodes match the providers still mounted on this page')
  if p==root/'index.html':
+  check(len(tree.xpath('//a[@href="#market-insights" and normalize-space(.)="浏览研究信号"]'))==1 and len(tree.xpath('//details[@id="home-research"]//*[@id="market-insights"]'))==1,'home research link reaches the content inside the mobile disclosure')
   for container,url in [('//article[@data-pulse="macro"]','https://www.tradingview.com/news/top-providers/tradingview/'),('//section[@aria-labelledby="market-a"]','https://www.tradingview.com/markets/stocks-china/'),('//section[@aria-labelledby="market-us"]','https://www.tradingview.com/markets/stocks-usa/'),('//section[@aria-labelledby="market-crypto"]','https://www.tradingview.com/markets/cryptocurrencies/')]:
    check(len(tree.xpath(container+'//*[@data-books-attribution]//a[@href=$url]',url=url))==1,f'{p}: current market module retains its original attribution {url}')
  if p==root/'us.html':

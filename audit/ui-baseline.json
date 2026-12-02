@@ -270,8 +270,8 @@
       ]
     },
     "index.html": {
-      "sha256": "f877a29e5123fd09b3bebcd2a4db937e4462d95893bc334b5e39e288cd6d580e",
-      "bytes": 25003,
+      "sha256": "a6940c29bbc74169a77c8297949673c8be7cd3e4ba9ad2cb769a14523021c8b3",
+      "bytes": 25005,
       "versions": [],
       "sourceSha256": "49736af6f530bd4b5b46719e756302a8f0d7972d31e2414af8ed6d5415cabd7c",
       "change": "Books editorial redesign and removal of retired UI paths.",
