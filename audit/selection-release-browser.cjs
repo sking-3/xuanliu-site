@@ -228,10 +228,10 @@ const deskFixture=require('./stock-desk-fixtures.cjs');
   for(const width of [1440,390]){await page.setViewportSize({width,height:1000});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));await page.locator('#stock-desk').screenshot({path:path.join(output,'synthetic-desk-plan-'+width+'.png')});}
   record.checks.push({name:'dated states, explicit trading-session window, phase-bound market denominators, existing-position T plan and inline historical distribution',contextChartRequests:chartRequests.filter(value=>value.includes('kind=range-support')).length});await page.locator('#stock-desk-strategy').selectOption('all');
   await page.locator('#stock-desk-candidates-tab').click();await page.evaluate(()=>{window.testNow=Date.parse('2026-11-26T01:30:00Z');document.dispatchEvent(new Event('visibilitychange'));});
-  await page.locator('#stock-desk-past[aria-pressed="true"]').waitFor();
-  assert.equal(await detail.count(),3);assert.match(await page.locator('#stock-desk-count').innerText(),/已过期/);
+  await page.locator('#stock-desk-past[aria-pressed="true"][hidden]').waitFor({state:'attached'});
+  assert.equal(await detail.count(),3);assert.match(await page.locator('#stock-desk-count').innerText(),/当前有效 0 只.*收盘归档.*已过期/);
   assert.ok((await page.locator('[data-stock-desk-stage]').allTextContents()).every(value=>value.startsWith('已过期')));
-  await page.locator('#stock-desk-past').click();assert.equal(await detail.count(),0);assert.match(await page.locator('#stock-desk-empty').innerText(),/已过期/);
+  assert.equal(await page.locator('#stock-desk-empty').isVisible(),false);
   await page.locator('#stock-desk-tracking-tab').click();assert.equal(await page.locator('#stock-desk-tracking-rows tr').count(),2);
   assert.deepEqual(pageErrors,[]);assert.equal(retiredRequests,0);assert.deepEqual(record.writeAttempts,[]);record.checks.push({name:'exact expiry removes current opportunity labels while retaining track episodes',retiredRequests,pageErrors,writeAttempts:0});await c.close();
   fs.writeFileSync(path.join(output,'selection.json'),JSON.stringify(record,null,2));console.log(JSON.stringify(record));
