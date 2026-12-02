@@ -247,8 +247,8 @@ check('"showChart":false' in (root/'index.html').read_text(),'Home compact marke
 ticker_source=(root/'index-ticker.js').read_text()
 check(all(token in ticker_source for token in ['books-market-strip-size','books-market-strip-measure','--books-ticker-height','event.origin !== location.origin','event.source !== frame.contentWindow','Number.isFinite(data.height)']),'ticker retains the same-origin frame protocol and finite height guard')
 shell_script=(root/'books-shell.js').read_text(); shell_style=re.sub(r'\s+','',(root/'books-ui.css').read_text())
-check('--books-side:92px' in shell_style and '.books-nav-icon' in shell_style and '.books-nav-label' in shell_style,'shared desktop rail uses compact 92px width with icons and text labels')
-check("link.setAttribute('aria-label', name)" in shell_script and "icon.setAttribute('aria-hidden', 'true')" in shell_script,'decorative navigation icons preserve accessible link names')
+check('--books-side:92px' in shell_style and 'min-height:44px' in shell_style,'shared text rail stays compact and keeps touch targets')
+check("link.setAttribute('data-books-nav', section)" in shell_script and 'link.replaceChildren' not in shell_script,'enhancement keeps independently accessible native link text')
 # Verify the six navigable index quotes that first paint uses even with no external connection.
 strip=html.fromstring((root/'market-strip.html').read_text())
 symbols=['SSE:000001','SZSE:399001','SZSE:399006','SSE:000688','HSI:HSI','FRED:NDQCOM']

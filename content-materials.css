@@ -1,23 +1,22 @@
 /* Shared content materials. Navigation layout and behavior are page-owned. */
 :is(body.books-shell, body.books-materials) {
-  --content-paper: var(--desk-paper, #fff);
-  --content-solid: var(--content-paper);
-  --content-fill: var(--desk-fill, #f2f0e9);
-  --content-edge: var(--desk-border, #d8d7ce);
-  --content-divider: var(--desk-divider, #e7e4dc);
-  --content-control: var(--desk-canvas, #f8f6f1);
-  --content-ink: var(--desk-ink, #182a2b);
-  --content-muted: var(--desk-muted, #4e605d);
-  --content-accent: var(--desk-accent, #15545b);
-  --content-accent-hover: var(--desk-accent-hover, #0f4046);
-  --content-selected: var(--desk-selected, #e4efed);
-  --content-radius: 8px;
+  --content-paper: var(--desk-paper, #fdfbf5);
+  --content-fill: var(--desk-fill, #efeadf);
+  --content-edge: var(--desk-border, #d3cbbc);
+  --content-divider: var(--desk-divider, #e1dbce);
+  --content-control: var(--desk-canvas, #f5f3ea);
+  --content-ink: var(--desk-ink, #202722);
+  --content-muted: var(--desk-muted, #55594f);
+  --content-accent: var(--desk-accent, #28427a);
+  --content-accent-hover: var(--desk-accent-hover, #1a2f58);
+  --content-selected: var(--desk-selected, #e6e9ef);
+  --content-radius: var(--books-radius, 2px);
   color: var(--content-ink);
   font-variant-numeric: tabular-nums;
 }
 
 :is(body.books-shell, body.books-materials) ::selection {
-  background: var(--desk-pressed, #d7e7e4);
+  background: var(--desk-pressed, #d9e0ed);
   color: var(--content-ink);
 }
 
@@ -55,10 +54,16 @@ body.books-materials :is(.heading, .auth-card-head, .top) :is(h1, h2) {
   letter-spacing: -.025em;
   font-weight: 700;
 }
+body.books-materials :is(.heading, .auth-card-head, .top) h1 {
+  font-family: "Songti SC", "Noto Serif CJK SC", "STSong", Georgia, serif;
+}
 
 body.books-shell :is(.desk-section-title, .section-head, .section-heading, .card-header, .archive-list-heading) :is(h2, h3) {
   line-height: 1.4;
   font-weight: 650;
+}
+body.books-shell :is(.desk-section-title, .section-head, .section-heading, .archive-list-heading) h2 {
+  font-family: var(--books-display, Georgia, serif);
 }
 
 /* Uncommon controls retain their existing semantic colors and content layout. */
@@ -226,13 +231,13 @@ body.books-shell :is(.research-jumps, .research-view-nav, .market-detail-actions
 body.books-shell :is(.feed-source, .market-detail-source, .research-source-note, .public-sample-range, .public-sample-status, .performance-range) { overflow-wrap: anywhere; }
 body.books-materials {
   --ink: var(--content-ink); --muted: var(--content-muted); --line: var(--content-divider);
-  --accent: var(--content-accent); --blue: var(--content-accent); --accent-active: #1b3e56; --tint: var(--content-selected);
-  --bg: var(--content-control); --paper: var(--content-solid); --control-line: var(--content-edge);
+  --accent: var(--content-accent); --blue: var(--content-accent); --accent-active: var(--content-accent-hover); --tint: var(--content-selected);
+  --bg: var(--content-control); --paper: var(--content-paper); --control-line: var(--content-edge);
   background: var(--bg);
 }
 body.books-materials.auth-page {
   --auth-ink: var(--content-ink); --auth-muted: var(--content-muted); --auth-line: var(--content-divider);
-  --auth-accent: var(--content-accent); --auth-accent-dark: #1b3e56; --auth-accent-tint: var(--content-selected);
+  --auth-accent: var(--content-accent); --auth-accent-dark: var(--content-accent-hover); --auth-accent-tint: var(--content-selected);
   --auth-soft: var(--content-control);
 }
 body.books-materials .top { border-color: var(--content-divider); }

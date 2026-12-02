@@ -1,0 +1,106 @@
+.market-edition {
+  --edition-blue: #28427a;
+  --edition-paper: #f5f3ea;
+  --edition-display: "Songti SC", "Noto Serif CJK SC", "STSong", serif;
+  display: grid;
+  grid-template-columns: minmax(0, 1.42fr) minmax(280px, 1fr);
+  gap: clamp(22px, 5vw, 80px);
+  align-items: stretch;
+  margin: clamp(18px, 3vw, 42px) 0 clamp(32px, 5vw, 64px);
+  border-block: 1px solid var(--content-edge, #d8d6ca);
+}
+
+.market-edition-lead {
+  display: grid;
+  align-content: center;
+  min-width: 0;
+  padding: clamp(24px, 5vw, 72px) 0;
+}
+
+.books-shell .market-edition h1 {
+  margin: 0;
+  color: var(--edition-blue);
+  font: 700 clamp(3.25rem, 7vw, 6rem)/1.08 var(--edition-display);
+  letter-spacing: -.038em;
+}
+
+.market-edition-lead > p {
+  max-width: 28em;
+  margin: 22px 0 16px;
+  color: var(--content-muted, #4f574f);
+  font-size: clamp(.9375rem, 1.4vw, 1.125rem);
+  line-height: 1.65;
+}
+
+.market-edition-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  align-items: center;
+}
+
+.market-edition-actions a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--edition-blue);
+  font-weight: 650;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+}
+
+.market-edition-actions a:hover { text-decoration-thickness: 2px; }
+
+.market-edition .home-market-entries {
+  display: grid;
+  align-content: center;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  min-width: 0;
+  padding: clamp(20px, 3vw, 43px);
+  background: var(--edition-blue);
+  color: var(--edition-paper);
+}
+
+.books-shell .market-edition .home-market-entries h2 {
+  margin: 0 0 9px;
+  color: var(--edition-paper);
+  font: 650 clamp(1.1875rem, 2.3vw, 1.625rem)/1.1 var(--edition-display);
+}
+
+.market-edition .home-market-entries a {
+  display: grid;
+  grid-template-columns: minmax(5em, .9fr) minmax(0, 1.1fr) 10px;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  border-block-start: 1px solid #a7b5d569;
+  color: var(--edition-paper);
+  font-size: 1rem;
+  line-height: 1.35;
+  text-decoration: none;
+  white-space: normal;
+}
+
+.market-edition .home-market-entries a:is(:hover, :focus-visible) { color: #f5ca9e; }
+.market-edition .home-market-entries a:focus-visible { outline: 2px solid #f5ca9e; outline-offset: 2px; }
+.market-edition .home-market-entries a span { color: #dce2f1; font-size: .8125rem; }
+.market-edition .home-market-entries a::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border: solid #f5ca9e;
+  border-width: 1px 1px 0 0;
+  transform: rotate(45deg);
+}
+
+@media (max-width: 720px) {
+  .market-edition {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    margin-block: 12px 28px;
+  }
+  .market-edition-lead { padding-block: 22px 15px; }
+  .market-edition-lead > p { margin-block: 14px 6px; }
+  .market-edition .home-market-entries { padding: 17px 16px 9px; }
+}

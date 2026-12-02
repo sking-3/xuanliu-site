@@ -2056,8 +2056,6 @@ function render() {
     else if(!available.length&&state.source)empty($('leaders'),'暂无有效持仓账户',statusText());
     else empty($('leaders'),available.length?'没有符合条件的账户':'暂无持仓账户',available.length?'调整筛选条件，查看其他账户。':'取得有效持仓数据后显示账户。');
   }
-  $('featured').replaceChildren();const featured=available.filter(r=>r.featured);$('featured-section').hidden=!featured.length;
-  for(const r of featured) { const best=hasMetrics(r.windows.ALL)?'ALL':hasMetrics(r.windows[p])?p:periods.find(k=>hasMetrics(r.windows[k]))||p; $('featured').append(card(r,best)); }
   const scoped=state.rows.filter(r=>!r._local&&(!platform||platform==='all'||r.exchange===platform));
   const leadPlatform=platform==='OKX'||platform==='Bitget';
   $('total-count').textContent=scoped.length;
@@ -2065,7 +2063,6 @@ function render() {
   $('current-count').textContent=scoped.filter(r=>leadPlatform?Boolean(r.activity?.positions?.rows?.length):currentHolding(r)).length;
   $('coverage-count').textContent=scoped.filter(r=>isPublicLead(r)?['30D','90D','365D'].some(p=>Number.isFinite(leadPeriod(r,p)?.roi)):isBinanceTrader(r)?hasBinancePerformance(r):Object.values(r.windows).some(hasMetrics)).length;
   $('local-count').textContent=state.localRows.length;
-  for(const [id,exchange,label]of [['platform-all','all','全部平台'],['platform-hl','Hyperliquid','Hyperliquid'],['platform-binance','Binance','币安'],['platform-okx','OKX','OKX'],['platform-bitget','Bitget','Bitget']]){if(!$(id))continue;const n=state.rows.filter(r=>!r._local&&(exchange==='all'||r.exchange===exchange)).length;$(id).textContent=label+' '+n;$(id).setAttribute('aria-pressed',String($('exchange').value===exchange));}
   $('count').textContent=`${rows.length} 个研究账户${available.length!==rows.length?' · 共 '+available.length+' 个':''}${grouped?' · 按币种分组':''}`;
   $('page').textContent=rows.length?`${state.page} / ${pages}`:'0 / 0';
   $('public-pagination').hidden=pages===1;$('prev').disabled=state.loading||!rows.length||state.page===1;$('next').disabled=state.loading||!rows.length||state.page>=pages;
@@ -3003,7 +3000,6 @@ if(typeof document==='undefined'&&typeof module==='object'&&module.exports){
   return;
 }
 for(const id of controls)$(id).addEventListener('change',()=>{if(id==='period')state.explicitPeriod=true;state.page=1;render();if(id==='exchange'||id==='source')renderSource();saveURL(false,true);});
-for(const [id,exchange]of [['platform-all','all'],['platform-hl','Hyperliquid'],['platform-binance','Binance'],['platform-okx','OKX'],['platform-bitget','Bitget']])if($(id))$(id).onclick=()=>selectPlatform(exchange);
 $('search').addEventListener('input',()=>{state.page=1;render();saveURL(true,true);});
 if(publicListPage&&$('watch-toggle')){
   $('watch-toggle').addEventListener('click',()=>{

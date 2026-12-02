@@ -1,71 +1,5 @@
 /* Research cards stretch to the longest content in each row. */
 #home { max-width: 1360px; margin-inline: auto; }
-#home > .books-page-heading {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  align-items: center;
-  gap: 12px clamp(14px, 2.3vw, 34px);
-  margin: 0 0 30px;
-  padding-block: clamp(12px, 1.8vw, 26px) 12px;
-}
-#home > .books-page-heading h1 {
-  margin: 0;
-  font-size: clamp(30px, 3.2vw, 40px);
-  font-weight: 680;
-  letter-spacing: -.025em;
-  line-height: 1.13;
-}
-.home-market-entries {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px clamp(12px, 1.45vw, 22px);
-}
-.home-market-entries a {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 40px;
-  color: var(--content-ink);
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.35;
-  text-decoration: none;
-  text-underline-offset: 4px;
-  white-space: nowrap;
-}
-.home-market-entries a:not(.home-market-primary):hover { color: var(--content-accent); text-decoration: underline; }
-.home-market-entries .home-market-primary {
-  padding-inline: 14px;
-  border-radius: 4px;
-  background: var(--content-selected);
-  color: var(--content-accent);
-}
-.home-market-primary::after {
-  content: "";
-  width: 6px;
-  height: 6px;
-  margin-inline: 2px 1px;
-  border: solid currentColor;
-  border-width: 1.5px 1.5px 0 0;
-  transform: rotate(45deg);
-}
-.home-market-entries .home-market-primary:hover { background: var(--content-accent); color: var(--content-paper); }
-.home-market-entries .home-market-primary:active { background: var(--content-ink); color: var(--content-paper); }
-@media (prefers-reduced-motion: no-preference) {
-  .home-market-primary { transition: background-color 140ms ease-out, color 140ms ease-out; }
-  .home-market-primary::after { transition: transform 140ms ease-out; }
-  .home-market-primary:is(:hover, :focus-visible)::after { transform: translateX(2px) rotate(45deg); }
-}
-#home .books-page-heading .books-account-link {
-  min-height: 40px;
-  padding-inline: 0;
-  border: 0;
-  background: transparent;
-  color: var(--content-muted);
-  text-underline-offset: 4px;
-}
-#home .books-page-heading .books-account-link:hover { color: var(--content-accent); text-decoration: underline; }
 .home-research-fold { margin: 0; }
 .home-research-fold > summary { display: none; }
 .home-research-fold:not([open]) > :is(.home-research-heading, .market-insights) { display: none; }
@@ -308,7 +242,6 @@
 .research-actions a { display: inline-flex; align-items: center; min-height: 34px; color: var(--content-accent); font-size: 13px; font-weight: 550; text-decoration: none; text-underline-offset: 4px; }
 .research-actions a:hover { text-decoration: underline; }
 .research-actions a:focus-visible,
-.home-market-entries a:focus-visible,
 .home-research-fold > summary:focus-visible { outline: 2px solid var(--content-accent); outline-offset: 2px; }
 
 @media (min-width: 1051px) and (max-width: 1200px) {
@@ -318,10 +251,6 @@
   .books-shell .market-insights { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 760px) {
-  #home > .books-page-heading { grid-template-columns: minmax(0, 1fr) auto; gap: 10px; margin-bottom: 12px; padding-block: 8px; }
-  #home > .books-page-heading h1 { grid-column: 1 / -1; }
-  .home-market-entries a { min-height: 44px; font-size: 13px; }
-  .home-market-entries .home-market-primary { padding-inline: 9px; }
   .home-research-heading { display: none; }
   .home-research-fold > summary {
     display: list-item;
@@ -342,7 +271,6 @@
   .books-shell .market-insights :is(.insight-footer, .sentiment-meta, .pulse-source) { min-height: 0; }
   .books-shell .market-insights :is(.insight-footer, .pulse-source) > a { display: inline-flex; align-items: center; min-height: 44px; }
   .books-shell > main { padding: 14px 12px 20px; }
-  #home .books-page-heading .books-account-link { min-height: 44px; }
   .books-shell .market-insights > .market-insight { padding: 14px 12px; }
   .books-shell .market-card-grid > .feed-card { --quote-card-height: 370px; }
   .books-shell .home-grid { grid-template-columns: minmax(0, 1fr); }

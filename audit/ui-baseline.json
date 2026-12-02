@@ -4,7 +4,8 @@
     "reader-widgets-20261124-1",
     "data-motion-20261125-1",
     "site-polish-20261125-1",
-    "desk-ui-20261201-1"
+    "desk-ui-20261201-1",
+    "books-editorial-20261202"
   ],
   "verifiedSource": "Published UI snapshots and HTTPS assets recovered 2026-11-24. A-share feature HTML is independently rebased against the published source.",
   "files": {
@@ -66,11 +67,13 @@
       "versions": []
     },
     "academy/library.css": {
-      "sha256": "116212bd36d3213ffe6d08486c3ff6523dbcd1a0e7ca20e21caa2391bdcccc46",
-      "bytes": 4575,
+      "sha256": "c1d5f68283962ab2861cb91e652ed0c46077d9957aa03b543106ca1149e19f07",
+      "bytes": 3892,
       "versions": [
         "directory-flow-20261124-1"
-      ]
+      ],
+      "previousSha256": "116212bd36d3213ffe6d08486c3ff6523dbcd1a0e7ca20e21caa2391bdcccc46",
+      "change": "Books editorial redesign and removal of retired UI paths."
     },
     "academy/library.js": {
       "sha256": "fc7fcf66fd004bbb9c6de219198cb8d680e3aa07e40ecff4ec5bd9713fb86b20",
@@ -97,11 +100,13 @@
       ]
     },
     "academy/reader.css": {
-      "sha256": "35d2de6f5f608f7aa29fc6e23729349d75b2c8bf4a4ed680ed1a96a38055feb6",
-      "bytes": 22096,
+      "sha256": "0b0c40b19724103c4912960d1760cfee190ae31ceadd457a0c5d4d25ebcef901",
+      "bytes": 16118,
       "versions": [
         "reader-follow-20261124-4"
-      ]
+      ],
+      "previousSha256": "35d2de6f5f608f7aa29fc6e23729349d75b2c8bf4a4ed680ed1a96a38055feb6",
+      "change": "Books editorial redesign and removal of retired UI paths."
     },
     "academy/thankucrypto/index.html": {
       "sha256": "a7c86b37373f631a83646a9797a711f3a8a5fb50eda691799466d69eb3097e3d",
@@ -134,9 +139,11 @@
       "versions": []
     },
     "account.html": {
-      "sha256": "764e0e62de3fcaa198c8b085f0a3802b7a6a5835b982e7cb3d265d81eceb91da",
-      "bytes": 16627,
-      "versions": []
+      "sha256": "df6ec365512798a1fd6b8ff071637a023c0e95a91e1f52f8f9406312d14456e3",
+      "bytes": 16332,
+      "versions": [],
+      "previousSha256": "764e0e62de3fcaa198c8b085f0a3802b7a6a5835b982e7cb3d265d81eceb91da",
+      "change": "Books editorial redesign and removal of retired UI paths."
     },
     "agent-studio.html": {
       "sha256": "b6a447c51a9549c2feeb7b773dc05b8123316e418a2b491f3384ad7eb968be82",
@@ -170,12 +177,15 @@
       "versions": []
     },
     "books-shell.js": {
-      "sha256": "dcc1a7878b94a5ef6cc76cfde2bfb0dd6d65fc86a705c14255b1c759058e898a",
-      "bytes": 9789,
+      "sha256": "2c676b68d9ff0c4859b35aa773edcb4979ff020bdbfc74def3ba28519389e30a",
+      "bytes": 7519,
       "versions": [
         "shell-motion-20261124-2",
-        "dcc1a787"
-      ]
+        "dcc1a787",
+        "2c676b68"
+      ],
+      "previousSha256": "dcc1a7878b94a5ef6cc76cfde2bfb0dd6d65fc86a705c14255b1c759058e898a",
+      "change": "Books editorial redesign and removal of retired UI paths."
     },
     "books-ui.css": {
       "sha256": "40832f3cda1710229934c0c776f503dc4715916caca0652106c8256e577ceda5",
@@ -197,23 +207,24 @@
       "versions": []
     },
     "company-dossier.html": {
-      "sha256": "ab9e202982122453adc1e69e838ebf8297870e59435c419d76e7474844dfb51c",
-      "bytes": 9370,
+      "sha256": "7b4b5431fd98b7c99547ec47e29aa77f613aaf258a0642b6b978328bc23d79d2",
+      "bytes": 9416,
       "versions": [],
       "sourceSha256": "6e9e5bdbc2176abfaed8978ec9e5f6ebf1a19af1a167454d4149430edad548dd",
-      "change": "Update Books research navigation, contextual actions and evidence language for 2026-12-02.",
-      "previousSha256": "4f5c0974132fffd8a93176e2f850d77cbc1b711357aceb1f5b3de72a94ad6b2d"
+      "change": "Books editorial redesign and removal of retired UI paths.",
+      "previousSha256": "ab9e202982122453adc1e69e838ebf8297870e59435c419d76e7474844dfb51c"
     },
     "content-materials.css": {
-      "sha256": "3de2e45f635ae78b3dbaf537b99c124d5e3324b68f58173720fe474421bbbe86",
-      "bytes": 14064,
+      "sha256": "ca043b6d0271d2bb0b3a7d2c8d90e62ceda2dceec15765582aa12d82e1a4cca1",
+      "bytes": 14385,
       "versions": [
         "content-20261123-2",
         "directory-flow-20261124-1",
-        "natural-layout-20261123-1"
+        "natural-layout-20261123-1",
+        "site-polish-20261125-1"
       ],
-      "previousSha256": "1204513525fb6c906cb16bb02a8b33fb67299f43defd1104b5e4faf6b2cbe535",
-      "change": "Resolve display colors from the shared palette and retain fallbacks for standalone material pages."
+      "previousSha256": "3de2e45f635ae78b3dbaf537b99c124d5e3324b68f58173720fe474421bbbe86",
+      "change": "Books editorial redesign and removal of retired UI paths."
     },
     "crypto.html": {
       "sha256": "68e76be6fdea93f320e233284152ac306de01041046f09ec674ba40046d5ad66",
@@ -221,22 +232,23 @@
       "versions": []
     },
     "desk-skin.css": {
-      "sha256": "4e400efe0873ce168ed3e2daa0015e630dfe0edb3d9a6f2b0afd3d377f360340",
-      "bytes": 17681,
+      "sha256": "86047c34127dd288a25301d33e996a080643bcc551edd8a9f0f5d5d91fa25648",
+      "bytes": 16793,
       "versions": [
         "ui-motion-20261124-1"
       ],
-      "previousSha256": "e808e1a234e39fad5fc9266320d70d450b9cd9631198ce46ff329c79f3ffa56d",
-      "change": "Use shared warm paper tokens and a dark teal desktop masthead with quiet navigation."
+      "previousSha256": "4e400efe0873ce168ed3e2daa0015e630dfe0edb3d9a6f2b0afd3d377f360340",
+      "change": "Books editorial redesign and removal of retired UI paths."
     },
     "home-polish.css": {
-      "sha256": "e4704782859735cb62a07b6a3ba8a77ec99be98b6567b340e6ac3113f0abf3ce",
-      "bytes": 15690,
+      "sha256": "5cdafad432d3437eba79707ba280c44da6c7c8260bb1f53a0feb391a557051da",
+      "bytes": 13153,
       "versions": [
-        "e4704782"
+        "e4704782",
+        "5cdafad4"
       ],
-      "previousSha256": "5206b18879580ced55ab06eef3fb126e50fcd6e8dceaaa0d3ef7cf2bb4a76fd2",
-      "change": "Keep homepage market source links compact and use the full width for ranking periods."
+      "previousSha256": "e4704782859735cb62a07b6a3ba8a77ec99be98b6567b340e6ac3113f0abf3ce",
+      "change": "Books editorial redesign and removal of retired UI paths."
     },
     "home-watch-quotes.html": {
       "sha256": "e583edb27728048716199bb7dc9f42b574134425ee756e03fd73699b0b06aa19",
@@ -258,12 +270,12 @@
       ]
     },
     "index.html": {
-      "sha256": "284f097f156123618b3a5bbaa4caa38b9677afdc9b017794873ba3f8ffc1ee57",
-      "bytes": 24473,
+      "sha256": "f877a29e5123fd09b3bebcd2a4db937e4462d95893bc334b5e39e288cd6d580e",
+      "bytes": 25003,
       "versions": [],
       "sourceSha256": "49736af6f530bd4b5b46719e756302a8f0d7972d31e2414af8ed6d5415cabd7c",
-      "change": "Update Books research navigation, contextual actions and evidence language for 2026-12-02.",
-      "previousSha256": "be5e2d806b54c19c5874d2e21ba43bdbdc35c33f76f67379d86576eece3faef9",
+      "change": "Books editorial redesign and removal of retired UI paths.",
+      "previousSha256": "284f097f156123618b3a5bbaa4caa38b9677afdc9b017794873ba3f8ffc1ee57",
       "linkMigration": {
         "previousSha256": "74625945478c22b34b276fce9c1d83c38fdc197b0d58b3d50336dfa8da9f62d7",
         "previousBytes": 25202,
@@ -304,15 +316,16 @@
       "change": "Bind the updated quote strip stylesheet while keeping data, timestamps and pause behavior."
     },
     "research.html": {
-      "sha256": "b3f22ea18935cc1265bf02a332d2f772076dd2fc53c5968fef7d1c2d3ffbbc11",
-      "bytes": 18065,
+      "sha256": "38818d314ab240e3476a78ffefc016b59128b446d293ffdabbffd5f2dc943686",
+      "bytes": 18111,
       "versions": [],
       "sourceSha256": "15e1c8c91b97b2c4cc60adbaa1d2cf73b238c3a21a0eedbdf0daf49b1a5cd11e",
-      "change": "Consolidate the historical sample under Company Research and link to the daily limit recap."
+      "change": "Books editorial redesign and removal of retired UI paths.",
+      "previousSha256": "b3f22ea18935cc1265bf02a332d2f772076dd2fc53c5968fef7d1c2d3ffbbc11"
     },
     "screening/history.html": {
-      "sha256": "9810e4fd770340544902b1ed46f101e356f3672e20fdd7591d4b562889d60064",
-      "bytes": 3015,
+      "sha256": "cfa1e59cc3b87c3b202e512f4cc2bbf5804360c6151785c95ccb13fc6008aea8",
+      "bytes": 3041,
       "versions": [],
       "linkMigration": {
         "previousSha256": "c80ce30a4a4e25dcf519666b7713214d28191d0545d4c233047637699fd93dea",
@@ -328,11 +341,11 @@
       ]
     },
     "tools.html": {
-      "sha256": "9c86af3b18a5a7151a01aae72ea769223592a2bc48fa5769ef9c343c84bd147f",
-      "bytes": 4789,
+      "sha256": "b058ff09079b4e560665c93426ab21bc2988256c78aa5e7bb70b356e5312e0ae",
+      "bytes": 4817,
       "versions": [],
-      "previousSha256": "fe1f89998e64d304e89ab5e60d8c0d3bffd4bcdab92656e32a7bbb3f8aca0f48",
-      "change": "Redesign the tools directory and link directly to each traditional chart method.",
+      "previousSha256": "9c86af3b18a5a7151a01aae72ea769223592a2bc48fa5769ef9c343c84bd147f",
+      "change": "Books editorial redesign and removal of retired UI paths.",
       "linkMigration": {
         "previousSha256": "048a1634cc609a62d89c147faff931e3ff8f5523e87b7da0c11804582aa2c1fe",
         "previousBytes": 5063,
@@ -355,19 +368,19 @@
       "versions": []
     },
     "trader/exchange.html": {
-      "sha256": "645de13392cd0e959c4fced8c98a2e4e1615f1ca3be5fafed7561844489f3205",
-      "bytes": 4124,
+      "sha256": "fb89d212b178168df0d1c9bd055118b7b6ee65e82f33fde50290c2fc88a2b035",
+      "bytes": 4170,
       "versions": [],
-      "previousSha256": "7dad703630a0dbec2dc28b0257bbb1c826eb67068b212543efcd3b1a1207ecf1",
-      "change": "Update Books research navigation, contextual actions and evidence language for 2026-12-02."
+      "previousSha256": "645de13392cd0e959c4fced8c98a2e4e1615f1ca3be5fafed7561844489f3205",
+      "change": "Books editorial redesign and removal of retired UI paths."
     },
     "trader/index.html": {
-      "sha256": "c77bbffc3e132fb7a22cf06fe7fc6ec35ded68b0334f3ff2c9b0a23b9a2bb6e9",
-      "bytes": 20202,
+      "sha256": "79b4d4a9687c104fb5650c0c8640476a595a57238a47d41dced8a592ca097152",
+      "bytes": 19999,
       "versions": [],
       "sourceSha256": "7ffef2e6818c5655d41e228a0c1adf45f2fe2153397ec34cba174d79b416d0ce",
-      "change": "Update Books research navigation, contextual actions and evidence language for 2026-12-02.",
-      "previousSha256": "d86ebcac07cec303b673cbd74729f5183550185d497d13234088eb6ffbde74b7"
+      "change": "Books editorial redesign and removal of retired UI paths.",
+      "previousSha256": "c77bbffc3e132fb7a22cf06fe7fc6ec35ded68b0334f3ff2c9b0a23b9a2bb6e9"
     },
     "us-live.html": {
       "sha256": "5f51d33107a74feb7b1d3ac1662e9d48d073f103fd1398ba79cb1a9937f0f32c",

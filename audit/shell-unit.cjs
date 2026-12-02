@@ -98,14 +98,8 @@ function test(mobileInitially, currentType = 'page', headStartup = false, withSh
   assert.equal(retired.parentElement,null,'pre-generated reader history tab is removed');
   assert.equal(archiveLink.parentElement,target,'archive links outside the primary navigation remain available');
   links.forEach((node,i)=>{
-    assert.equal(node.attrs.href,destinations[i]);assert.equal(node.attrs['aria-label'],names[i]);
-    assert.equal(node.attrs.title,names[i]);assert.equal(node.children.length,2);
-    const [icon,label]=node.children;
-    assert.equal(icon.tagName,'svg');assert.equal(icon.namespaceURI,'http://www.w3.org/2000/svg');
-    assert.equal(icon.attrs.class,'books-nav-icon');assert.equal(icon.attrs['aria-hidden'],'true');assert.equal(icon.attrs.focusable,'false');
-    assert.equal(icon.attrs.viewBox,'0 0 24 24');assert.equal(icon.children[0].tagName,'path');assert.ok(icon.children[0].attrs.d);
-    assert.equal(label.className,'books-nav-label');assert.equal(label.textContent,i===3?'带单广场':names[i]);
-    assert.ok(node.attrs['data-books-nav']);
+    assert.equal(node.attrs.href,destinations[i]);assert.equal(node.textContent,names[i]);
+    assert.equal(node.children.length,0);assert.ok(node.attrs['data-books-nav']);
   });
   assert.equal(link.attrs['aria-current'],currentType);assert.equal(unknown.textContent,'现有额外入口');assert.equal(unknown.attrs.href,'existing.html');
   assert.equal(nav.hidden,false);
@@ -203,10 +197,10 @@ function test(mobileInitially, currentType = 'page', headStartup = false, withSh
   const finalReads=readCount();
   window.events.pointermove({clientY:400,pointerType:'mouse'});window.scrollY=0;window.events.scroll();
   assert.equal(readCount(),finalReads);
-  const originalIcon=links[0].children[0],originalPanel=panel;vm.runInNewContext(source,context);
+  const originalLink=links[0],originalPanel=panel;vm.runInNewContext(source,context);
   assert.equal(panel,originalPanel);assert.equal(nav.parentElement,panel);
   assert.equal(observers.length,1,'duplicate initialization does not attach observers');
-  assert.equal(sidebar.querySelector('.books-menu-toggle'),button);assert.equal(links[0].children[0],originalIcon);
+  assert.equal(sidebar.querySelector('.books-menu-toggle'),button);assert.equal(nav.querySelectorAll('a')[0],originalLink);
 }
 test(true);test(false);test(true,'location');test(false,'location');
 test(true,'page',true);test(false,'location',true);
@@ -227,7 +221,7 @@ const skin=fs.readFileSync(path.join(path.dirname(sourcePath),'desk-skin.css'),'
 assert.match(css,/\.books-menu-panel\{display:contents\}/);
 assert.match(css,/--books-side:92px/);assert.match(css,/padding:0 0 0 var\(--books-side\)/);
 assert.match(css,/\.books-nav a\{position:relative;flex-direction:column/);
-assert.match(css,/\.books-nav-icon\{display:block;width:21px;height:21px/);
+assert.doesNotMatch(source,/books-nav-icon|books-load-screen/);
 assert.match(css,/\.books-nav a\{width:100%;min-height:44px;[^}]*flex-direction:row/);
 assert.match(css,/\.books-nav\[hidden\]\{display:none\}/);
 assert.match(css,/@media\(max-width:760px\)\{\s*\.books-shell \.books-sidebar\{[^}]*min-height:82px/);
@@ -237,7 +231,7 @@ assert.match(skin,/\.books-nav > a\[href="\.\.\/\.\.\/screening\/history\.html"\
 assert.match(css,/@media\(prefers-reduced-motion:reduce\)\{[^}]*transition:none!important/);
 assert.match(ticker,/\.books-shell>\.index-ticker\{[^}]*inset:0 0 auto;[^}]*width:100%/);
 assert.match(ticker,/\.books-sidebar\{top:var\(--books-ticker-height\);height:calc\(100dvh - var\(--books-ticker-height\)\)/);
-console.log('PASS: head execution without body, DOMContentLoaded enhancement, preparing cleanup on success/early return/failure, stable mobile header and no-JavaScript navigation; 7 accessible local SVG icons, preserved destinations/current page, unknown-link fallback, mobile/desktop disclosure, Escape focus, viewport focus recovery, skip focus, ordinary pageshow preserves opened menu and BFCache pageshow resets, duplicate initialization.');
+console.log('PASS: head execution without body, DOMContentLoaded enhancement, preparing cleanup, stable mobile header and native text links; preserved destinations/current page, mobile/desktop disclosure, Escape and skip focus, BFCache reset, duplicate initialization.');
 
 console.log('PASS: delayed navigation hide, pointer recall, keyboard pin, mobile menu pin and touch recall.');
 
