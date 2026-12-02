@@ -84,12 +84,9 @@ async function disclosures(page) {
 }
 
 async function tools(page) {
-  const close=page.locator('#tools-close'),news=page.locator('#tools-release');
-  await close.filter({hasText:/[0-9][,，]?\d{3}\s*只/}).waitFor();
-  await news.filter({hasText:/20\d\d/}).waitFor();
-  const url=await page.locator('#tools-release-source').getAttribute('href');
-  assert.equal(new URL(url).hostname,'www.stats.gov.cn');
-  return {close:await close.innerText(),officialRelease:await news.innerText(),url};
+  const links=await page.locator('#workspace .desk-task-list a').evaluateAll(nodes=>nodes.map(link=>link.getAttribute('href')));
+  assert.deepEqual(links,['quant-research/index.html','quant-research/indicators.html']);
+  return {links};
 }
 
 async function crypto(page) {
