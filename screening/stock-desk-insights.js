@@ -7,7 +7,7 @@
   const nearestStatus = {not_in_universe:'本批主板名册没有这只股票。', insufficient_history:'连续20个交易日的日线不足。', excluded_risk:'这只股票属于本批风险排除范围。'};
   const identityKeys = ['generation', 'sourceId', 'day', 'asOf'];
   const number = value => Number.isFinite(value) ? value.toLocaleString('zh-CN', {maximumFractionDigits:1}) : '—';
-  const percent = value => Number.isFinite(value) ? number(value) + '%' : '—';
+  const percent = (value, digits = 1) => Number.isFinite(value) ? value.toLocaleString('zh-CN', {maximumFractionDigits:digits}) + '%' : '—';
   const time = new Intl.DateTimeFormat('zh-CN', {timeZone:'Asia/Shanghai', year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hourCycle:'h23'});
   const stamp = value => Number.isFinite(Date.parse(value)) ? time.format(new Date(value)) + ' 北京' : '时间待核';
 
@@ -138,9 +138,9 @@
       head.append(columns);
       const format = (metrics, hasComparison) => {
         const cell = doc.createElement('td');
-        if (hasComparison) cell.append(text('p', '日均净收益 ' + percent(metrics?.netPercent)), text('p', '最差回撤 ' + percent(metrics?.drawdownPercent)));
+        if (hasComparison) cell.append(text('p', '日均净收益 ' + percent(metrics?.netPercent, 2)), text('p', '最差回撤 ' + percent(metrics?.drawdownPercent, 2)));
         cell.append(text('p', '模拟成交 ' + number(metrics?.filled) + ' / ' + number(metrics?.selected)),
-          text('p', '无法成交 ' + percent(metrics?.unfilledPercent) + '（' + number(metrics?.unfilled) + '）'),
+          text('p', '无法成交 ' + percent(metrics?.unfilledPercent, 2) + '（' + number(metrics?.unfilled) + '）'),
           text('p', '缺数据 ' + number(metrics?.missing)));
         return cell;
       };
