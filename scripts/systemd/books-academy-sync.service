@@ -1,0 +1,18 @@
+[Unit]
+Description=Synchronize Books Trader Academy with Trader-Archives
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/books/academy-sync
+Environment=PYTHONPATH=/opt/books/academy-sync/vendor
+ExecStart=/usr/bin/python3 /opt/books/academy-sync/sync_trader_academy.py --state /var/lib/books-academy-sync --baseline /opt/books/academy-bootstrap --shell /opt/books/academy-sync/academy
+StateDirectory=books-academy-sync
+StateDirectoryMode=0755
+TimeoutStartSec=25min
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
