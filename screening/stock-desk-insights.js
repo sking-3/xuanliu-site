@@ -96,11 +96,84 @@
       el('market').replaceChildren(...nodes);
     }
 
+    function renderQlib(summary) {
+      const study = summary.research?.validation?.qlib;
+      const section = doc.createElement('section');
+      section.append(text('h3', 'Qlib 量价因子排序对照'));
+      if (!study) {
+        section.append(text('p', '本批尚无 Qlib 排序对照。等待后续收盘批次发布。'));
+        return section;
+      }
+      if (study.schema !== 'books.a-share.qlib-study.v1' || !/^[0-9a-f]{40}$/.test(study.revision)
+        || !Array.isArray(study.factors) || !Array.isArray(study.strategies) || !study.policy || !study.window) {
+        section.append(text('p', '本批 Qlib 对照资料校验未通过。'));
+        return section;
+      }
+      const {policy, window: sample} = study;
+      const source = text('a', 'Qlib Alpha158 源码 ' + study.revision.slice(0, 7) + ' ↗');
+      source.href = 'https://github.com/microsoft/qlib/blob/' + study.revision + '/qlib/contrib/data/loader.py';
+      source.target = '_blank';
+      source.rel = 'noopener noreferrer';
+      section.append(
+        text('p', '日线来源 ' + summary.sourceId + ' · ' + stamp(summary.asOf) + ' · 批次计算 ' + stamp(summary.computedAt)),
+        text('p', '回看 ' + number(sample.sessions) + ' 个交易日（' + (sample.firstDay || '—') + ' 至 ' + (sample.lastDay || '—') + '） · 按当前名册回溯'),
+        text('p', '因子 ' + study.factors.map(factor => factor.label).join('、')),
+        source,
+        text('p', '两组从同日因子齐全的候选各取前 ' + number(policy.topCount) + ' 名。加因子排序按 ' + percent(policy.baseWeight * 100)
+          + ' 原研究分位和 ' + percent((1 - policy.baseWeight) * 100) + ' 因子分位加权，分位均按当天候选计算。'),
+      );
+
+      const wrap = doc.createElement('div');
+      wrap.className = 'stock-desk-table-wrap';
+      const table = doc.createElement('table');
+      table.className = 'stock-desk-candidate-table';
+      const caption = text('caption', 'Qlib 同日排序回放比较');
+      caption.className = 'stock-desk-sr-only';
+      const head = doc.createElement('thead'), body = doc.createElement('tbody'), columns = doc.createElement('tr');
+      for (const label of ['策略与持有期', '原研究分前 ' + policy.topCount, '加因子前 ' + policy.topCount]) {
+        const column = text('th', label);
+        column.scope = 'col';
+        columns.append(column);
+      }
+      head.append(columns);
+      const format = (metrics, hasComparison) => {
+        const cell = doc.createElement('td');
+        if (hasComparison) cell.append(text('p', '日均净收益 ' + percent(metrics?.netPercent)), text('p', '最差回撤 ' + percent(metrics?.drawdownPercent)));
+        cell.append(text('p', '模拟成交 ' + number(metrics?.filled) + ' / ' + number(metrics?.selected)),
+          text('p', '无法成交 ' + percent(metrics?.unfilledPercent) + '（' + number(metrics?.unfilled) + '）'),
+          text('p', '缺数据 ' + number(metrics?.missing)));
+        return cell;
+      };
+      for (const rule of study.strategies) {
+        for (const horizon of [3, 5]) {
+          const result = rule.horizons?.[horizon];
+          if (!result) continue;
+          const ready = result.status === 'comparison_ready', row = doc.createElement('tr');
+          const label = doc.createElement('th');
+          label.scope = 'row';
+          label.append(text('strong', rule.label + ' · T+' + horizon),
+            text('p', '可比 ' + number(result.comparisonDays) + ' / ' + number(result.availableDays) + ' 日'),
+            text('small', ready && result.firstSignalDay && result.lastSignalDay ? result.firstSignalDay + ' 至 ' + result.lastSignalDay
+              : '样本不足 · 最少 ' + number(policy.minimumDays) + ' 个可比信号日'));
+          const hasComparison = result.comparisonDays > 0;
+          row.append(label, format(result.base, hasComparison), format(result.factor, hasComparison));
+          body.append(row);
+        }
+      }
+      table.append(caption, head, body);
+      wrap.append(table);
+      section.append(body.children.length ? wrap : text('p', '本批没有可比较的策略样本。'),
+        text('p', '信号日收盘确定，次日开盘至第 3 或第 5 日收盘模拟，扣往返成本 ' + number(policy.costPercent)
+          + ' 个百分点。只用两组同日模拟成交的样本计算日均净收益和单笔收盘路径最差回撤。样本不足时，数值仅描述已观察样本。无法成交与缺数据分别统计。'));
+      return section;
+    }
+
     function renderResearch() {
       const research = state.summary?.research;
       const target = el('study');
       if (!research) {
-        target.replaceChildren(text('p', state.error.summary || '等待读取策略回放结果。'));
+        const notice = text('p', state.error.summary || (state.summary ? '本批未发布策略回放结果。' : '等待读取策略回放结果。'));
+        target.replaceChildren(notice, ...(state.summary ? [renderQlib(state.summary)] : []));
         return;
       }
       const intro = text('p', '以收盘时已知条件筛选，按次日开盘和后续收盘模拟，扣固定往返成本。策略只作为研究观察。');
@@ -128,7 +201,7 @@
       methodology.href = 'https://github.com/stefan-jansen/alphalens-reloaded/blob/0.5.1/src/alphalens/performance.py';
       methodology.target = '_blank';
       methodology.rel = 'noopener noreferrer';
-      target.replaceChildren(intro, ...panels, methodology);
+      target.replaceChildren(intro, ...panels, renderQlib(state.summary), methodology);
     }
 
     function render() {

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {prepare} from '../server/a-share-pattern-regimes.mjs';
+import {alpha158FactorsAt,summarizeQlibStudy} from '../server/a-share-qlib-factors.mjs';
 import {createStrategyResearch,researchRankScore,spearmanRankIC} from '../server/a-share-strategy-research.mjs';
 
 const stock = {code:'600001.SH', name:'样本公司', listingDate:'2020-01-01'};
@@ -82,4 +83,68 @@ test('Same-date top-ten comparison keeps an unfilled initial choice and charges 
   const expected = items.slice(0,10).reduce((sum,[_,raw])=>sum+(raw[78].close/raw[76].open-1)*100-.3,0)/10;
   assert.ok(Math.abs(result.codeOrderTop10Percent-expected)<1e-12);
   assert.equal(result.actualFillVerified,false);
+});
+
+test('Alpha158 uses 20 point-in-time changes and a 20-close sample deviation on a contiguous calendar', () => {
+  const raw = Array.from({length:22}, (_,index) => {
+    const close = 50+index, volume = index === 20 ? 130 : index%2 ? 100 : 110;
+    return {date:dateAt(index),open:close-1,high:close+2,low:close-3,close,volume};
+  });
+  const dates = raw.map(bar => bar.date);
+  const factors = alpha158FactorsAt(prepare(raw,dates),20);
+  const expected = {
+    KSFT2:1/(5+1e-12), KUP2:2/(5+1e-12), STD20:Math.sqrt(35)/70,
+    RSV20:22/(24+1e-12), CNTP20:1, VSUMD20:20/(220+1e-12)
+  };
+  for (const [name,value] of Object.entries(expected)) {
+    assert.ok(Math.abs(factors[name]-value)<1e-12,name);
+  }
+  assert.deepEqual(alpha158FactorsAt(prepare(raw.slice(0,21),dates),20),factors);
+  assert.equal(alpha158FactorsAt(prepare(raw.slice(1),dates),20),null);
+});
+
+test('Qlib uses mature picks from the extended archive and leaves the original research window intact', () => {
+  const reference = bars(230);
+  const items = Array.from({length:12}, (_,index) => {
+    const prices = bars(reference.length,index);
+    if (index === 11) prices[76]={...prices[76],high:103,low:103,open:103,close:103};
+    return [{...stock,code:String(600001+index)+'.SH'},prices];
+  });
+  const report = add(reference,items).report;
+  assert.equal(report.window.firstDay,dateAt(170));
+  assert.equal(report.strategies[0].horizons[3].comparisonDays,0);
+  assert.equal(report.qlib.window.firstDay,dateAt(50));
+  assert.equal(report.qlib.window.sessions,180);
+  const {status,comparisonDays,availableDays,firstSignalDay,base} = report.qlib.strategies[0].horizons[3];
+  assert.equal(status,'insufficient');
+  assert.equal(availableDays,1);
+  assert.equal(comparisonDays,1);
+  assert.equal(firstSignalDay,dateAt(75));
+  assert.equal(base.selected,10);
+  assert.equal(base.filled,9);
+  assert.equal(base.unfilled,1);
+  assert.equal(base.missing,0);
+  assert.equal(base.unfilledPercent,10);
+  assert.ok(Math.abs(base.drawdownPercent-(1-(101.8+.02)/103.8)*100)<1e-12);
+});
+
+test('Qlib picks both top tens before measuring missing or blocked trades and drops immature dates', () => {
+  const id = 'test-strategy', dates = Array.from({length:5},(_,index) => dateAt(index));
+  const rows = Array.from({length:11},(_,index) => {
+    const strength = index === 0 ? 10 : 0;
+    return {code:String(600001+index)+'.SH',score:index,
+      factors:{KSFT2:strength,KUP2:-strength,STD20:-strength,RSV20:strength,CNTP20:strength,VSUMD20:strength},
+      outcomes:{3:[{status:'missing'},{status:'unfilled'}][index] ||
+        {status:'simulated',returnPercent:index,drawdownPercent:index}}};
+  });
+  const ranks = values => values.map(value => 1+values.filter(item => item<value).length+
+    (values.filter(item => item===value).length-1)/2);
+  const result = summarizeQlibStudy({
+    groups:new Map([[id,new Map([[0,rows],[2,rows]])]]),dates,first:0,definitions:[{id,label:'样本策略'}],
+    policy:{horizons:[3],topCount:10,minimumDays:10,costPercent:.3},ranks
+  }).strategies[0].horizons[3];
+  assert.equal(result.availableDays,1);
+  assert.equal(result.comparisonDays,1);
+  assert.deepEqual(result.base,{selected:10,filled:9,unfilled:1,missing:0,netPercent:6,drawdownPercent:10,unfilledPercent:10});
+  assert.deepEqual(result.factor,{selected:10,filled:9,unfilled:0,missing:1,netPercent:6,drawdownPercent:10,unfilledPercent:0});
 });

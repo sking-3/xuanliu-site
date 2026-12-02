@@ -1,4 +1,5 @@
 import {policy as closePolicy} from './a-share-pattern-regimes.mjs';
+import {alpha158FactorsAt,qlibWindowSessions,summarizeQlibStudy} from './a-share-qlib-factors.mjs';
 
 const squeezeSource = 'https://github.com/fasiondog/hikyuu_hub/blob/main/sys/%E5%B8%83%E6%9E%97%E7%BA%BF%E6%8C%A4%E5%8E%8B%E7%AD%96%E7%95%A5/part.py';
 const pullbackSource = 'https://github.com/fasiondog/hikyuu_hub/blob/main/sys/%E5%B8%83%E6%9E%97%E7%BA%BF%E5%9B%9E%E8%B8%A9%E7%AD%96%E7%95%A51/part.py';
@@ -100,7 +101,13 @@ function simulatedOutcome(series, index, horizon) {
   const bar = series.bars[index], next = series.bars[index + 1], exit = series.bars[end];
   if (next.high === next.low || next.open / bar.close >= 1.098) return {status:'unfilled'};
   if (exit.high === exit.low && exit.close < series.bars[end - 1].close) return {status:'unfilled'};
-  return {status:'simulated', returnPercent:(exit.close / next.open - 1) * 100 - strategyResearchPolicy.costPercent};
+  let peak = next.open, drawdownPercent = 0;
+  for (let day = index+1; day <= end; day++) {
+    const close = series.bars[day].close;
+    peak = Math.max(peak,close);
+    drawdownPercent = Math.max(drawdownPercent,(1-close/peak)*100);
+  }
+  return {status:'simulated', returnPercent:(exit.close / next.open - 1) * 100 - strategyResearchPolicy.costPercent,drawdownPercent};
 }
 
 function ranks(values) {
@@ -168,30 +175,47 @@ function summarize(groups, horizon) {
 export function createStrategyResearch({reference, rankScore = researchRankScore} = {}) {
   const dates = reference.bars.map(bar => bar.date), last = dates.length - 1;
   const first = Math.max(40, last - strategyResearchPolicy.windowSessions + 1);
+  const qlibFirst = Math.max(40,last-qlibWindowSessions+1);
   const groups = new Map(researchStrategyDefinitions.map(definition => [definition.id,new Map()]));
+  const qlibGroups = new Map(researchStrategyDefinitions.map(definition => [definition.id,new Map()]));
+  const maxHorizon = Math.max(...strategyResearchPolicy.horizons);
   const currentCounts = new Map(researchStrategyDefinitions.map(definition => [definition.id,0]));
   let stocks = 0;
   return {
     scan(stock, series, {status = 'ready'} = {}) {
       if (!mainBoard.test(stock.code) || riskName.test((stock.name||'').replace(/\s/g,'')) || !/^\d{4}-\d{2}-\d{2}$/.test(stock.listingDate||'')) return [];
       stocks++;
-      const facts = Array(dates.length), startingIndex = Math.max(20, first - 21);
-      const reserved = new Map(), current = [];
+      const facts = Array(dates.length), startingIndex = Math.max(20, qlibFirst-21);
+      const reserved = new Map(), qlibReserved = new Map(), current = [];
       for (let index = startingIndex; index <= last; index++) {
         facts[index] = factsAt(series, index);
-        if (index < first || index === last && status !== 'ready' || stock.listingDate > dates[index - 5]) continue;
+        if (index < qlibFirst || index === last && status !== 'ready' || stock.listingDate > dates[index - 5]) continue;
         const observations = dailyObservations(series, index, facts);
         if (index === last) {
           for (const row of observations) currentCounts.set(row.id,currentCounts.get(row.id)+1);
           current.push(...observations);
         }
+        const factors = observations.length ? alpha158FactorsAt(series,index) : null;
         for (const row of observations) {
-          if (index <= (reserved.get(row.id) ?? -1)) continue;
-          reserved.set(row.id,index+Math.max(...strategyResearchPolicy.horizons));
-          const byDay=groups.get(row.id);
-          if (!byDay.has(dates[index])) byDay.set(dates[index],[]);
-          byDay.get(dates[index]).push({code:stock.code, score:rankScore(row.metrics),
-            outcomes:Object.fromEntries(strategyResearchPolicy.horizons.map(horizon => [horizon,simulatedOutcome(series,index,horizon)]))});
+          const original = index >= first && index > (reserved.get(row.id) ?? -1);
+          const qlib = index > (qlibReserved.get(row.id) ?? -1);
+          if (!original && !qlib) continue;
+          const outcomes = Object.fromEntries(strategyResearchPolicy.horizons.map(horizon =>
+            [horizon,simulatedOutcome(series,index,horizon)]));
+          if (original) {
+            reserved.set(row.id,index+maxHorizon);
+            const byDay = groups.get(row.id);
+            if (!byDay.has(dates[index])) byDay.set(dates[index],[]);
+            byDay.get(dates[index]).push({code:stock.code,score:rankScore(row.metrics),outcomes});
+          }
+          if (qlib) {
+            qlibReserved.set(row.id,index+maxHorizon);
+            const score = researchRankScore(row.metrics);
+            if (!Number.isFinite(score) || !factors || !Object.values(factors).every(Number.isFinite)) continue;
+            const byDay = qlibGroups.get(row.id);
+            if (!byDay.has(index)) byDay.set(index,[]);
+            byDay.get(index).push({code:stock.code,score,factors,outcomes});
+          }
         }
       }
       return current;
@@ -203,6 +227,7 @@ export function createStrategyResearch({reference, rankScore = researchRankScore
         outcomeBasis:'信号日收盘确定；次日开盘至第 3/5 个交易日收盘；固定往返成本 0.30 个百分点；停牌缺口和保守推定无法成交单列',
         comparisonBasis:'固定规则回溯最近交易日。日内先选前十再看可模拟收益，正收益、排序相关和历史数据均不授予入选资格。旧榜同状态以代码作为基线。',
         rankSource:{project:'Alphalens Reloaded',license:'Apache-2.0',url:rankSource,method:'same-date-spearman-average-ranks'},
+        qlib:summarizeQlibStudy({groups:qlibGroups,dates,first:qlibFirst,definitions:researchStrategyDefinitions,policy:strategyResearchPolicy,ranks}),
         strategies:researchStrategyDefinitions.map(definition => ({...definition,currentCount:currentCounts.get(definition.id),
           horizons:Object.fromEntries(strategyResearchPolicy.horizons.map(horizon=>[horizon,summarize(groups.get(definition.id),horizon)]))}))};
     }
