@@ -1,1 +1,1 @@
-{"schemaVersion":1,"exchange":"Hyperliquid","accountId":"0x261d7f75dab3b76d8fadff94c3fba350489b1689","latest":{"observedAt":"2026-12-06T17:39:32.717Z","status":"complete","scope":"default_perp_dex"},"months":["2026-11","2026-12"],"open":[],"counts":{"snapshots":9,"events":0}}
+{"schemaVersion":1,"exchange":"Hyperliquid","accountId":"0x261d7f75dab3b76d8fadff94c3fba350489b1689","latest":{"observedAt":"2026-12-06T23:53:46.465Z","status":"complete","scope":"default_perp_dex"},"months":["2026-11","2026-12"],"open":[],"counts":{"snapshots":10,"events":0}}
