@@ -1,21 +1,21 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-13T02:02:17Z",
+  "generatedAt": "2026-12-14T01:56:15Z",
   "source": "国家统计局数据发布",
   "card": {
     "status": "ready",
     "sourceName": "国家统计局",
     "sourceUrl": "https://www.stats.gov.cn/sj/zxfb/",
-    "sourceUpdatedAt": "2026-12-11T01:30:00Z",
-    "fetchedAt": "2026-12-13T02:02:17Z",
-    "lastAttemptAt": "2026-12-13T02:02:17Z",
-    "asOf": "2026-12-11T01:30:00Z",
+    "sourceUpdatedAt": "2026-12-14T01:30:00Z",
+    "fetchedAt": "2026-12-14T01:56:15Z",
+    "lastAttemptAt": "2026-12-14T01:56:15Z",
+    "asOf": "2026-12-14T01:30:00Z",
     "errorCode": null,
     "data": {
       "latest": {
-        "title": "国家统计局关于2026年粮食产量数据的公告",
-        "url": "https://www.stats.gov.cn/sj/zxfb/202612/t20261211_1966059.html",
-        "publishedAt": "2026-12-11T01:30:00Z",
+        "title": "2026年12月上旬流通领域重要生产资料市场价格变动情况",
+        "url": "https://www.stats.gov.cn/sj/zxfb/202612/t20261214_1966062.html",
+        "publishedAt": "2026-12-14T01:30:00Z",
         "updatedAt": null
       },
       "events": []
