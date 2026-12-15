@@ -1,21 +1,21 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-14T01:56:15Z",
+  "generatedAt": "2026-12-15T07:42:32Z",
   "source": "国家统计局数据发布",
   "card": {
     "status": "ready",
     "sourceName": "国家统计局",
     "sourceUrl": "https://www.stats.gov.cn/sj/zxfb/",
-    "sourceUpdatedAt": "2026-12-14T01:30:00Z",
-    "fetchedAt": "2026-12-14T01:56:15Z",
-    "lastAttemptAt": "2026-12-14T01:56:15Z",
-    "asOf": "2026-12-14T01:30:00Z",
+    "sourceUpdatedAt": "2026-12-15T02:00:00Z",
+    "fetchedAt": "2026-12-15T07:42:32Z",
+    "lastAttemptAt": "2026-12-15T07:42:32Z",
+    "asOf": "2026-12-15T02:00:00Z",
     "errorCode": null,
     "data": {
       "latest": {
-        "title": "2026年12月上旬流通领域重要生产资料市场价格变动情况",
-        "url": "https://www.stats.gov.cn/sj/zxfb/202612/t20261214_1966062.html",
-        "publishedAt": "2026-12-14T01:30:00Z",
+        "title": "11月份经济运行总体平稳 向新向优态势明显",
+        "url": "https://www.stats.gov.cn/sj/zxfb/202612/t20261215_1966084.html",
+        "publishedAt": "2026-12-15T02:00:00Z",
         "updatedAt": null
       },
       "events": []
