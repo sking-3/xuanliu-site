@@ -1,21 +1,21 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-26T16:27:24Z",
+  "generatedAt": "2026-12-28T20:50:25Z",
   "source": "国家统计局数据发布",
   "card": {
     "status": "ready",
     "sourceName": "国家统计局",
     "sourceUrl": "https://www.stats.gov.cn/sj/zxfb/",
-    "sourceUpdatedAt": "2026-12-25T07:00:00Z",
-    "fetchedAt": "2026-12-26T16:27:24Z",
-    "lastAttemptAt": "2026-12-26T16:27:24Z",
-    "asOf": "2026-12-25T07:00:00Z",
+    "sourceUpdatedAt": "2026-12-28T02:00:00Z",
+    "fetchedAt": "2026-12-28T20:50:25Z",
+    "lastAttemptAt": "2026-12-28T20:50:25Z",
+    "asOf": "2026-12-28T02:00:00Z",
     "errorCode": null,
     "data": {
       "latest": {
-        "title": "国家统计局关于2026年棉花产量的公告",
-        "url": "https://www.stats.gov.cn/sj/zxfb/202612/t20261225_1966157.html",
-        "publishedAt": "2026-12-25T07:00:00Z",
+        "title": "2025年长三角区域发展指数持续提升 一体化高质量发展扎实推进",
+        "url": "https://www.stats.gov.cn/sj/zxfb/202612/t20261227_1966162.html",
+        "publishedAt": "2026-12-28T02:00:00Z",
         "updatedAt": null
       },
       "events": []
