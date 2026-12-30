@@ -1,21 +1,21 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-29T18:04:23Z",
+  "generatedAt": "2026-12-30T17:41:42Z",
   "source": "国家统计局数据发布",
   "card": {
     "status": "ready",
     "sourceName": "国家统计局",
     "sourceUrl": "https://www.stats.gov.cn/sj/zxfb/",
-    "sourceUpdatedAt": "2026-12-29T07:00:00Z",
-    "fetchedAt": "2026-12-29T18:04:23Z",
-    "lastAttemptAt": "2026-12-29T18:04:23Z",
-    "asOf": "2026-12-29T07:00:00Z",
+    "sourceUpdatedAt": "2026-12-30T07:00:00Z",
+    "fetchedAt": "2026-12-30T17:41:42Z",
+    "lastAttemptAt": "2026-12-30T17:41:42Z",
+    "asOf": "2026-12-30T07:00:00Z",
     "errorCode": null,
     "data": {
       "latest": {
-        "title": "2025年全国农业及相关产业增加值占GDP比重为14.98%",
-        "url": "https://www.stats.gov.cn/sj/zxfb/202612/t20261229_1966200.html",
-        "publishedAt": "2026-12-29T07:00:00Z",
+        "title": "协同联动释放新动能 2025年京津冀区域协同发展指数稳步提升",
+        "url": "https://www.stats.gov.cn/sj/zxfb/202612/t20261230_1966208.html",
+        "publishedAt": "2026-12-30T07:00:00Z",
         "updatedAt": null
       },
       "events": []
