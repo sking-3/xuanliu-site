@@ -1,21 +1,21 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-30T17:41:42Z",
+  "generatedAt": "2026-12-31T17:55:21Z",
   "source": "国家统计局数据发布",
   "card": {
     "status": "ready",
     "sourceName": "国家统计局",
     "sourceUrl": "https://www.stats.gov.cn/sj/zxfb/",
-    "sourceUpdatedAt": "2026-12-30T07:00:00Z",
-    "fetchedAt": "2026-12-30T17:41:42Z",
-    "lastAttemptAt": "2026-12-30T17:41:42Z",
-    "asOf": "2026-12-30T07:00:00Z",
+    "sourceUpdatedAt": "2026-12-31T01:30:00Z",
+    "fetchedAt": "2026-12-31T17:55:21Z",
+    "lastAttemptAt": "2026-12-31T17:55:21Z",
+    "asOf": "2026-12-31T01:30:00Z",
     "errorCode": null,
     "data": {
       "latest": {
-        "title": "协同联动释放新动能 2025年京津冀区域协同发展指数稳步提升",
-        "url": "https://www.stats.gov.cn/sj/zxfb/202612/t20261230_1966208.html",
-        "publishedAt": "2026-12-30T07:00:00Z",
+        "title": "2025年全国专利密集型产业增加值数据公告",
+        "url": "https://www.stats.gov.cn/sj/zxfb/202612/t20261231_1966222.html",
+        "publishedAt": "2026-12-31T01:30:00Z",
         "updatedAt": null
       },
       "events": []
