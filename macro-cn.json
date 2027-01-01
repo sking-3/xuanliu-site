@@ -1,14 +1,14 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-31T17:55:21Z",
+  "generatedAt": "2027-01-01T18:15:22Z",
   "source": "国家统计局数据发布",
   "card": {
     "status": "ready",
     "sourceName": "国家统计局",
     "sourceUrl": "https://www.stats.gov.cn/sj/zxfb/",
     "sourceUpdatedAt": "2026-12-31T01:30:00Z",
-    "fetchedAt": "2026-12-31T17:55:21Z",
-    "lastAttemptAt": "2026-12-31T17:55:21Z",
+    "fetchedAt": "2027-01-01T18:15:22Z",
+    "lastAttemptAt": "2027-01-01T18:15:22Z",
     "asOf": "2026-12-31T01:30:00Z",
     "errorCode": null,
     "data": {
